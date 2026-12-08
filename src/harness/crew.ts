@@ -1,0 +1,2752 @@
+import type { Sql, TransactionSql } from 'postgres';
+import type { z } from 'zod';
+import { zonedDayBounds, addDaysToDateLabel } from '../services/foremanAgent/time.js';
+import {
+    BURST_WINDOW_MS,
+    EXPECTATION_WINDOW_MS,
+    UNDO_WINDOW_MS,
+    bucketStatusFor,
+    isBurstContinuation,
+    isEditable,
+    isMediaAnnouncement,
+    isUndoMessage,
+    lifecycleFromStatus,
+    parseBareHours,
+    ticketIdFromText,
+    trailingHours,
+    type LifecycleState,
+} from '../services/ticketLifecycle.js';
+import { getDomainPack } from './pack.js';
+import { listConstructionProjectCoordinators } from './constructionScopes.js';
+import { PostgresHarnessStorage } from './postgres.js';
+import { PostgresMediaJobQueue } from './media.js';
+import type { ActorSession, ActorSessionKey, HarnessStorage, JsonValue } from './storage.js';
+import { recordTurnCommitment } from './turnLog.js';
+import type {
+    BlockerSignal,
+    CoordinationScope,
+    EvidenceEvent,
+    InboundReceipt,
+    OutboundIntent,
+    Scope,
+    SourceRef,
+    Tenant,
+    WorkflowPin,
+} from './types.js';
+import { constructionConfig, pinWorkflow, resolveWorkflow } from './workflows.js';
+
+export type { BlockerSignal } from './types.js';
+
+export type ConstructionConfig = z.infer<typeof constructionConfig>;
+
+export interface ReadinessSignal {
+    milestone: string;
+    ready: boolean;
+}
+
+export type CrewPolicyVerdict =
+    | { decision: 'ALLOW_FREEFORM' }
+    | { decision: 'DENY'; reasonCode: string; userMessage: string };
+
+export interface ArmedExpectation {
+    [key: string]: JsonValue;
+    kind: 'expectation';
+    expecting: 'MEDIA' | 'HOURS' | 'PROJECT';
+    targetTicketId: number;
+    targetRevision: number;
+    scopeKind: Scope['scopeKind'];
+    scopeRef: string;
+    expiresAt: string;
+}
+
+export interface CrewUndoAction {
+    [key: string]: JsonValue;
+    ticketId: number;
+    bucketId: number;
+    postEditRevision: number;
+    previousHours: number | null;
+    previousMediaRefs: string[];
+    previousLifecycleState: LifecycleState;
+    expiresAt: string;
+}
+
+export interface CrewMemberProfile {
+    id: number;
+    nodeId: number;
+    name: string;
+    role?: 'crew' | 'worker' | 'foreman' | 'lead' | string;
+    language?: 'en' | 'es';
+    phone?: string;
+    assignedScopeRefs?: string[];
+    lastConfirmedScopeRef?: string | null;
+    projectConfirmedAt?: string | null;
+}
+
+export interface CrewProjectInfo {
+    scopeRef: string;
+    projectId?: number;
+    name: string;
+    aliases?: string[];
+    coordinatorId?: number;
+    coordinatorIds?: readonly number[];
+}
+
+export interface CrewTicket {
+    id: number;
+    nodeId: number;
+    ownerId: number;
+    scopeRef: string | null;
+    projectName: string | null;
+    lifecycleState: LifecycleState;
+    revision: number;
+    workflow: WorkflowPin;
+    summary: string;
+    rawText: string;
+    hours: number | null;
+    mediaRefs: string[];
+    audioRefs: string[];
+    messageSids: string[];
+    effectiveDate: string;
+    isProgressOnly: boolean;
+    missingPhoto: boolean;
+    blocker: BlockerSignal | null;
+    readiness: ReadinessSignal | null;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface TimesheetEntry {
+    ticketId: number;
+    memberId: number;
+    nodeId: number;
+    scopeRef: string;
+    localDate: string;
+    hours: number;
+    summary: string;
+    mediaRefs: string[];
+}
+
+export interface DailyTimesheet {
+    memberId: number;
+    nodeId: number;
+    localDate: string;
+    entries: TimesheetEntry[];
+    totalHours: number;
+}
+
+export interface CrewDomainStore {
+    getNodeTimeZone(nodeId: number): Promise<string>;
+    listProjects(nodeId: number): Promise<CrewProjectInfo[]>;
+    getMember(nodeId: number, memberId: number): Promise<CrewMemberProfile | null>;
+    updateMemberProjectCache(nodeId: number, memberId: number, scopeRef: string, confirmedAt: string): Promise<void>;
+    getTicket(nodeId: number, ticketId: number): Promise<CrewTicket | null>;
+    listMemberTickets(nodeId: number, memberId: number): Promise<CrewTicket[]>;
+    listDraftingTickets(nodeId: number, memberId?: number): Promise<CrewTicket[]>;
+    createTicket(draft: Omit<CrewTicket, 'id'>): Promise<CrewTicket>;
+    saveTicket(ticket: CrewTicket): Promise<void>;
+    syncTimesheetForTicket(ticket: CrewTicket, retracted?: boolean): Promise<void>;
+    getTimesheet(nodeId: number, memberId: number, localDate: string): Promise<DailyTimesheet>;
+}
+
+const DEFAULT_CONSTRUCTION_CONFIG: ConstructionConfig = constructionConfig.parse({
+    workflows: [
+        { template: 'work_log', revision: 1 },
+        { template: 'collect_crew_hours', revision: 1 },
+        { template: 'inspection_readiness', revision: 1 },
+    ],
+});
+
+const DURATION_WORDS: Record<string, number> = {
+    one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
+    ten: 10, eleven: 11, twelve: 12,
+    una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8,
+    nueve: 9, diez: 10, once: 11, doce: 12,
+};
+
+const READINESS_STOPWORDS = new Set([
+    'i', 'i am', "i'm", 'we', 'we are', "we're", 'it', 'it is', "it's",
+    'all', 'everything', 'still', 'now', 'is', 'are', 'esta', 'estamos',
+]);
+
+const SILENT_FILLER_MESSAGES = new Set([
+    'ok', 'okay', 'k', 'kk', 'thanks', 'thank you', 'thx', 'ty', 'gracias',
+    'muchas gracias', 'de nada', 'listo', 'sale', 'va', 'dale', 'perfect',
+    'perfecto', 'sounds good', 'got it', 'copy', 'roger',
+    '👍', '👍🏻', '👍🏼', '👍🏽', '👍🏾', '👍🏿', '👌', '🙏', '✅', '❤️', '👏',
+]);
+
+const NON_WORK_GREETINGS = new Set([
+    'hi', 'hello', 'hey', 'hola', 'buenos dias', 'buenas tardes', 'buenas noches',
+    'good morning', 'good afternoon', 'good evening',
+    ...SILENT_FILLER_MESSAGES,
+]);
+
+export function isSilentFillerMessage(text: string): boolean {
+    const clean = text.trim().toLowerCase().replace(/[!?.]+$/g, '').trim();
+    if (!clean) return true;
+    return SILENT_FILLER_MESSAGES.has(clean);
+}
+
+function normalizeNumberWords(text: string): string {
+    return text.replace(
+        /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b(?=\s+(?:and a half|y media|y medio|hrs?|hours?|horas?|h\b))/gi,
+        (match) => String(DURATION_WORDS[match.toLowerCase()] ?? match),
+    );
+}
+
+function cleanBlockerLocationTail(quote: string): string {
+    return quote
+        .replace(/\s+(?:at|on|in|en)\s+[A-Z][\w\s-]*$/, '')
+        .trim();
+}
+
+/**
+ * Extract pre-Jev deterministic blocker signal from crew message text.
+ */
+export function extractBlockerSignal(text: string): BlockerSignal | null {
+    const trimmed = text.trim();
+    if (!trimmed) return null;
+
+    const noLongerMatch = trimmed.match(/\b(?:no\s+longer|not)\s+(waiting\s+(?:on|for)\s+[^,.;!?]+)/i);
+    if (noLongerMatch) {
+        return { quote: cleanBlockerLocationTail(noLongerMatch[1]), state: 'resolved' };
+    }
+
+    const waitingResolvedMatch = trimmed.match(/\b(waiting\s+(?:on|for)\s+[^,.;!?]+?)\s+(?:is\s+)?(?:resolved|cleared|fixed)\b/i);
+    if (waitingResolvedMatch) {
+        return { quote: cleanBlockerLocationTail(waitingResolvedMatch[1]), state: 'resolved' };
+    }
+
+    const arrivedMatch = trimmed.match(/\b(?:the\s+)?([a-zA-Z0-9][a-zA-Z0-9\s-]*?\s+arrived)\b/i);
+    if (arrivedMatch) {
+        return { quote: arrivedMatch[1].trim(), state: 'resolved' };
+    }
+
+    if (/\b(?:blocker|issue|problem)\s+(?:is\s+)?(?:resolved|cleared|fixed)\b/i.test(trimmed)
+        || /\bunblocked\b/i.test(trimmed)
+        || /\bproblema\s+resuelto\b/i.test(trimmed)) {
+        return { quote: trimmed.replace(/[.!]+$/, '').trim(), state: 'resolved' };
+    }
+
+    const waitingMatch = trimmed.match(/\b(waiting\s+(?:on|for)\s+[^,.;!?]+)/i);
+    if (waitingMatch) {
+        return { quote: cleanBlockerLocationTail(waitingMatch[1]), state: 'reported' };
+    }
+
+    const blockedMatch = trimmed.match(/\b((?:blocked\s+(?:by|on)|held\s+up\s+by|esperando)\s+[^,.;!?]+)/i);
+    if (blockedMatch) {
+        return { quote: cleanBlockerLocationTail(blockedMatch[1]), state: 'reported' };
+    }
+
+    const explicitBlocker = trimmed.match(/\bblocker\s*:\s*([^,.;!?]+)/i);
+    if (explicitBlocker) {
+        return { quote: cleanBlockerLocationTail(explicitBlocker[1]), state: 'reported' };
+    }
+
+    const missingMaterial = trimmed.match(/\b(missing\s+(?!hours\b|horas\b|project\b|photo\b)[a-zA-Z0-9][^,.;!?]*)/i);
+    if (missingMaterial) {
+        return { quote: cleanBlockerLocationTail(missingMaterial[1]), state: 'reported' };
+    }
+
+    return null;
+}
+
+function cleanMilestonePhrase(raw: string): string {
+    return raw
+        .replace(/^(?:the|a|an|el|la|los|las)\s+/i, '')
+        .replace(/\s+(?:at|on|by)\s+(?:noon|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b.*$/i, '')
+        .replace(/\s+(?:is|are|was|were|has\s+been)\s*$/i, '')
+        .trim();
+}
+
+/**
+ * Extract pre-Jev deterministic milestone readiness signal from crew message text.
+ */
+export function extractReadinessSignal(text: string): ReadinessSignal | null {
+    const trimmed = text.trim();
+    if (!trimmed) return null;
+
+    // Negative readiness first ("Westside framing not ready for inspection", "not ready for doors")
+    const subjectNotReady = trimmed.match(/(?:^|[,.;]\s*)([a-zA-Z][a-zA-Z0-9\s-]*?)\s+(?:is\s+|are\s+)?(?:still\s+)?not\s+ready(?:\s+for\s+([^,.;!?]+))?/i);
+    if (subjectNotReady) {
+        const prefix = cleanMilestonePhrase(subjectNotReady[1]);
+        const suffix = subjectNotReady[2] ? cleanMilestonePhrase(subjectNotReady[2]) : '';
+        const milestone = prefix && !READINESS_STOPWORDS.has(prefix.toLowerCase())
+            ? prefix
+            : (suffix || 'inspection');
+        return { milestone, ready: false };
+    }
+
+    const bareNotReady = trimmed.match(/\bnot\s+ready(?:\s+for\s+([^,.;!?]+))?/i);
+    if (bareNotReady) {
+        const suffix = bareNotReady[1] ? cleanMilestonePhrase(bareNotReady[1]) : 'inspection';
+        return { milestone: suffix || 'inspection', ready: false };
+    }
+
+    // Checked confirmation ("Frame checked at noon", "Checked the frame at noon")
+    const checkedVerbFirst = trimmed.match(/\b(?:i|we|just)?\s*checked\s+(?:the\s+)?([a-zA-Z][a-zA-Z0-9\s-]*?)(?=\s+(?:at|on|in)\b|[,.;!?]|$)/i);
+    if (checkedVerbFirst && !/^(?:at|on|in|out)\b/i.test(checkedVerbFirst[1].trim())) {
+        const milestone = cleanMilestonePhrase(checkedVerbFirst[1]);
+        if (milestone) return { milestone, ready: true };
+    }
+
+    const subjectChecked = trimmed.match(/(?:^|[,.;]\s*)([a-zA-Z][a-zA-Z0-9\s-]*?)\s+checked(?=\s+(?:at|on|in)\b|[,.;!?]|$)/i);
+    if (subjectChecked) {
+        const milestone = cleanMilestonePhrase(subjectChecked[1]);
+        if (milestone && !READINESS_STOPWORDS.has(milestone.toLowerCase())) {
+            return { milestone, ready: true };
+        }
+    }
+
+    // Passed confirmation ("Framing inspection passed", "inspection passed")
+    const subjectPassed = trimmed.match(/(?:^|[,.;]\s*)([a-zA-Z][a-zA-Z0-9\s-]*?)\s+passed(?=\s+(?:at|on|in)\b|[,.;!?]|$)/i);
+    if (subjectPassed) {
+        const milestone = cleanMilestonePhrase(subjectPassed[1]);
+        if (milestone) return { milestone, ready: true };
+    }
+
+    // Ready confirmation ("Westside framing ready for inspection", "Ready for doors", "AV READY")
+    const subjectReady = trimmed.match(/(?:^|[,.;]\s*)([a-zA-Z][a-zA-Z0-9\s-]*?)\s+(?:is\s+|are\s+)?ready(?:\s+for\s+([^,.;!?]+))?(?=[,.;!?]|$)/i);
+    if (subjectReady) {
+        const prefix = cleanMilestonePhrase(subjectReady[1]);
+        const suffix = subjectReady[2] ? cleanMilestonePhrase(subjectReady[2]) : '';
+        if (prefix && !READINESS_STOPWORDS.has(prefix.toLowerCase())) {
+            return { milestone: prefix, ready: true };
+        }
+        if (suffix) {
+            return { milestone: suffix, ready: true };
+        }
+    }
+
+    const readyFor = trimmed.match(/\bready\s+for\s+([^,.;!?]+)/i);
+    if (readyFor) {
+        const milestone = cleanMilestonePhrase(readyFor[1]);
+        if (milestone) return { milestone, ready: true };
+    }
+
+    if (/^ready[.!]?$/i.test(trimmed) || /^listo[.!]?$/i.test(trimmed)) {
+        return { milestone: 'ready', ready: true };
+    }
+
+    return null;
+}
+
+/**
+ * Extract explicitly worker-stated positive labor hours (0 < hours <= 24) from report text.
+ * Never defaults to 8h and ignores non-hour counts such as "Used 3 brackets".
+ */
+export function extractStatedHours(text: string): number | null {
+    const normalized = normalizeNumberWords(text).trim();
+    if (!normalized) return null;
+
+    if (/\b(?:media\s+hora|half\s+an?\s+hour)\b/i.test(normalized)) {
+        return 0.5;
+    }
+
+    const halfEn = normalized.match(/(?<![#\w.\d+-])(\d+(?:\.\d+)?)\s+(?:and\s+a\s+half|y\s+media|y\s+medio)(?:\s*(?:hrs?|hours?|horas?|h)\b)?/i);
+    if (halfEn) {
+        const hours = parseFloat(halfEn[1]) + 0.5;
+        return hours > 0 && hours <= 24 ? hours : null;
+    }
+
+    const halfEs = normalized.match(/(?<![#\w.\d+-])(\d+(?:\.\d+)?)\s*(?:hrs?|hours?|horas?|h)\s+(?:and\s+a\s+half|y\s+media|y\s+medio)\b/i);
+    if (halfEs) {
+        const hours = parseFloat(halfEs[1]) + 0.5;
+        return hours > 0 && hours <= 24 ? hours : null;
+    }
+
+    const explicit = normalized.match(/(?<![#\w.\d+-])(\d+(?:\.\d+)?)\s*(?:hrs?|hours?|horas?|h)\b/i);
+    if (explicit) {
+        const hours = parseFloat(explicit[1]);
+        return hours > 0 && hours <= 24 ? hours : null;
+    }
+
+    return null;
+}
+
+/**
+ * True when the message reports status, readiness, or a blocker with zero stated labor hours.
+ */
+export function isProgressOnly(text: string): boolean {
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+    if (parseBareHours(trimmed) !== null || extractStatedHours(trimmed) !== null) {
+        return false;
+    }
+    if (extractReadinessSignal(trimmed) !== null || extractBlockerSignal(trimmed) !== null) {
+        return true;
+    }
+    return /\b(?:progress\s+update|status\s+update|site\s+update)\b/i.test(trimmed);
+}
+
+function escapeRegExp(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function extractWorkSummary(text: string, projects: readonly CrewProjectInfo[] = []): string {
+    const trimmed = text.trim();
+    if (!trimmed) return 'Site photo';
+
+    let working = normalizeNumberWords(trimmed)
+        .replace(/#\d+\b/g, ' ')
+        .replace(/[,;]?\s*(?:still\s+)?(?:waiting\s+(?:on|for)|blocked\s+(?:by|on)|held\s+up\s+by|esperando)\s+[^,.;!?]+/gi, ' ')
+        .replace(/\b(?:i\s+spent|we\s+spent|worked|logged|did)\s+\d+(?:\.\d+)?\s*(?:and\s+a\s+half\s+)?(?:hrs?|hours?|horas?|h)\b(?:\s+on\s+it)?/gi, ' ')
+        .replace(/(?<![#\w.\d+-])\d+(?:\.\d+)?\s*(?:and\s+a\s+half\s+)?(?:hrs?|hours?|horas?|h)\b(?:\s+of\b)?/gi, ' ');
+
+    for (const project of projects) {
+        const names = [project.name, ...(project.aliases ?? [])].filter(Boolean);
+        for (const name of names) {
+            const pattern = new RegExp(`(?:^|\\s+)(?:on|at|in|for|en)\\s+${escapeRegExp(name)}\\b`, 'gi');
+            working = working.replace(pattern, ' ');
+        }
+    }
+
+    working = working
+        .replace(/^[\s,.;:!?-]+|[\s,.;:!?-]+$/g, '')
+        .replace(/^(?:of|on|for|de|en)\s+/i, '')
+        .replace(/\s+(?:on|at|in|for|en)$/i, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    if (!working) {
+        let fallback = trimmed;
+        for (const project of projects) {
+            const pattern = new RegExp(`\\s+(?:at|on|in|en)\\s+${escapeRegExp(project.name)}\\b`, 'gi');
+            fallback = fallback.replace(pattern, '');
+        }
+        fallback = fallback.replace(/^[\s,.;:!?-]+|[\s,.;:!?-]+$/g, '').trim();
+        return fallback ? fallback.charAt(0).toUpperCase() + fallback.slice(1) : 'Field work';
+    }
+
+    return working.charAt(0).toUpperCase() + working.slice(1);
+}
+
+function formatHours(hours: number): string {
+    return Number.isInteger(hours) ? String(hours) : hours.toFixed(2).replace(/0$/, '').replace(/\.0$/, '');
+}
+
+function langOf(pref?: string | null): 'en' | 'es' {
+    return pref === 'es' ? 'es' : 'en';
+}
+
+function isSnoozeCommand(text: string): boolean {
+    return /^(?:stop|busy|driving|ocupado|manejando)[.!]?\s*$/i.test(text.trim());
+}
+
+function isGreetingMessage(text: string): boolean {
+    const clean = text.trim().toLowerCase().replace(/[!?.]+$/g, '');
+    return NON_WORK_GREETINGS.has(clean);
+}
+
+function formatNonWorkReply(lang: 'en' | 'es'): string {
+    return lang === 'es'
+        ? 'Recibí tu mensaje — no se creó ningún ticket. Para registrar trabajo, incluye tus horas, una foto o una actualización de avance (ej. "4 horas tablaroca en Westside").'
+        : 'Got your message — no work ticket was created. To log work, include your hours, a photo, or a progress update (e.g., "4 hours drywall on Westside").';
+}
+
+function isLikelyFemaleName(firstName: string): boolean {
+    const lower = firstName.toLowerCase();
+    if (['ana', 'anna', 'maria', 'elena', 'sofia', 'lucia', 'carmen', 'laura', 'sara', 'rosa', 'paula'].includes(lower)) {
+        return true;
+    }
+    return lower.endsWith('a') && !['luca', 'joshua', 'ezra'].includes(lower);
+}
+
+function formatOwnershipDenial(ownerName: string | null | undefined, ticketId: number, lang: 'en' | 'es'): string {
+    const firstName = ownerName?.trim().split(/\s+/)[0] || (lang === 'es' ? 'el autor' : 'the ticket owner');
+    if (lang === 'es') {
+        return `Solo ${firstName} puede cambiar sus horas en #${ticketId}`;
+    }
+    const pronoun = ownerName ? (isLikelyFemaleName(firstName) ? 'her' : 'their') : 'their';
+    return `Only ${firstName} can change ${pronoun} hours on #${ticketId}`;
+}
+
+function formatSealedDenial(lang: 'en' | 'es', ticketId: number): string {
+    return lang === 'es'
+        ? `El ticket #${ticketId} ya está con la oficina. Ellos pueden editarlo.`
+        : `Ticket #${ticketId} is already with the office. They can edit it.`;
+}
+
+function formatMissingHoursPrompt(lang: 'en' | 'es', projectName: string | null, ticketId: number): string {
+    const where = projectName ? `${projectName} #${ticketId}` : `#${ticketId}`;
+    return lang === 'es'
+        ? `¿Cuántas horas en ${where}?`
+        : `How many hours on ${where}?`;
+}
+
+function formatMissingPhotoPrompt(lang: 'en' | 'es', ticket: { id: number; hours: number | null; projectName: string | null; summary: string }): string {
+    const shown = ticket.hours !== null ? `${formatHours(ticket.hours)}h` : '';
+    const where = ticket.projectName ? ` on ${ticket.projectName}` : '';
+    return lang === 'es'
+        ? `Registradas ${shown} (${ticket.summary}) en #${ticket.id}. Por favor envía una foto para completar el reporte.`
+        : `Saved ${shown} (${ticket.summary})${where} on #${ticket.id}. Please send a photo to complete your work log.`;
+}
+
+function formatProjectSelectPrompt(lang: 'en' | 'es', summary: string, projects: readonly CrewProjectInfo[]): string {
+    const list = projects.map((p, idx) => `${idx + 1}. ${p.name}`).join('\n');
+    return lang === 'es'
+        ? `Selecciona el proyecto para "${summary}":\n${list}\nResponde con el número o nombre del proyecto.`
+        : `Select the project for "${summary}":\n${list}\nReply with the project number or name.`;
+}
+
+function formatCommittedWorkReply(lang: 'en' | 'es', ticket: CrewTicket): string {
+    const where = ticket.projectName ? ` · ${ticket.projectName}` : '';
+    const shown = ticket.hours !== null ? formatHours(ticket.hours) : '0';
+    return lang === 'es'
+        ? `Listo. ${shown}h en el ticket #${ticket.id}${where}. Responde UNDO para revertir.`
+        : `Got it. ${shown}h on ticket #${ticket.id}${where}. Reply UNDO to revert.`;
+}
+
+function formatProgressReply(lang: 'en' | 'es', ticket: CrewTicket): string {
+    const where = ticket.projectName ? ` on ${ticket.projectName}` : '';
+    return lang === 'es'
+        ? `Actualización registrada en #${ticket.id}${ticket.projectName ? ` · ${ticket.projectName}` : ''}.`
+        : `Recorded progress update #${ticket.id}${where}.`;
+}
+
+function matchProjectInText(text: string, projects: readonly CrewProjectInfo[]): CrewProjectInfo | null {
+    const lower = text.toLowerCase();
+    for (const proj of projects) {
+        const candidates = [proj.name, ...(proj.aliases ?? [])].filter(Boolean);
+        for (const candidate of candidates) {
+            const pattern = new RegExp(`\\b${escapeRegExp(candidate.toLowerCase())}\\b`, 'i');
+            if (pattern.test(lower)) return proj;
+        }
+    }
+    return null;
+}
+
+function matchProjectSelectionReply(text: string, projects: readonly CrewProjectInfo[]): CrewProjectInfo | null {
+    const clean = text.trim();
+    if (!clean || projects.length === 0) return null;
+
+    const indexMatch = clean.match(/^#?(\d+)\.?$/);
+    if (indexMatch) {
+        const idx = parseInt(indexMatch[1], 10) - 1;
+        if (idx >= 0 && idx < projects.length) return projects[idx];
+    }
+
+    const lower = clean.toLowerCase();
+    for (const proj of projects) {
+        const candidates = [proj.name, ...(proj.aliases ?? []), proj.scopeRef];
+        if (candidates.some((c) => c.toLowerCase() === lower)) return proj;
+    }
+    return matchProjectInText(clean, projects);
+}
+
+function asExpectation(value: JsonValue): ArmedExpectation | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const obj = value as Record<string, JsonValue>;
+    if (obj.kind !== 'expectation' || typeof obj.targetTicketId !== 'number' || typeof obj.expiresAt !== 'string') {
+        return null;
+    }
+    return obj as unknown as ArmedExpectation;
+}
+
+function asUndoAction(value: JsonValue): CrewUndoAction | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const obj = value as Record<string, JsonValue>;
+    const ticketId = typeof obj.ticketId === 'number' ? obj.ticketId : (typeof obj.bucketId === 'number' ? obj.bucketId : null);
+    if (ticketId === null || typeof obj.postEditRevision !== 'number' || typeof obj.expiresAt !== 'string') {
+        return null;
+    }
+    return {
+        ticketId,
+        bucketId: ticketId,
+        postEditRevision: obj.postEditRevision,
+        previousHours: typeof obj.previousHours === 'number' ? obj.previousHours : null,
+        previousMediaRefs: Array.isArray(obj.previousMediaRefs)
+            ? obj.previousMediaRefs.filter((item): item is string => typeof item === 'string')
+            : [],
+        previousLifecycleState: (typeof obj.previousLifecycleState === 'string'
+            ? obj.previousLifecycleState
+            : 'ACTIVE_TODAY') as LifecycleState,
+        expiresAt: obj.expiresAt,
+    };
+}
+
+// ============================================================================
+// IN-MEMORY DOMAIN STORE (Fast deterministic simulation with FakeHarnessStorage)
+// ============================================================================
+
+export interface InMemoryCrewSeed {
+    nodeId?: number;
+    timeZone?: string;
+    nextTicketId?: number;
+    projects?: CrewProjectInfo[];
+    members?: CrewMemberProfile[];
+    tickets?: CrewTicket[];
+}
+
+export class InMemoryCrewDomainStore implements CrewDomainStore {
+    private timeZones = new Map<number, string>();
+    private projectsByNode = new Map<number, CrewProjectInfo[]>();
+    private members = new Map<string, CrewMemberProfile>();
+    private tickets = new Map<number, CrewTicket>();
+    private timesheets = new Map<string, TimesheetEntry>();
+    private nextId: number;
+
+    constructor(seed: InMemoryCrewSeed = {}) {
+        const nodeId = seed.nodeId ?? 1;
+        this.nextId = seed.nextTicketId ?? 11;
+        if (seed.timeZone) {
+            this.timeZones.set(nodeId, seed.timeZone);
+        }
+        if (seed.projects) {
+            this.projectsByNode.set(nodeId, seed.projects.map((p) => structuredClone(p)));
+        }
+        for (const member of seed.members ?? []) {
+            this.members.set(`${member.nodeId}:${member.id}`, structuredClone(member));
+        }
+        for (const ticket of seed.tickets ?? []) {
+            this.tickets.set(ticket.id, structuredClone(ticket));
+            if (ticket.id >= this.nextId) {
+                this.nextId = ticket.id + 1;
+            }
+            if (ticket.hours !== null && ticket.hours > 0 && ticket.scopeRef && ticket.lifecycleState === 'ACTIVE_TODAY') {
+                this.timesheets.set(`${ticket.nodeId}:${ticket.id}`, {
+                    ticketId: ticket.id,
+                    memberId: ticket.ownerId,
+                    nodeId: ticket.nodeId,
+                    scopeRef: ticket.scopeRef,
+                    localDate: ticket.effectiveDate,
+                    hours: ticket.hours,
+                    summary: ticket.summary,
+                    mediaRefs: [...ticket.mediaRefs],
+                });
+            }
+        }
+    }
+
+    setNextTicketId(id: number): void {
+        this.nextId = id;
+    }
+
+    upsertMember(member: CrewMemberProfile): void {
+        this.members.set(`${member.nodeId}:${member.id}`, structuredClone(member));
+    }
+
+    setProjects(nodeId: number, projects: CrewProjectInfo[]): void {
+        this.projectsByNode.set(nodeId, projects.map((p) => structuredClone(p)));
+    }
+
+    setTimeZone(nodeId: number, timeZone: string): void {
+        this.timeZones.set(nodeId, timeZone);
+    }
+
+    async getNodeTimeZone(nodeId: number): Promise<string> {
+        return this.timeZones.get(nodeId) ?? 'UTC';
+    }
+
+    async listProjects(nodeId: number): Promise<CrewProjectInfo[]> {
+        return structuredClone(this.projectsByNode.get(nodeId) ?? []);
+    }
+
+    async getMember(nodeId: number, memberId: number): Promise<CrewMemberProfile | null> {
+        return structuredClone(this.members.get(`${nodeId}:${memberId}`) ?? null);
+    }
+
+    async updateMemberProjectCache(nodeId: number, memberId: number, scopeRef: string, confirmedAt: string): Promise<void> {
+        const existing = this.members.get(`${nodeId}:${memberId}`);
+        if (existing) {
+            existing.lastConfirmedScopeRef = scopeRef;
+            existing.projectConfirmedAt = confirmedAt;
+        }
+    }
+
+    async getTicket(nodeId: number, ticketId: number): Promise<CrewTicket | null> {
+        const ticket = this.tickets.get(ticketId);
+        if (!ticket || ticket.nodeId !== nodeId) return null;
+        return structuredClone(ticket);
+    }
+
+    async listMemberTickets(nodeId: number, memberId: number): Promise<CrewTicket[]> {
+        return structuredClone(
+            [...this.tickets.values()]
+                .filter((t) => t.nodeId === nodeId && t.ownerId === memberId)
+                .sort((a, b) => a.id - b.id),
+        );
+    }
+
+    async listDraftingTickets(nodeId: number, memberId?: number): Promise<CrewTicket[]> {
+        return structuredClone(
+            [...this.tickets.values()]
+                .filter((t) => t.nodeId === nodeId && t.lifecycleState === 'DRAFTING' && (memberId === undefined || t.ownerId === memberId))
+                .sort((a, b) => a.id - b.id),
+        );
+    }
+
+    async createTicket(draft: Omit<CrewTicket, 'id'>): Promise<CrewTicket> {
+        const created: CrewTicket = { ...structuredClone(draft), id: this.nextId++ };
+        this.tickets.set(created.id, structuredClone(created));
+        return structuredClone(created);
+    }
+
+    async saveTicket(ticket: CrewTicket): Promise<void> {
+        this.tickets.set(ticket.id, structuredClone(ticket));
+    }
+
+    async syncTimesheetForTicket(ticket: CrewTicket, retracted = false): Promise<void> {
+        const key = `${ticket.nodeId}:${ticket.id}`;
+        if (retracted || ticket.isProgressOnly || ticket.hours === null || ticket.hours <= 0 || !ticket.scopeRef || ticket.lifecycleState !== 'ACTIVE_TODAY') {
+            this.timesheets.delete(key);
+            return;
+        }
+        this.timesheets.set(key, {
+            ticketId: ticket.id,
+            memberId: ticket.ownerId,
+            nodeId: ticket.nodeId,
+            scopeRef: ticket.scopeRef,
+            localDate: ticket.effectiveDate,
+            hours: ticket.hours,
+            summary: ticket.summary,
+            mediaRefs: [...ticket.mediaRefs],
+        });
+    }
+
+    async getTimesheet(nodeId: number, memberId: number, localDate: string): Promise<DailyTimesheet> {
+        const entries = [...this.timesheets.values()]
+            .filter((e) => e.nodeId === nodeId && e.memberId === memberId && e.localDate === localDate)
+            .sort((a, b) => a.ticketId - b.ticketId)
+            .map((e) => structuredClone(e));
+        const totalHours = Math.round(entries.reduce((sum, e) => sum + e.hours, 0) * 100) / 100;
+        return { memberId, nodeId, localDate, entries, totalHours };
+    }
+}
+
+// ============================================================================
+// POSTGRESQL DOMAIN STORE (0001_domain.sql: nodes, members, projects, buckets, txns)
+// ============================================================================
+
+interface BucketExtractedMeta {
+    revision?: number;
+    workflow?: WorkflowPin;
+    effectiveDate?: string;
+    isProgressOnly?: boolean;
+    missingPhoto?: boolean;
+    blocker?: BlockerSignal | null;
+    readiness?: ReadinessSignal | null;
+    [key: string]: unknown;
+}
+
+function parseJsonArray(raw: string | null | undefined): string[] {
+    if (!raw) return [];
+    try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+    } catch {
+        return [];
+    }
+}
+
+function parseMeta(raw: string | null | undefined): BucketExtractedMeta {
+    if (!raw) return {};
+    try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as BucketExtractedMeta) : {};
+    } catch {
+        return {};
+    }
+}
+
+export class PostgresCrewDomainStore implements CrewDomainStore {
+    constructor(
+        private readonly sql: Sql,
+        private readonly defaults: { source?: string; fromPhone?: string } = {},
+    ) {}
+
+    async getNodeTimeZone(nodeId: number): Promise<string> {
+        const rows = await this.sql`SELECT timezone FROM nodes WHERE id = ${nodeId} LIMIT 1`;
+        return (rows[0]?.timezone as string) || 'UTC';
+    }
+
+    async listProjects(nodeId: number): Promise<CrewProjectInfo[]> {
+        const [rows, coordinators] = await Promise.all([this.sql`
+            SELECT id, name, aliases
+            FROM projects
+            WHERE node_id = ${nodeId} AND COALESCE(is_active, true) = true AND COALESCE(is_inbox, false) = false
+            ORDER BY id ASC
+        `, listConstructionProjectCoordinators(this.sql, nodeId)]);
+        const coordinatorIds = new Map<string, number[]>();
+        for (const coordinator of coordinators) {
+            const ids = coordinatorIds.get(coordinator.scope_ref) ?? [];
+            ids.push(coordinator.coordinator_id);
+            coordinatorIds.set(coordinator.scope_ref, ids);
+        }
+        return rows.map((row) => ({
+            scopeRef: String(row.id),
+            projectId: Number(row.id),
+            name: String(row.name),
+            coordinatorIds: coordinatorIds.get(String(row.id)) ?? [],
+            aliases: typeof row.aliases === 'string' && row.aliases.trim()
+                ? row.aliases.split(',').map((a: string) => a.trim()).filter(Boolean)
+                : [],
+        }));
+    }
+
+    async getMember(nodeId: number, memberId: number): Promise<CrewMemberProfile | null> {
+        const rows = await this.sql`
+            SELECT id, company_id, full_name, phone_number, role, member_kind, language_preference,
+                   last_confirmed_project_id, project_confirmed_at
+            FROM members
+            WHERE id = ${memberId} AND company_id = ${nodeId}
+            LIMIT 1
+        `;
+        const row = rows[0];
+        if (!row) return null;
+        return {
+            id: Number(row.id),
+            nodeId: Number(row.company_id),
+            name: (row.full_name as string) || `Member #${row.id}`,
+            role: (row.member_kind as string) || (row.role as string) || 'worker',
+            language: langOf(row.language_preference as string | null),
+            phone: (row.phone_number as string) || undefined,
+            lastConfirmedScopeRef: row.last_confirmed_project_id != null ? String(row.last_confirmed_project_id) : null,
+            projectConfirmedAt: row.project_confirmed_at ? new Date(row.project_confirmed_at as string | Date).toISOString() : null,
+        };
+    }
+
+    async updateMemberProjectCache(nodeId: number, memberId: number, scopeRef: string, confirmedAt: string): Promise<void> {
+        const projectId = /^\d+$/.test(scopeRef) ? Number(scopeRef) : null;
+        if (projectId === null) return;
+        await this.sql`
+            UPDATE members
+            SET last_confirmed_project_id = ${projectId},
+                project_confirmed_at = ${new Date(confirmedAt)},
+                last_inbound_at = ${new Date(confirmedAt)}
+            WHERE id = ${memberId} AND company_id = ${nodeId}
+        `;
+    }
+
+    private rowToTicket(row: Record<string, unknown>, defaultTimeZone = 'UTC'): CrewTicket {
+        const meta = parseMeta(row.extracted_data as string | null);
+        const createdAtDate = row.created_at ? new Date(row.created_at as string | Date) : new Date();
+        const updatedAtDate = row.updated_at ? new Date(row.updated_at as string | Date) : createdAtDate;
+        const lifecycleState = (row.lifecycle_state as LifecycleState | null)
+            ?? lifecycleFromStatus(row.status as string | null)
+            ?? 'DRAFTING';
+        const hoursVal = row.hours != null ? Number(row.hours) : null;
+        const projectId = row.project_id != null ? Number(row.project_id) : null;
+        const defaultCommittedRev = lifecycleState === 'ACTIVE_TODAY' || lifecycleState === 'SEALED' ? 1 : 0;
+
+        return {
+            id: Number(row.id),
+            nodeId: Number(row.node_id),
+            ownerId: Number(row.member_id),
+            scopeRef: projectId !== null ? String(projectId) : null,
+            projectName: (row.project_name as string | null) ?? (row.project_name_raw as string | null) ?? null,
+            lifecycleState,
+            revision: typeof meta.revision === 'number' ? meta.revision : defaultCommittedRev,
+            workflow: meta.workflow ?? { template: 'work_log', revision: 1 },
+            summary: (row.summary as string) || (row.raw_text as string) || 'Work',
+            rawText: (row.raw_text as string) || '',
+            hours: hoursVal !== null && Number.isFinite(hoursVal) ? hoursVal : null,
+            mediaRefs: parseJsonArray(row.image_urls as string | null),
+            audioRefs: parseJsonArray(row.audio_urls as string | null),
+            messageSids: parseJsonArray(row.message_sids as string | null),
+            effectiveDate: meta.effectiveDate ?? zonedDayBounds(defaultTimeZone, createdAtDate).label,
+            isProgressOnly: Boolean(meta.isProgressOnly),
+            missingPhoto: Boolean(meta.missingPhoto),
+            blocker: meta.blocker ?? null,
+            readiness: meta.readiness ?? null,
+            createdAt: createdAtDate.toISOString(),
+            updatedAt: updatedAtDate.toISOString(),
+        };
+    }
+
+    async getTicket(nodeId: number, ticketId: number): Promise<CrewTicket | null> {
+        const tz = await this.getNodeTimeZone(nodeId);
+        const rows = await this.sql`
+            SELECT b.*, p.name AS project_name
+            FROM buckets b
+            LEFT JOIN projects p ON p.id = b.project_id
+            WHERE b.id = ${ticketId} AND b.node_id = ${nodeId}
+            LIMIT 1
+        `;
+        return rows[0] ? this.rowToTicket(rows[0] as Record<string, unknown>, tz) : null;
+    }
+
+    async listMemberTickets(nodeId: number, memberId: number): Promise<CrewTicket[]> {
+        const tz = await this.getNodeTimeZone(nodeId);
+        const rows = await this.sql`
+            SELECT b.*, p.name AS project_name
+            FROM buckets b
+            LEFT JOIN projects p ON p.id = b.project_id
+            WHERE b.node_id = ${nodeId} AND b.member_id = ${memberId}
+            ORDER BY b.id ASC
+        `;
+        return rows.map((r) => this.rowToTicket(r as Record<string, unknown>, tz));
+    }
+
+    async listDraftingTickets(nodeId: number, memberId?: number): Promise<CrewTicket[]> {
+        const tz = await this.getNodeTimeZone(nodeId);
+        const rows = memberId !== undefined
+            ? await this.sql`
+                SELECT b.*, p.name AS project_name
+                FROM buckets b
+                LEFT JOIN projects p ON p.id = b.project_id
+                WHERE b.node_id = ${nodeId} AND b.member_id = ${memberId} AND b.lifecycle_state = 'DRAFTING'
+                ORDER BY b.id ASC
+            `
+            : await this.sql`
+                SELECT b.*, p.name AS project_name
+                FROM buckets b
+                LEFT JOIN projects p ON p.id = b.project_id
+                WHERE b.node_id = ${nodeId} AND b.lifecycle_state = 'DRAFTING'
+                ORDER BY b.id ASC
+            `;
+        return rows.map((r) => this.rowToTicket(r as Record<string, unknown>, tz));
+    }
+
+    private serializeMeta(existingRaw: string | null | undefined, ticket: Omit<CrewTicket, 'id'> | CrewTicket): string {
+        const base = parseMeta(existingRaw);
+        const merged: BucketExtractedMeta = {
+            ...base,
+            revision: ticket.revision,
+            workflow: ticket.workflow,
+            effectiveDate: ticket.effectiveDate,
+            isProgressOnly: ticket.isProgressOnly,
+            missingPhoto: ticket.missingPhoto,
+            blocker: ticket.blocker,
+            readiness: ticket.readiness,
+        };
+        return JSON.stringify(merged);
+    }
+
+    async createTicket(draft: Omit<CrewTicket, 'id'>): Promise<CrewTicket> {
+        const projectId = draft.scopeRef && /^\d+$/.test(draft.scopeRef) ? Number(draft.scopeRef) : null;
+        const member = await this.getMember(draft.nodeId, draft.ownerId);
+        const fromPhone = member?.phone ?? this.defaults.fromPhone ?? 'unknown';
+        const source = this.defaults.source ?? 'whatsapp';
+        const metaJson = this.serializeMeta(null, draft);
+        const rows = await this.sql`
+            INSERT INTO buckets (
+                member_id, node_id, project_id, project_name_raw, source, from_phone,
+                raw_text, summary, hours, image_urls, audio_urls, message_sids,
+                status, lifecycle_state, extracted_data, created_at, updated_at
+            )
+            VALUES (
+                ${draft.ownerId}, ${draft.nodeId}, ${projectId}, ${draft.projectName}, ${source}, ${fromPhone},
+                ${draft.rawText}, ${draft.summary}, ${draft.hours},
+                ${JSON.stringify(draft.mediaRefs)}, ${JSON.stringify(draft.audioRefs)}, ${JSON.stringify(draft.messageSids)},
+                ${bucketStatusFor(draft.lifecycleState)}, ${draft.lifecycleState}, ${metaJson},
+                ${new Date(draft.createdAt)}, ${new Date(draft.updatedAt)}
+            )
+            RETURNING id
+        `;
+        return { ...structuredClone(draft), id: Number(rows[0].id) };
+    }
+
+    async saveTicket(ticket: CrewTicket): Promise<void> {
+        const existing = await this.sql`SELECT extracted_data FROM buckets WHERE id = ${ticket.id} LIMIT 1`;
+        const metaJson = this.serializeMeta(existing[0]?.extracted_data as string | undefined, ticket);
+        const projectId = ticket.scopeRef && /^\d+$/.test(ticket.scopeRef) ? Number(ticket.scopeRef) : null;
+        await this.sql`
+            UPDATE buckets
+            SET project_id = ${projectId},
+                project_name_raw = ${ticket.projectName},
+                raw_text = ${ticket.rawText},
+                summary = ${ticket.summary},
+                hours = ${ticket.hours},
+                image_urls = ${JSON.stringify(ticket.mediaRefs)},
+                audio_urls = ${JSON.stringify(ticket.audioRefs)},
+                message_sids = ${JSON.stringify(ticket.messageSids)},
+                status = ${bucketStatusFor(ticket.lifecycleState)},
+                lifecycle_state = ${ticket.lifecycleState},
+                extracted_data = ${metaJson},
+                updated_at = ${new Date(ticket.updatedAt)}
+            WHERE id = ${ticket.id} AND node_id = ${ticket.nodeId}
+        `;
+    }
+
+    async syncTimesheetForTicket(ticket: CrewTicket, retracted = false): Promise<void> {
+        if (retracted || ticket.isProgressOnly || ticket.hours === null || ticket.hours <= 0 || ticket.lifecycleState !== 'ACTIVE_TODAY') {
+            await this.sql`DELETE FROM txns WHERE bucket_id = ${ticket.id}`;
+            return;
+        }
+        const projectId = ticket.scopeRef && /^\d+$/.test(ticket.scopeRef) ? Number(ticket.scopeRef) : null;
+        const job = `${ticket.summary} - ${ticket.hours}h`;
+        const labor = `${ticket.summary} for ${ticket.hours}h`;
+        const evidence = JSON.stringify(ticket.mediaRefs);
+        const existing = await this.sql`SELECT id FROM txns WHERE bucket_id = ${ticket.id} LIMIT 1`;
+        if (existing.length > 0) {
+            await this.sql`
+                UPDATE txns
+                SET project_id = ${projectId},
+                    job = ${job},
+                    scope_description = ${ticket.summary},
+                    labor = ${labor},
+                    evidence = ${evidence},
+                    time = ${ticket.hours},
+                    status = 'COMPLETED'
+                WHERE bucket_id = ${ticket.id}
+            `;
+        } else {
+            await this.sql`
+                INSERT INTO txns (
+                    bucket_id, company_id, user_id, project_id, job, evidence,
+                    scope_description, labor, time, potential_change, status, created_at
+                )
+                VALUES (
+                    ${ticket.id}, ${ticket.nodeId}, ${ticket.ownerId}, ${projectId}, ${job}, ${evidence},
+                    ${ticket.summary}, ${labor}, ${ticket.hours}, false, 'COMPLETED', ${new Date(ticket.updatedAt)}
+                )
+            `;
+        }
+    }
+
+    async getTimesheet(nodeId: number, memberId: number, localDate: string): Promise<DailyTimesheet> {
+        const tz = await this.getNodeTimeZone(nodeId);
+        const rows = await this.sql`
+            SELECT t.bucket_id, t.project_id, t.scope_description, t.time, t.evidence,
+                   b.extracted_data, b.created_at
+            FROM txns t
+            INNER JOIN buckets b ON b.id = t.bucket_id
+            WHERE t.company_id = ${nodeId} AND t.user_id = ${memberId} AND t.time IS NOT NULL AND t.time > 0
+            ORDER BY t.bucket_id ASC
+        `;
+        const entries: TimesheetEntry[] = [];
+        for (const row of rows) {
+            const meta = parseMeta(row.extracted_data as string | null);
+            const effDate = meta.effectiveDate
+                ?? zonedDayBounds(tz, row.created_at ? new Date(row.created_at as string | Date) : new Date()).label;
+            if (effDate !== localDate) continue;
+            entries.push({
+                ticketId: Number(row.bucket_id),
+                memberId,
+                nodeId,
+                scopeRef: row.project_id != null ? String(row.project_id) : '',
+                localDate,
+                hours: Number(row.time),
+                summary: (row.scope_description as string) || 'Work',
+                mediaRefs: parseJsonArray(row.evidence as string | null),
+            });
+        }
+        const totalHours = Math.round(entries.reduce((sum, e) => sum + e.hours, 0) * 100) / 100;
+        return { memberId, nodeId, localDate, entries, totalHours };
+    }
+}
+
+// ============================================================================
+// CORE CREW COORDINATOR ENGINE (M0/M1 HarnessStorage + CrewDomainStore)
+// ============================================================================
+
+export interface CrewTurnInput {
+    tryBareRelayReply?: () => Promise<CrewTurnResult | null>;
+    nodeId?: number;
+    actor: CrewMemberProfile;
+    text?: string;
+    mediaRefs?: string[];
+    audioRefs?: string[];
+    messageSid?: string | null;
+    source?: SourceRef;
+    receipt?: InboundReceipt;
+    replyToProviderId?: string;
+    correlationKey?: string;
+    /** Optional Jev System 1 verdict confirming bare text is a field work report. */
+    workLogVerified?: boolean;
+    now?: Date | string;
+}
+
+export interface CrewTurnResult {
+    handled: boolean;
+    duplicate?: boolean;
+    reply: string;
+    ticketId?: number;
+    revision?: number;
+    lifecycleState?: LifecycleState;
+    verdict?: CrewPolicyVerdict;
+    evidence?: EvidenceEvent | null;
+}
+
+export interface CloseBurstInput {
+    nodeId: number;
+    actorId?: number;
+    ticketId?: number;
+    now?: Date | string;
+    onlyExpired?: boolean;
+}
+
+export interface ClosedBurstItem {
+    ticketId: number;
+    lifecycleState: LifecycleState;
+    prompt: string | null;
+    intent: OutboundIntent | null;
+}
+
+export class CrewCoordinator {
+    private readonly storage: HarnessStorage;
+    readonly domain: CrewDomainStore;
+    private config: ConstructionConfig;
+    private readonly autoReconcile: boolean;
+
+    constructor(deps: {
+        storage: HarnessStorage;
+        autoReconcile?: boolean;
+        domain: CrewDomainStore;
+        config?: ConstructionConfig;
+    }) {
+        this.storage = deps.storage;
+        this.domain = deps.domain;
+        this.config = deps.config ?? DEFAULT_CONSTRUCTION_CONFIG;
+        this.autoReconcile = deps.autoReconcile !== false;
+    }
+
+    private async reconcileEvidenceIfNeeded(
+        evidence: EvidenceEvent | null | undefined,
+        projects: readonly CrewProjectInfo[],
+        nowIso: string,
+        timeZone: string,
+    ): Promise<void> {
+        if (!this.autoReconcile || !evidence?.scopeRef) return;
+        const pack = getDomainPack(evidence.packId);
+        if (!pack.onEvidence) return;
+        await pack.onEvidence({
+            storage: this.storage,
+            evidence,
+            projects,
+            nowIso,
+            options: {
+                config: this.config,
+                timeZone,
+                source: evidence.source,
+            },
+        });
+    }
+
+    setConfig(config: ConstructionConfig): void {
+        this.config = constructionConfig.parse(config);
+    }
+
+    async getTimesheet(nodeId: number, memberId: number, localDate: string): Promise<DailyTimesheet> {
+        return this.domain.getTimesheet(nodeId, memberId, localDate);
+    }
+
+    async getTicket(nodeId: number, ticketId: number): Promise<CrewTicket | null> {
+        return this.domain.getTicket(nodeId, ticketId);
+    }
+
+    private async loadOrCreateSession(
+        nodeId: number,
+        memberId: number,
+        localDate: string,
+        now: Date,
+    ): Promise<{ session: ActorSession; expectedRevision: number | null }> {
+        const key: ActorSessionKey = { nodeId, packId: 'construction', memberId, sessionDate: localDate };
+        const existing = await this.storage.getSession(key);
+        if (existing) {
+            return { session: existing, expectedRevision: existing.revision };
+        }
+
+        // Carry across local midnight any unexpired pendingTurn or lastUndoableAction.
+        const prevDate = addDaysToDateLabel(localDate, -1);
+        const prevSession = await this.storage.getSession({
+            nodeId, packId: 'construction', memberId, sessionDate: prevDate,
+        });
+
+        let carriedPending: JsonValue = null;
+        let carriedUndo: JsonValue = null;
+        if (prevSession) {
+            const exp = asExpectation(prevSession.pendingTurn);
+            if (exp && Date.parse(exp.expiresAt) > now.getTime()) {
+                carriedPending = prevSession.pendingTurn;
+            }
+            const undo = asUndoAction(prevSession.lastUndoableAction);
+            if (undo && Date.parse(undo.expiresAt) > now.getTime()) {
+                carriedUndo = prevSession.lastUndoableAction;
+            }
+        }
+
+        return {
+            session: {
+                ...key,
+                revision: 0,
+                context: null,
+                pendingTurn: carriedPending,
+                lastUndoableAction: carriedUndo,
+                recentTurns: [],
+                recentTargets: [],
+                nudgeCount: 0,
+                lastNudgeAt: null,
+                snoozeNudgesUntil: null,
+                shiftReconciled: false,
+            },
+            expectedRevision: null,
+        };
+    }
+
+    private async commitSession(
+        current: { session: ActorSession; expectedRevision: number | null },
+        mutate: (draft: ActorSession) => void,
+    ): Promise<ActorSession> {
+        const next = structuredClone(current.session);
+        mutate(next);
+        next.revision = (current.expectedRevision ?? 0) + 1;
+        const saved = await this.storage.saveSession(next, current.expectedRevision);
+        if (!saved) {
+            throw new Error(`Concurrent session modification for member #${next.memberId}`);
+        }
+        current.session = next;
+        current.expectedRevision = next.revision;
+        return next;
+    }
+
+    private async resolveGoalAssignedScopes(
+        nodeId: number,
+        memberId: number,
+        projects: readonly CrewProjectInfo[],
+    ): Promise<string[]> {
+        const matched = new Set<string>();
+        for (const proj of projects) {
+            const coordinatorIds = proj.coordinatorIds ?? (proj.coordinatorId === undefined ? [] : [proj.coordinatorId]);
+            for (const coordinatorId of coordinatorIds) {
+                const goals = await this.storage.listGoals({
+                    nodeId, packId: 'construction', coordinatorId, scopeKind: 'project', scopeRef: proj.scopeRef,
+                });
+                if (goals.some(goal => goal.status !== 'cancelled' && (
+                    goal.ownerId === memberId || goal.participants.some(p => p.memberId === memberId)
+                ))) {
+                    matched.add(proj.scopeRef);
+                    break;
+                }
+            }
+        }
+        return [...matched];
+    }
+
+    private async resolveActorScope(
+        nodeId: number,
+        actor: CrewMemberProfile,
+        text: string,
+        projects: readonly CrewProjectInfo[],
+        now: Date,
+    ): Promise<{ resolved: CrewProjectInfo | null; ambiguous: boolean }> {
+        const mentioned = matchProjectInText(text, projects);
+        if (mentioned) {
+            return { resolved: mentioned, ambiguous: false };
+        }
+
+        const assignedRefs = actor.assignedScopeRefs && actor.assignedScopeRefs.length > 0
+            ? actor.assignedScopeRefs
+            : await this.resolveGoalAssignedScopes(nodeId, actor.id, projects);
+
+        if (assignedRefs.length === 1) {
+            const proj = projects.find((p) => p.scopeRef === assignedRefs[0])
+                ?? { scopeRef: assignedRefs[0], name: assignedRefs[0] };
+            return { resolved: proj, ambiguous: false };
+        }
+        if (assignedRefs.length > 1) {
+            return { resolved: null, ambiguous: true };
+        }
+
+        if (actor.lastConfirmedScopeRef && actor.projectConfirmedAt) {
+            const ageMs = now.getTime() - Date.parse(actor.projectConfirmedAt);
+            if (ageMs >= 0 && ageMs <= 6 * 60 * 60_000) {
+                const cached = projects.find((p) => p.scopeRef === actor.lastConfirmedScopeRef);
+                if (cached) return { resolved: cached, ambiguous: false };
+            }
+        }
+
+        if (projects.length === 1) {
+            return { resolved: projects[0], ambiguous: false };
+        }
+
+        return { resolved: null, ambiguous: projects.length > 1 };
+    }
+
+    private buildEvidenceEvent(
+        ticket: CrewTicket,
+        source: SourceRef,
+        actorId: number,
+        occurredAt: string,
+        correlationKey?: string,
+        retracted = false,
+    ): EvidenceEvent {
+        return {
+            nodeId: ticket.nodeId,
+            packId: 'construction',
+            scopeKind: 'project',
+            scopeRef: ticket.scopeRef!,
+            version: 1,
+            source,
+            actorId,
+            ...(correlationKey ? { correlationKey } : {}),
+            record: { kind: 'bucket', id: ticket.id, revision: ticket.revision },
+            occurredAt,
+            effectiveDate: ticket.effectiveDate,
+            summary: ticket.summary,
+            hours: ticket.isProgressOnly ? null : ticket.hours,
+            blocker: ticket.blocker,
+            readiness: ticket.readiness,
+            retracted,
+        };
+    }
+
+    /**
+     * Close active photo bursts in DRAFTING state, advancing missing-hours drafts to PENDING_HOURS
+     * and enqueuing the prompt intent.
+     */
+    async closeBurst(input: CloseBurstInput): Promise<ClosedBurstItem[]> {
+        const now = input.now instanceof Date ? input.now : (input.now ? new Date(input.now) : new Date());
+        const timeZone = await this.domain.getNodeTimeZone(input.nodeId);
+        const localDate = zonedDayBounds(timeZone, now).label;
+
+        const candidates = input.ticketId !== undefined
+            ? (await this.domain.getTicket(input.nodeId, input.ticketId) ? [await this.domain.getTicket(input.nodeId, input.ticketId)!] : [])
+            : await this.domain.listDraftingTickets(input.nodeId, input.actorId);
+
+        const closed: ClosedBurstItem[] = [];
+        const projects = await this.domain.listProjects(input.nodeId);
+
+        for (const maybeTicket of candidates) {
+            if (!maybeTicket || maybeTicket.lifecycleState !== 'DRAFTING') continue;
+            if (input.onlyExpired && now.getTime() - Date.parse(maybeTicket.updatedAt) < BURST_WINDOW_MS) {
+                continue;
+            }
+
+            const member = await this.domain.getMember(input.nodeId, maybeTicket.ownerId);
+            const lang = langOf(member?.language);
+            const sessionHolder = await this.loadOrCreateSession(input.nodeId, maybeTicket.ownerId, localDate, now);
+
+            if (!maybeTicket.scopeRef) {
+                maybeTicket.lifecycleState = 'PENDING_PROJECT';
+                maybeTicket.updatedAt = now.toISOString();
+                await this.domain.saveTicket(maybeTicket);
+
+                const prompt = formatProjectSelectPrompt(lang, maybeTicket.summary, projects);
+                const expectation: ArmedExpectation = {
+                    kind: 'expectation',
+                    expecting: 'PROJECT',
+                    targetTicketId: maybeTicket.id,
+                    targetRevision: maybeTicket.revision,
+                    scopeKind: 'project',
+                    scopeRef: '',
+                    expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                };
+                await this.commitSession(sessionHolder, (s) => {
+                    s.pendingTurn = expectation;
+                });
+                closed.push({ ticketId: maybeTicket.id, lifecycleState: 'PENDING_PROJECT', prompt, intent: null });
+                continue;
+            }
+
+            if (maybeTicket.hours === null && !maybeTicket.isProgressOnly) {
+                maybeTicket.lifecycleState = 'PENDING_HOURS';
+                maybeTicket.updatedAt = now.toISOString();
+                await this.domain.saveTicket(maybeTicket);
+
+                const prompt = formatMissingHoursPrompt(lang, maybeTicket.projectName, maybeTicket.id);
+                const expectation: ArmedExpectation = {
+                    kind: 'expectation',
+                    expecting: 'HOURS',
+                    targetTicketId: maybeTicket.id,
+                    targetRevision: maybeTicket.revision,
+                    scopeKind: 'project',
+                    scopeRef: maybeTicket.scopeRef,
+                    expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                };
+                await this.commitSession(sessionHolder, (s) => {
+                    s.pendingTurn = expectation;
+                });
+
+                const intent: OutboundIntent = {
+                    nodeId: input.nodeId,
+                    packId: 'construction',
+                    scopeKind: 'project',
+                    scopeRef: maybeTicket.scopeRef,
+                    version: 1,
+                    effectKey: `crew:burst_close:${maybeTicket.id}:missing_hours`,
+                    goal: null,
+                    source: { provider: 'harness', accountId: `node-${input.nodeId}`, eventId: `burst-close-${maybeTicket.id}` },
+                    recipientId: maybeTicket.ownerId,
+                    purpose: 'missing_fact',
+                    channel: 'whatsapp',
+                    body: prompt,
+                    releaseAt: now.toISOString(),
+                    expiresAt: new Date(now.getTime() + 8 * 60 * 60_000).toISOString(),
+                };
+                await this.storage.enqueue(intent);
+                closed.push({ ticketId: maybeTicket.id, lifecycleState: 'PENDING_HOURS', prompt, intent });
+                continue;
+            }
+
+            if (!maybeTicket.missingPhoto) {
+                maybeTicket.lifecycleState = 'ACTIVE_TODAY';
+                maybeTicket.revision += 1;
+                maybeTicket.updatedAt = now.toISOString();
+                await this.domain.saveTicket(maybeTicket);
+                await this.domain.syncTimesheetForTicket(maybeTicket);
+                const ev = this.buildEvidenceEvent(
+                    maybeTicket,
+                    { provider: 'harness', accountId: `node-${input.nodeId}`, eventId: `burst-close-${maybeTicket.id}` },
+                    maybeTicket.ownerId,
+                    now.toISOString(),
+                );
+                await this.storage.appendEvidence(ev);
+                await this.reconcileEvidenceIfNeeded(ev, projects, now.toISOString(), timeZone);
+                closed.push({ ticketId: maybeTicket.id, lifecycleState: 'ACTIVE_TODAY', prompt: null, intent: null });
+            }
+        }
+
+        return closed;
+    }
+
+    /**
+     * Process an inbound crew/foreman work-reporting turn with MessageSid idempotency,
+     * lifecycle management, own-work edit authorization, UNDO, timesheet sync, and EvidenceEvent emission.
+     */
+    async processTurn(turn: CrewTurnInput): Promise<CrewTurnResult> {
+        const nodeId = turn.receipt?.nodeId ?? turn.nodeId ?? turn.actor.nodeId;
+        const nowInput = turn.receipt?.receivedAt ?? turn.now;
+        const now = nowInput instanceof Date ? nowInput : (nowInput ? new Date(nowInput) : new Date());
+        const nowIso = now.toISOString();
+        const text = (turn.receipt?.text ?? turn.text ?? '').trim();
+        const mediaRefs = turn.receipt?.mediaRefs ?? turn.mediaRefs ?? [];
+        const audioRefs = turn.audioRefs ?? [];
+        const correlationKey = turn.receipt?.correlationKey ?? turn.correlationKey;
+        const replyToProviderId = turn.receipt?.replyToProviderId ?? turn.replyToProviderId;
+
+        const hasDurableSource = Boolean(turn.receipt || turn.source || turn.messageSid);
+        const source: SourceRef = turn.receipt?.source
+            ?? turn.source
+            ?? {
+                provider: 'twilio',
+                accountId: `node-${nodeId}`,
+                eventId: turn.messageSid || `ephemeral-${nodeId}-${turn.actor.id}-${now.getTime()}`,
+            };
+
+        const tenant: Tenant = { nodeId, packId: 'construction' };
+        const inboundReceipt: InboundReceipt = turn.receipt ?? {
+            nodeId,
+            packId: 'construction',
+            version: 1,
+            source,
+            actorId: turn.actor.id,
+            receivedAt: nowIso,
+            text,
+            mediaRefs: [...mediaRefs],
+            ...(replyToProviderId ? { replyToProviderId } : {}),
+            ...(correlationKey ? { correlationKey } : {}),
+        };
+
+        if (!text && mediaRefs.length === 0 && audioRefs.length === 0) {
+            return { handled: false, reply: '' };
+        }
+
+        // 1. MessageSid / InboundReceipt idempotency
+        if (hasDurableSource) {
+            const stored = await this.storage.recordReceipt(inboundReceipt);
+            if (stored.state === 'processed') {
+                return {
+                    handled: true,
+                    duplicate: true,
+                    reply: stored.acknowledgement ?? '',
+                };
+            }
+        }
+
+        const storedMember = await this.domain.getMember(nodeId, turn.actor.id);
+        const actor: CrewMemberProfile = {
+            ...storedMember,
+            ...turn.actor,
+            nodeId,
+            assignedScopeRefs: turn.actor.assignedScopeRefs ?? storedMember?.assignedScopeRefs,
+            lastConfirmedScopeRef: turn.actor.lastConfirmedScopeRef ?? storedMember?.lastConfirmedScopeRef,
+            projectConfirmedAt: turn.actor.projectConfirmedAt ?? storedMember?.projectConfirmedAt,
+        };
+        const lang = langOf(actor.language);
+        const timeZone = await this.domain.getNodeTimeZone(nodeId);
+        const localDate = zonedDayBounds(timeZone, now).label;
+        const projects = await this.domain.listProjects(nodeId);
+        const sessionHolder = await this.loadOrCreateSession(nodeId, actor.id, localDate, now);
+
+        const finish = async (result: CrewTurnResult): Promise<CrewTurnResult> => {
+            await this.reconcileEvidenceIfNeeded(result.evidence, projects, nowIso, timeZone);
+            if (hasDurableSource && result.handled) {
+                await this.storage.completeReceipt(tenant, source, result.reply);
+                await recordTurnCommitment(this.storage, {
+                    nodeId,
+                    packId: 'construction',
+                    version: 1,
+                    source,
+                    actorId: actor.id,
+                    decidedBy: 'pack_handler',
+                    command: result.lifecycleState ?? null,
+                    status: result.handled ? 'handled' : 'unhandled',
+                    reply: result.reply,
+                    effectKeys: result.evidence
+                        ? [`evidence:${result.evidence.record.kind}:${result.evidence.record.id}:${result.evidence.record.revision}`]
+                        : [],
+                    createdAt: nowIso,
+                });
+            }
+            return result;
+        };
+
+        // 2. System 0 — UNDO within UNDO_WINDOW_MS while postEditRevision matches
+        if (isUndoMessage(text) && mediaRefs.length === 0) {
+            const undo = asUndoAction(sessionHolder.session.lastUndoableAction);
+            if (!undo || Date.parse(undo.expiresAt) <= now.getTime()) {
+                if (undo) {
+                    await this.commitSession(sessionHolder, (s) => {
+                        s.lastUndoableAction = null;
+                    });
+                }
+                return finish({
+                    handled: true,
+                    reply: lang === 'es' ? 'No hay nada que deshacer.' : 'Nothing to undo.',
+                });
+            }
+
+            const ticket = await this.domain.getTicket(nodeId, undo.ticketId);
+            if (!ticket || ticket.ownerId !== actor.id || !isEditable(ticket.lifecycleState)) {
+                await this.commitSession(sessionHolder, (s) => {
+                    s.lastUndoableAction = null;
+                });
+                return finish({
+                    handled: true,
+                    verdict: { decision: 'DENY', reasonCode: 'undo_unavailable', userMessage: 'Nothing to undo.' },
+                    reply: lang === 'es' ? 'No hay nada que deshacer.' : 'Nothing to undo.',
+                });
+            }
+
+            if (ticket.revision !== undo.postEditRevision) {
+                await this.commitSession(sessionHolder, (s) => {
+                    s.lastUndoableAction = null;
+                });
+                const staleMsg = lang === 'es'
+                    ? `No se puede deshacer #${ticket.id} porque tuvo otro cambio posterior.`
+                    : `Cannot undo #${ticket.id} because it was updated after that edit.`;
+                return finish({
+                    handled: true,
+                    verdict: { decision: 'DENY', reasonCode: 'undo_revision_mismatch', userMessage: staleMsg },
+                    reply: staleMsg,
+                });
+            }
+
+            const restoredToNoHours = undo.previousHours === null && !ticket.isProgressOnly;
+            ticket.hours = undo.previousHours;
+            ticket.mediaRefs = [...undo.previousMediaRefs];
+            ticket.lifecycleState = restoredToNoHours ? 'PENDING_HOURS' : (undo.previousLifecycleState || 'ACTIVE_TODAY');
+            ticket.revision += 1;
+            ticket.updatedAt = nowIso;
+
+            await this.domain.saveTicket(ticket);
+            await this.domain.syncTimesheetForTicket(ticket, restoredToNoHours);
+
+            await this.commitSession(sessionHolder, (s) => {
+                s.lastUndoableAction = null;
+                s.shiftReconciled = false;
+                if (restoredToNoHours && ticket.scopeRef) {
+                    s.pendingTurn = {
+                        kind: 'expectation',
+                        expecting: 'HOURS',
+                        targetTicketId: ticket.id,
+                        targetRevision: ticket.revision,
+                        scopeKind: 'project',
+                        scopeRef: ticket.scopeRef,
+                        expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                    } satisfies ArmedExpectation;
+                }
+            });
+
+            let evidence: EvidenceEvent | null = null;
+            if (ticket.scopeRef) {
+                evidence = this.buildEvidenceEvent(ticket, source, actor.id, nowIso, correlationKey, restoredToNoHours);
+                await this.storage.appendEvidence(evidence);
+            }
+
+            const reply = ticket.hours !== null
+                ? (lang === 'es'
+                    ? `Deshecho. #${ticket.id} restaurado a ${formatHours(ticket.hours)} horas.`
+                    : `Undone. #${ticket.id} restored to ${formatHours(ticket.hours)} hours.`)
+                : (lang === 'es'
+                    ? `Listo. El ticket #${ticket.id} volvió a como estaba.`
+                    : `Undone. Ticket #${ticket.id} is back to what it was.`);
+
+            return finish({
+                handled: true,
+                reply,
+                ticketId: ticket.id,
+                revision: ticket.revision,
+                lifecycleState: ticket.lifecycleState,
+                verdict: { decision: 'ALLOW_FREEFORM' },
+                evidence,
+            });
+        }
+
+        // 3. System 0 — Nudge snooze ("stop", "busy", "driving")
+        if (isSnoozeCommand(text) && mediaRefs.length === 0) {
+            const snoozeUntil = new Date(now.getTime() + 8 * 60 * 60_000).toISOString();
+            await this.commitSession(sessionHolder, (s) => {
+                s.snoozeNudgesUntil = snoozeUntil;
+            });
+            return finish({
+                handled: true,
+                reply: lang === 'es'
+                    ? 'Entendido. Pausaré los recordatorios por 8 horas.'
+                    : 'Got it. Pausing reminders for 8 hours.',
+            });
+        }
+
+        // 4. System 0 — Armed 3-minute photo announcement ("I'm about to send a photo for #11")
+        const explicitTicketId = ticketIdFromText(text);
+        if (isMediaAnnouncement(text) && mediaRefs.length === 0) {
+            let targetId = explicitTicketId;
+            if (targetId === null) {
+                const ownTickets = await this.domain.listMemberTickets(nodeId, actor.id);
+                const latestEditable = [...ownTickets].reverse().find((t) => isEditable(t.lifecycleState));
+                targetId = latestEditable?.id ?? null;
+            }
+            if (targetId !== null) {
+                const ticket = await this.domain.getTicket(nodeId, targetId);
+                if (!ticket) {
+                    return finish({
+                        handled: true,
+                        verdict: { decision: 'DENY', reasonCode: 'ticket_not_found', userMessage: `I can't find ticket #${targetId}.` },
+                        reply: lang === 'es' ? `No encuentro el ticket #${targetId}.` : `I can't find ticket #${targetId}.`,
+                    });
+                }
+                if (ticket.ownerId !== actor.id) {
+                    const owner = await this.domain.getMember(nodeId, ticket.ownerId);
+                    const denyMsg = formatOwnershipDenial(owner?.name, ticket.id, lang);
+                    return finish({
+                        handled: true,
+                        verdict: { decision: 'DENY', reasonCode: 'not_ticket_owner', userMessage: denyMsg },
+                        reply: denyMsg,
+                    });
+                }
+                if (!isEditable(ticket.lifecycleState)) {
+                    const sealedMsg = formatSealedDenial(lang, ticket.id);
+                    return finish({
+                        handled: true,
+                        verdict: { decision: 'DENY', reasonCode: 'ticket_sealed', userMessage: sealedMsg },
+                        reply: sealedMsg,
+                    });
+                }
+
+                const expectation: ArmedExpectation = {
+                    kind: 'expectation',
+                    expecting: 'MEDIA',
+                    targetTicketId: ticket.id,
+                    targetRevision: ticket.revision,
+                    scopeKind: 'project',
+                    scopeRef: ticket.scopeRef ?? '',
+                    expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                };
+                await this.commitSession(sessionHolder, (s) => {
+                    s.pendingTurn = expectation;
+                });
+                return finish({
+                    handled: true,
+                    ticketId: ticket.id,
+                    revision: ticket.revision,
+                    lifecycleState: ticket.lifecycleState,
+                    verdict: { decision: 'ALLOW_FREEFORM' },
+                    reply: lang === 'es'
+                        ? `Listo. Manda la foto del ticket #${ticket.id}.`
+                        : `Ready. Send the photo for ticket #${ticket.id}.`,
+                });
+            }
+        }
+
+        // 5. System 0 — Explicit #ticket reference (ownership & editable check inside write path)
+        if (explicitTicketId !== null) {
+            const ticket = await this.domain.getTicket(nodeId, explicitTicketId);
+            if (!ticket) {
+                const msg = lang === 'es'
+                    ? `No encuentro el ticket #${explicitTicketId}.`
+                    : `I can't find ticket #${explicitTicketId}.`;
+                return finish({
+                    handled: true,
+                    verdict: { decision: 'DENY', reasonCode: 'ticket_not_found', userMessage: msg },
+                    reply: msg,
+                });
+            }
+
+            if (ticket.ownerId !== actor.id) {
+                const owner = await this.domain.getMember(nodeId, ticket.ownerId);
+                const denyMsg = formatOwnershipDenial(owner?.name, ticket.id, lang);
+                return finish({
+                    handled: true,
+                    verdict: { decision: 'DENY', reasonCode: 'not_ticket_owner', userMessage: denyMsg },
+                    reply: denyMsg,
+                });
+            }
+
+            if (!isEditable(ticket.lifecycleState)) {
+                const sealedMsg = formatSealedDenial(lang, ticket.id);
+                return finish({
+                    handled: true,
+                    verdict: { decision: 'DENY', reasonCode: 'ticket_sealed', userMessage: sealedMsg },
+                    reply: sealedMsg,
+                });
+            }
+
+            const statedHours = trailingHours(text) ?? extractStatedHours(text);
+            const mentionedProject = matchProjectInText(text, projects);
+            const blocker = extractBlockerSignal(text);
+            const readiness = extractReadinessSignal(text);
+
+            const previousHours = ticket.hours;
+            const previousMediaRefs = [...ticket.mediaRefs];
+            const previousLifecycleState = ticket.lifecycleState;
+
+            if (mediaRefs.length > 0) {
+                ticket.mediaRefs = Array.from(new Set([...ticket.mediaRefs, ...mediaRefs]));
+                ticket.missingPhoto = false;
+            }
+            if (statedHours !== null) {
+                ticket.hours = statedHours;
+                ticket.isProgressOnly = false;
+            }
+            if (mentionedProject) {
+                ticket.scopeRef = mentionedProject.scopeRef;
+                ticket.projectName = mentionedProject.name;
+            }
+            if (blocker) ticket.blocker = blocker;
+            if (readiness) ticket.readiness = readiness;
+            if (turn.messageSid && !ticket.messageSids.includes(turn.messageSid)) {
+                ticket.messageSids.push(turn.messageSid);
+            }
+
+            const wf = resolveWorkflow(this.config, 'work_log', ticket.workflow);
+            const requiresPhoto = wf.template === 'work_log' && wf.additional_required_fields.includes('photo');
+            ticket.missingPhoto = !ticket.isProgressOnly && requiresPhoto && ticket.mediaRefs.length === 0;
+
+            const readyToCommit = Boolean(ticket.scopeRef)
+                && (ticket.isProgressOnly || (ticket.hours !== null && !ticket.missingPhoto));
+
+            if (readyToCommit) {
+                ticket.lifecycleState = 'ACTIVE_TODAY';
+                ticket.revision += 1;
+                ticket.updatedAt = nowIso;
+                await this.domain.saveTicket(ticket);
+                await this.domain.syncTimesheetForTicket(ticket);
+
+                const undoAction: CrewUndoAction = {
+                    ticketId: ticket.id,
+                    bucketId: ticket.id,
+                    postEditRevision: ticket.revision,
+                    previousHours,
+                    previousMediaRefs,
+                    previousLifecycleState,
+                    expiresAt: new Date(now.getTime() + UNDO_WINDOW_MS).toISOString(),
+                };
+                await this.commitSession(sessionHolder, (s) => {
+                    s.lastUndoableAction = undoAction;
+                    s.shiftReconciled = false;
+                    const exp = asExpectation(s.pendingTurn);
+                    if (exp && exp.targetTicketId === ticket.id) {
+                        s.pendingTurn = null;
+                    }
+                });
+
+                const evidence = this.buildEvidenceEvent(ticket, source, actor.id, nowIso, correlationKey);
+                await this.storage.appendEvidence(evidence);
+
+                const reply = mediaRefs.length > 0 && statedHours === null
+                    ? (lang === 'es'
+                        ? `Foto agregada al ticket #${ticket.id}. Responde UNDO para quitarla.`
+                        : `Added the photo to ticket #${ticket.id}. Reply UNDO to take it off.`)
+                    : formatCommittedWorkReply(lang, ticket);
+
+                return finish({
+                    handled: true,
+                    reply,
+                    ticketId: ticket.id,
+                    revision: ticket.revision,
+                    lifecycleState: ticket.lifecycleState,
+                    verdict: { decision: 'ALLOW_FREEFORM' },
+                    evidence,
+                });
+            }
+
+            ticket.updatedAt = nowIso;
+            await this.domain.saveTicket(ticket);
+            const stillNeedsHours = ticket.hours === null && !ticket.isProgressOnly;
+            const reply = stillNeedsHours
+                ? formatMissingHoursPrompt(lang, ticket.projectName, ticket.id)
+                : (ticket.missingPhoto
+                    ? formatMissingPhotoPrompt(lang, ticket)
+                    : formatProjectSelectPrompt(lang, ticket.summary, projects));
+
+            return finish({
+                handled: true,
+                reply,
+                ticketId: ticket.id,
+                revision: ticket.revision,
+                lifecycleState: ticket.lifecycleState,
+                verdict: { decision: 'ALLOW_FREEFORM' },
+            });
+        }
+
+        // 6. System 0 — Active photo burst window (< BURST_WINDOW_MS on an uncommitted hours-less DRAFTING ticket)
+        if (mediaRefs.length > 0 && isBurstContinuation(text, mediaRefs.length)) {
+            const drafts = await this.domain.listDraftingTickets(nodeId, actor.id);
+            const activeBurst = [...drafts]
+                .reverse()
+                .find((d) => !d.missingPhoto && d.hours === null && now.getTime() - Date.parse(d.updatedAt) <= BURST_WINDOW_MS);
+
+            if (activeBurst) {
+                activeBurst.mediaRefs = Array.from(new Set([...activeBurst.mediaRefs, ...mediaRefs]));
+                if (turn.messageSid && !activeBurst.messageSids.includes(turn.messageSid)) {
+                    activeBurst.messageSids.push(turn.messageSid);
+                }
+                activeBurst.updatedAt = nowIso;
+                await this.domain.saveTicket(activeBurst);
+
+                return finish({
+                    handled: true,
+                    ticketId: activeBurst.id,
+                    revision: activeBurst.revision,
+                    lifecycleState: activeBurst.lifecycleState,
+                    verdict: { decision: 'ALLOW_FREEFORM' },
+                    reply: '',
+                });
+            }
+        }
+
+        // 7. System 0 — Armed pendingTurn expectation (3m MEDIA / HOURS / PROJECT) & open daily drafts
+        const activeExpectation = asExpectation(sessionHolder.session.pendingTurn);
+        const expectationValid = activeExpectation !== null && Date.parse(activeExpectation.expiresAt) > now.getTime();
+        if (activeExpectation && !expectationValid) {
+            await this.commitSession(sessionHolder, (s) => {
+                s.pendingTurn = null;
+            });
+        }
+
+        // 7a. Resolve incoming photo against armed MEDIA expectation or open missing-photo draft
+        if (mediaRefs.length > 0) {
+            let mediaTarget: CrewTicket | null = null;
+            if (expectationValid && activeExpectation!.expecting === 'MEDIA') {
+                const candidate = await this.domain.getTicket(nodeId, activeExpectation!.targetTicketId);
+                if (candidate && candidate.ownerId === actor.id && isEditable(candidate.lifecycleState)) {
+                    mediaTarget = candidate;
+                }
+            }
+            if (!mediaTarget) {
+                const memberTickets = await this.domain.listMemberTickets(nodeId, actor.id);
+                mediaTarget = [...memberTickets]
+                    .reverse()
+                    .find((t) => t.effectiveDate === localDate && t.missingPhoto && isEditable(t.lifecycleState)) ?? null;
+            }
+
+            if (mediaTarget) {
+                const previousHours = mediaTarget.hours;
+                const previousMediaRefs = [...mediaTarget.mediaRefs];
+                const previousLifecycleState = mediaTarget.lifecycleState;
+
+                mediaTarget.mediaRefs = Array.from(new Set([...mediaTarget.mediaRefs, ...mediaRefs]));
+                mediaTarget.missingPhoto = false;
+                const inlineHours = extractStatedHours(text);
+                if (inlineHours !== null) {
+                    mediaTarget.hours = inlineHours;
+                }
+                const blocker = extractBlockerSignal(text);
+                const readiness = extractReadinessSignal(text);
+                if (blocker) mediaTarget.blocker = blocker;
+                if (readiness) mediaTarget.readiness = readiness;
+                if (turn.messageSid && !mediaTarget.messageSids.includes(turn.messageSid)) {
+                    mediaTarget.messageSids.push(turn.messageSid);
+                }
+
+                if (mediaTarget.scopeRef && (mediaTarget.hours !== null || mediaTarget.isProgressOnly)) {
+                    mediaTarget.lifecycleState = 'ACTIVE_TODAY';
+                    mediaTarget.revision += 1;
+                    mediaTarget.updatedAt = nowIso;
+                    await this.domain.saveTicket(mediaTarget);
+                    await this.domain.syncTimesheetForTicket(mediaTarget);
+
+                    const undoAction: CrewUndoAction = {
+                        ticketId: mediaTarget.id,
+                        bucketId: mediaTarget.id,
+                        postEditRevision: mediaTarget.revision,
+                        previousHours,
+                        previousMediaRefs,
+                        previousLifecycleState,
+                        expiresAt: new Date(now.getTime() + UNDO_WINDOW_MS).toISOString(),
+                    };
+                    await this.commitSession(sessionHolder, (s) => {
+                        s.pendingTurn = null;
+                        s.lastUndoableAction = undoAction;
+                        s.shiftReconciled = false;
+                    });
+
+                    const evidence = this.buildEvidenceEvent(mediaTarget, source, actor.id, nowIso, correlationKey);
+                    await this.storage.appendEvidence(evidence);
+
+                    return finish({
+                        handled: true,
+                        reply: '',
+                        ticketId: mediaTarget.id,
+                        revision: mediaTarget.revision,
+                        lifecycleState: mediaTarget.lifecycleState,
+                        verdict: { decision: 'ALLOW_FREEFORM' },
+                        evidence,
+                    });
+                }
+
+                mediaTarget.updatedAt = nowIso;
+                await this.domain.saveTicket(mediaTarget);
+                await this.commitSession(sessionHolder, (s) => {
+                    s.pendingTurn = null;
+                });
+                return finish({
+                    handled: true,
+                    ticketId: mediaTarget.id,
+                    revision: mediaTarget.revision,
+                    lifecycleState: mediaTarget.lifecycleState,
+                    verdict: { decision: 'ALLOW_FREEFORM' },
+                    reply: mediaTarget.scopeRef
+                        ? formatMissingHoursPrompt(lang, mediaTarget.projectName, mediaTarget.id)
+                        : formatProjectSelectPrompt(lang, mediaTarget.summary, projects),
+                });
+            }
+        }
+
+        // 7b. Resolve project selection reply against armed PROJECT expectation or open PENDING_PROJECT draft
+        if (mediaRefs.length === 0 && projects.length > 0) {
+            const memberTickets = await this.domain.listMemberTickets(nodeId, actor.id);
+            let projectDraft: CrewTicket | null = null;
+            if (expectationValid && activeExpectation!.expecting === 'PROJECT') {
+                const candidate = await this.domain.getTicket(nodeId, activeExpectation!.targetTicketId);
+                if (candidate && candidate.ownerId === actor.id && candidate.lifecycleState === 'PENDING_PROJECT') {
+                    projectDraft = candidate;
+                }
+            }
+            if (!projectDraft) {
+                projectDraft = [...memberTickets]
+                    .reverse()
+                    .find((t) => t.effectiveDate === localDate && t.lifecycleState === 'PENDING_PROJECT') ?? null;
+            }
+
+            if (projectDraft && extractStatedHours(text) === null) {
+                const chosen = matchProjectSelectionReply(text, projects);
+                if (chosen) {
+                    projectDraft.scopeRef = chosen.scopeRef;
+                    projectDraft.projectName = chosen.name;
+                    projectDraft.updatedAt = nowIso;
+                    await this.domain.updateMemberProjectCache(nodeId, actor.id, chosen.scopeRef, nowIso);
+
+                    if (projectDraft.isProgressOnly || (projectDraft.hours !== null && !projectDraft.missingPhoto)) {
+                        projectDraft.lifecycleState = 'ACTIVE_TODAY';
+                        projectDraft.revision += 1;
+                        await this.domain.saveTicket(projectDraft);
+                        await this.domain.syncTimesheetForTicket(projectDraft);
+
+                        await this.commitSession(sessionHolder, (s) => {
+                            s.pendingTurn = null;
+                            s.shiftReconciled = false;
+                            if (!projectDraft!.isProgressOnly) {
+                                s.lastUndoableAction = {
+                                    ticketId: projectDraft!.id,
+                                    bucketId: projectDraft!.id,
+                                    postEditRevision: projectDraft!.revision,
+                                    previousHours: null,
+                                    previousMediaRefs: [...projectDraft!.mediaRefs],
+                                    previousLifecycleState: 'PENDING_PROJECT',
+                                    expiresAt: new Date(now.getTime() + UNDO_WINDOW_MS).toISOString(),
+                                } satisfies CrewUndoAction;
+                            }
+                        });
+
+                        const evidence = this.buildEvidenceEvent(projectDraft, source, actor.id, nowIso, correlationKey);
+                        await this.storage.appendEvidence(evidence);
+
+                        return finish({
+                            handled: true,
+                            ticketId: projectDraft.id,
+                            revision: projectDraft.revision,
+                            lifecycleState: projectDraft.lifecycleState,
+                            verdict: { decision: 'ALLOW_FREEFORM' },
+                            evidence,
+                            reply: '',
+                        });
+                    }
+
+                    if (projectDraft.hours === null) {
+                        projectDraft.lifecycleState = 'PENDING_HOURS';
+                        await this.domain.saveTicket(projectDraft);
+                        await this.commitSession(sessionHolder, (s) => {
+                            s.pendingTurn = {
+                                kind: 'expectation',
+                                expecting: 'HOURS',
+                                targetTicketId: projectDraft!.id,
+                                targetRevision: projectDraft!.revision,
+                                scopeKind: 'project',
+                                scopeRef: chosen.scopeRef,
+                                expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                            } satisfies ArmedExpectation;
+                        });
+                        return finish({
+                            handled: true,
+                            ticketId: projectDraft.id,
+                            revision: projectDraft.revision,
+                            lifecycleState: 'PENDING_HOURS',
+                            verdict: { decision: 'ALLOW_FREEFORM' },
+                            reply: formatMissingHoursPrompt(lang, chosen.name, projectDraft.id),
+                        });
+                    }
+
+                    await this.domain.saveTicket(projectDraft);
+                    await this.commitSession(sessionHolder, (s) => {
+                        s.pendingTurn = {
+                            kind: 'expectation',
+                            expecting: 'MEDIA',
+                            targetTicketId: projectDraft!.id,
+                            targetRevision: projectDraft!.revision,
+                            scopeKind: 'project',
+                            scopeRef: chosen.scopeRef,
+                            expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                        } satisfies ArmedExpectation;
+                    });
+                    return finish({
+                        handled: true,
+                        ticketId: projectDraft.id,
+                        revision: projectDraft.revision,
+                        lifecycleState: projectDraft.lifecycleState,
+                        verdict: { decision: 'ALLOW_FREEFORM' },
+                        reply: formatMissingPhotoPrompt(lang, projectDraft),
+                    });
+                }
+            }
+        }
+
+        // 7c. Resolve bare hours reply (or non-hour note while waiting on hours) against open PENDING_HOURS / DRAFTING
+        const bareHours = mediaRefs.length === 0 ? parseBareHours(text) : null;
+        if (mediaRefs.length === 0) {
+            const memberTickets = await this.domain.listMemberTickets(nodeId, actor.id);
+            const waitingHours = memberTickets.filter(
+                (t) => t.effectiveDate === localDate
+                    && !t.isProgressOnly
+                    && t.hours === null
+                    && (t.lifecycleState === 'PENDING_HOURS' || t.lifecycleState === 'DRAFTING'),
+            );
+
+            if (bareHours !== null && waitingHours.length > 0) {
+                let chosenTicket: CrewTicket | null = null;
+                if (expectationValid && activeExpectation!.expecting === 'HOURS') {
+                    chosenTicket = waitingHours.find((t) => t.id === activeExpectation!.targetTicketId) ?? null;
+                }
+                if (!chosenTicket && waitingHours.length === 1) {
+                    chosenTicket = waitingHours[0];
+                }
+
+                if (!chosenTicket && waitingHours.length > 1) {
+                    const lines = waitingHours.map((t) => `• #${t.id} ${t.summary || t.projectName || ''}`.trim());
+                    return finish({
+                        handled: true,
+                        verdict: { decision: 'ALLOW_FREEFORM' },
+                        reply: lang === 'es'
+                            ? `Tienes ${waitingHours.length} tickets sin horas:\n${lines.join('\n')}\nResponde con el ticket, por ejemplo "#${waitingHours[0].id} ${formatHours(bareHours)} horas".`
+                            : `You have ${waitingHours.length} tickets waiting on hours:\n${lines.join('\n')}\nReply with the ticket, like "#${waitingHours[0].id} ${formatHours(bareHours)} hours".`,
+                    });
+                }
+
+                if (chosenTicket) {
+                    const previousHours = chosenTicket.hours;
+                    const previousMediaRefs = [...chosenTicket.mediaRefs];
+                    const previousLifecycleState = chosenTicket.lifecycleState;
+
+                    chosenTicket.hours = bareHours;
+                    if (turn.messageSid && !chosenTicket.messageSids.includes(turn.messageSid)) {
+                        chosenTicket.messageSids.push(turn.messageSid);
+                    }
+
+                    const wf = resolveWorkflow(this.config, 'work_log', chosenTicket.workflow);
+                    const needsPhoto = wf.template === 'work_log'
+                        && wf.additional_required_fields.includes('photo')
+                        && chosenTicket.mediaRefs.length === 0;
+                    chosenTicket.missingPhoto = needsPhoto;
+
+                    if (!chosenTicket.scopeRef) {
+                        chosenTicket.lifecycleState = 'PENDING_PROJECT';
+                        chosenTicket.updatedAt = nowIso;
+                        await this.domain.saveTicket(chosenTicket);
+                        return finish({
+                            handled: true,
+                            ticketId: chosenTicket.id,
+                            revision: chosenTicket.revision,
+                            lifecycleState: 'PENDING_PROJECT',
+                            verdict: { decision: 'ALLOW_FREEFORM' },
+                            reply: formatProjectSelectPrompt(lang, chosenTicket.summary, projects),
+                        });
+                    }
+
+                    if (needsPhoto) {
+                        chosenTicket.updatedAt = nowIso;
+                        await this.domain.saveTicket(chosenTicket);
+                        await this.commitSession(sessionHolder, (s) => {
+                            s.pendingTurn = {
+                                kind: 'expectation',
+                                expecting: 'MEDIA',
+                                targetTicketId: chosenTicket!.id,
+                                targetRevision: chosenTicket!.revision,
+                                scopeKind: 'project',
+                                scopeRef: chosenTicket!.scopeRef!,
+                                expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                            } satisfies ArmedExpectation;
+                        });
+                        return finish({
+                            handled: true,
+                            ticketId: chosenTicket.id,
+                            revision: chosenTicket.revision,
+                            lifecycleState: chosenTicket.lifecycleState,
+                            verdict: { decision: 'ALLOW_FREEFORM' },
+                            reply: formatMissingPhotoPrompt(lang, chosenTicket),
+                        });
+                    }
+
+                    chosenTicket.lifecycleState = 'ACTIVE_TODAY';
+                    chosenTicket.revision += 1;
+                    chosenTicket.updatedAt = nowIso;
+                    await this.domain.saveTicket(chosenTicket);
+                    await this.domain.syncTimesheetForTicket(chosenTicket);
+
+                    const undoAction: CrewUndoAction = {
+                        ticketId: chosenTicket.id,
+                        bucketId: chosenTicket.id,
+                        postEditRevision: chosenTicket.revision,
+                        previousHours,
+                        previousMediaRefs,
+                        previousLifecycleState,
+                        expiresAt: new Date(now.getTime() + UNDO_WINDOW_MS).toISOString(),
+                    };
+                    await this.commitSession(sessionHolder, (s) => {
+                        s.pendingTurn = null;
+                        s.lastUndoableAction = undoAction;
+                        s.shiftReconciled = false;
+                    });
+
+                    const evidence = this.buildEvidenceEvent(chosenTicket, source, actor.id, nowIso, correlationKey);
+                    await this.storage.appendEvidence(evidence);
+
+                    return finish({
+                        handled: true,
+                        ticketId: chosenTicket.id,
+                        revision: chosenTicket.revision,
+                        lifecycleState: 'ACTIVE_TODAY',
+                        verdict: { decision: 'ALLOW_FREEFORM' },
+                        evidence,
+                        reply: '',
+                    });
+                }
+            }
+
+            // Non-hour quantity note (e.g. "Used 3 brackets") while 1 ticket is actively waiting on hours
+            if (bareHours === null && extractStatedHours(text) === null && waitingHours.length === 1 && !isProgressOnly(text)) {
+                const openTicket = waitingHours[0];
+                openTicket.rawText = [openTicket.rawText, text].filter(Boolean).join('\n');
+                openTicket.updatedAt = nowIso;
+                await this.domain.saveTicket(openTicket);
+                return finish({
+                    handled: true,
+                    ticketId: openTicket.id,
+                    revision: openTicket.revision,
+                    lifecycleState: openTicket.lifecycleState,
+                    verdict: { decision: 'ALLOW_FREEFORM' },
+                    reply: formatMissingHoursPrompt(lang, openTicket.projectName, openTicket.id),
+                });
+            }
+        }
+
+        // 8. Trivial non-work greetings with no media
+        if (mediaRefs.length === 0 && isGreetingMessage(text)) {
+            return { handled: false, reply: '' };
+        }
+
+        // An explicit answer can use a single open relay after pending work has had priority.
+        if (!replyToProviderId && mediaRefs.length === 0 && audioRefs.length === 0
+            && /^(?:yes|no|yep|nope|absolutely|sí|si|claro)[.!?]*$/i.test(text)) {
+            const relay = await turn.tryBareRelayReply?.();
+            if (relay) return relay;
+        }
+
+        // 9. New crew intake: progress-only report, photo burst start, or work_log
+        const statedHours = extractStatedHours(text);
+        const blocker = extractBlockerSignal(text);
+        const readiness = extractReadinessSignal(text);
+        const progressOnly = statedHours === null && mediaRefs.length === 0 && isProgressOnly(text);
+        const summary = extractWorkSummary(text, projects);
+
+        const scopeResolution = await this.resolveActorScope(nodeId, actor, text, projects, now);
+        const resolvedScope = scopeResolution.resolved;
+
+        const workflowPin = pinWorkflow(this.config, 'work_log');
+        const workflowDef = resolveWorkflow(this.config, 'work_log', workflowPin);
+        const requiresPhoto = !progressOnly
+            && workflowDef.template === 'work_log'
+            && workflowDef.additional_required_fields.includes('photo');
+        const missingPhoto = requiresPhoto && mediaRefs.length === 0;
+
+        // 9A. Progress-only report (zero labor hours on timesheet, hours: null on EvidenceEvent)
+        if (progressOnly) {
+            if (!resolvedScope) {
+                const draft = await this.domain.createTicket({
+                    nodeId,
+                    ownerId: actor.id,
+                    scopeRef: null,
+                    projectName: null,
+                    lifecycleState: 'PENDING_PROJECT',
+                    revision: 0,
+                    workflow: workflowPin,
+                    summary,
+                    rawText: text,
+                    hours: null,
+                    mediaRefs: [...mediaRefs],
+                    audioRefs: [...audioRefs],
+                    messageSids: turn.messageSid ? [turn.messageSid] : [],
+                    effectiveDate: localDate,
+                    isProgressOnly: true,
+                    missingPhoto: false,
+                    blocker,
+                    readiness,
+                    createdAt: nowIso,
+                    updatedAt: nowIso,
+                });
+                await this.commitSession(sessionHolder, (s) => {
+                    s.pendingTurn = {
+                        kind: 'expectation',
+                        expecting: 'PROJECT',
+                        targetTicketId: draft.id,
+                        targetRevision: 0,
+                        scopeKind: 'project',
+                        scopeRef: '',
+                        expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                    } satisfies ArmedExpectation;
+                });
+                return finish({
+                    handled: true,
+                    ticketId: draft.id,
+                    revision: 0,
+                    lifecycleState: 'PENDING_PROJECT',
+                    verdict: { decision: 'ALLOW_FREEFORM' },
+                    reply: formatProjectSelectPrompt(lang, summary, projects),
+                });
+            }
+
+            const committed = await this.domain.createTicket({
+                nodeId,
+                ownerId: actor.id,
+                scopeRef: resolvedScope.scopeRef,
+                projectName: resolvedScope.name,
+                lifecycleState: 'ACTIVE_TODAY',
+                revision: 1,
+                workflow: workflowPin,
+                summary,
+                rawText: text,
+                hours: null,
+                mediaRefs: [...mediaRefs],
+                audioRefs: [...audioRefs],
+                messageSids: turn.messageSid ? [turn.messageSid] : [],
+                effectiveDate: localDate,
+                isProgressOnly: true,
+                missingPhoto: false,
+                blocker,
+                readiness,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+            });
+            await this.domain.syncTimesheetForTicket(committed);
+
+            const evidence = this.buildEvidenceEvent(committed, source, actor.id, nowIso, correlationKey);
+            await this.storage.appendEvidence(evidence);
+
+            return finish({
+                handled: true,
+                ticketId: committed.id,
+                revision: 1,
+                lifecycleState: 'ACTIVE_TODAY',
+                verdict: { decision: 'ALLOW_FREEFORM' },
+                evidence,
+                reply: '',
+            });
+        }
+
+        // 9B. Photo burst start (photo(s) with no stated hours -> open DRAFTING ticket)
+        if (mediaRefs.length > 0 && statedHours === null) {
+            const draft = await this.domain.createTicket({
+                nodeId,
+                ownerId: actor.id,
+                scopeRef: resolvedScope?.scopeRef ?? null,
+                projectName: resolvedScope?.name ?? null,
+                lifecycleState: 'DRAFTING',
+                revision: 0,
+                workflow: workflowPin,
+                summary,
+                rawText: text,
+                hours: null,
+                mediaRefs: Array.from(new Set(mediaRefs)),
+                audioRefs: [...audioRefs],
+                messageSids: turn.messageSid ? [turn.messageSid] : [],
+                effectiveDate: localDate,
+                isProgressOnly: false,
+                missingPhoto: false,
+                blocker,
+                readiness,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+            });
+
+            return finish({
+                handled: true,
+                ticketId: draft.id,
+                revision: 0,
+                lifecycleState: 'DRAFTING',
+                verdict: { decision: 'ALLOW_FREEFORM' },
+                reply: '',
+            });
+        }
+
+        // 9B-guard. Allowlist gate: only create a work-log ticket when the turn has a concrete
+        // deterministic work signal (stated hours, media/audio, or progress/blocker/readiness)
+        // OR Jev System 1 explicitly verified it as a field work report.
+        const hasConcreteWorkSignal =
+            statedHours !== null
+            || mediaRefs.length > 0
+            || audioRefs.length > 0
+            || progressOnly;
+        if (!hasConcreteWorkSignal && turn.workLogVerified !== true) {
+            return finish({
+                handled: true,
+                verdict: { decision: 'ALLOW_FREEFORM' },
+                reply: formatNonWorkReply(lang),
+            });
+        }
+
+        // 9C. Labor work_log missing project
+        if (!resolvedScope) {
+            const draft = await this.domain.createTicket({
+                nodeId,
+                ownerId: actor.id,
+                scopeRef: null,
+                projectName: null,
+                lifecycleState: 'PENDING_PROJECT',
+                revision: 0,
+                workflow: workflowPin,
+                summary,
+                rawText: text,
+                hours: statedHours,
+                mediaRefs: Array.from(new Set(mediaRefs)),
+                audioRefs: [...audioRefs],
+                messageSids: turn.messageSid ? [turn.messageSid] : [],
+                effectiveDate: localDate,
+                isProgressOnly: false,
+                missingPhoto,
+                blocker,
+                readiness,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+            });
+            await this.commitSession(sessionHolder, (s) => {
+                s.pendingTurn = {
+                    kind: 'expectation',
+                    expecting: 'PROJECT',
+                    targetTicketId: draft.id,
+                    targetRevision: 0,
+                    scopeKind: 'project',
+                    scopeRef: '',
+                    expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                } satisfies ArmedExpectation;
+            });
+            return finish({
+                handled: true,
+                ticketId: draft.id,
+                revision: 0,
+                lifecycleState: 'PENDING_PROJECT',
+                verdict: { decision: 'ALLOW_FREEFORM' },
+                reply: formatProjectSelectPrompt(lang, summary, projects),
+            });
+        }
+
+        // 9D. Labor work_log missing hours (never defaults to 8h)
+        if (statedHours === null) {
+            const draft = await this.domain.createTicket({
+                nodeId,
+                ownerId: actor.id,
+                scopeRef: resolvedScope.scopeRef,
+                projectName: resolvedScope.name,
+                lifecycleState: 'PENDING_HOURS',
+                revision: 0,
+                workflow: workflowPin,
+                summary,
+                rawText: text,
+                hours: null,
+                mediaRefs: Array.from(new Set(mediaRefs)),
+                audioRefs: [...audioRefs],
+                messageSids: turn.messageSid ? [turn.messageSid] : [],
+                effectiveDate: localDate,
+                isProgressOnly: false,
+                missingPhoto,
+                blocker,
+                readiness,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+            });
+            await this.commitSession(sessionHolder, (s) => {
+                s.pendingTurn = {
+                    kind: 'expectation',
+                    expecting: 'HOURS',
+                    targetTicketId: draft.id,
+                    targetRevision: 0,
+                    scopeKind: 'project',
+                    scopeRef: resolvedScope.scopeRef,
+                    expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                } satisfies ArmedExpectation;
+            });
+            return finish({
+                handled: true,
+                ticketId: draft.id,
+                revision: 0,
+                lifecycleState: 'PENDING_HOURS',
+                verdict: { decision: 'ALLOW_FREEFORM' },
+                reply: formatMissingHoursPrompt(lang, resolvedScope.name, draft.id),
+            });
+        }
+
+        // 9E. Labor work_log has hours + project, but pinned workflow requires a photo
+        if (missingPhoto) {
+            const draft = await this.domain.createTicket({
+                nodeId,
+                ownerId: actor.id,
+                scopeRef: resolvedScope.scopeRef,
+                projectName: resolvedScope.name,
+                lifecycleState: 'DRAFTING',
+                revision: 0,
+                workflow: workflowPin,
+                summary,
+                rawText: text,
+                hours: statedHours,
+                mediaRefs: [],
+                audioRefs: [...audioRefs],
+                messageSids: turn.messageSid ? [turn.messageSid] : [],
+                effectiveDate: localDate,
+                isProgressOnly: false,
+                missingPhoto: true,
+                blocker,
+                readiness,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+            });
+            await this.commitSession(sessionHolder, (s) => {
+                s.pendingTurn = {
+                    kind: 'expectation',
+                    expecting: 'MEDIA',
+                    targetTicketId: draft.id,
+                    targetRevision: 0,
+                    scopeKind: 'project',
+                    scopeRef: resolvedScope.scopeRef,
+                    expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                } satisfies ArmedExpectation;
+            });
+            return finish({
+                handled: true,
+                ticketId: draft.id,
+                revision: 0,
+                lifecycleState: 'DRAFTING',
+                verdict: { decision: 'ALLOW_FREEFORM' },
+                reply: formatMissingPhotoPrompt(lang, draft),
+            });
+        }
+
+        // 9F. Complete labor work_log -> commit ticket, timesheet entry, undo receipt, and EvidenceEvent
+        const committed = await this.domain.createTicket({
+            nodeId,
+            ownerId: actor.id,
+            scopeRef: resolvedScope.scopeRef,
+            projectName: resolvedScope.name,
+            lifecycleState: 'ACTIVE_TODAY',
+            revision: 1,
+            workflow: workflowPin,
+            summary,
+            rawText: text,
+            hours: statedHours,
+            mediaRefs: Array.from(new Set(mediaRefs)),
+            audioRefs: [...audioRefs],
+            messageSids: turn.messageSid ? [turn.messageSid] : [],
+            effectiveDate: localDate,
+            isProgressOnly: false,
+            missingPhoto: false,
+            blocker,
+            readiness,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+        });
+        await this.domain.syncTimesheetForTicket(committed);
+        await this.domain.updateMemberProjectCache(nodeId, actor.id, resolvedScope.scopeRef, nowIso);
+
+        const undoAction: CrewUndoAction = {
+            ticketId: committed.id,
+            bucketId: committed.id,
+            postEditRevision: 1,
+            previousHours: null,
+            previousMediaRefs: [],
+            previousLifecycleState: 'DRAFTING',
+            expiresAt: new Date(now.getTime() + UNDO_WINDOW_MS).toISOString(),
+        };
+        await this.commitSession(sessionHolder, (s) => {
+            s.pendingTurn = null;
+            s.lastUndoableAction = undoAction;
+            s.shiftReconciled = false;
+        });
+
+        const evidence = this.buildEvidenceEvent(committed, source, actor.id, nowIso, correlationKey);
+        await this.storage.appendEvidence(evidence);
+
+        return finish({
+            handled: true,
+            ticketId: committed.id,
+            revision: 1,
+            lifecycleState: 'ACTIVE_TODAY',
+            verdict: { decision: 'ALLOW_FREEFORM' },
+            evidence,
+            reply: '',
+        });
+    }
+}
+
+// ============================================================================
+// POSTGRESQL WEBHOOK HANDLER FOR M5 (src/controllers/webhook.ts)
+// ============================================================================
+
+export interface CrewWebhookMember {
+    id: number;
+    company_id: number;
+    full_name?: string | null;
+    name?: string | null;
+    phone_number?: string | null;
+    role?: string | null;
+    member_kind?: string | null;
+    language_preference?: string | null;
+    last_confirmed_project_id?: number | null;
+    project_confirmed_at?: Date | string | null;
+}
+
+export interface CrewWebhookTurn {
+    sql: Sql;
+    storage?: HarnessStorage;
+    member: CrewWebhookMember;
+    text: string;
+    imageUrls?: string[];
+    audioUrls?: string[];
+    source?: 'whatsapp' | 'sms';
+    accountId?: string;
+    messageSid?: string | null;
+    replyToProviderId?: string;
+    correlationKey?: string;
+    tryRelayReply?: (sql: TransactionSql, receipt: InboundReceipt) => Promise<{ reply: string; effectKey: string } | null>;
+    workLogVerified?: boolean;
+    config?: ConstructionConfig;
+    now?: Date;
+}
+
+export type CrewWebhookResult = CrewTurnResult;
+
+/**
+ * Webhook entry point for M5 (`src/controllers/webhook.ts`).
+ *
+ * Executes crew intake, session updates, `buckets`/`txns` mutations, `evidence_events`,
+ * and `inbound_receipts` atomically via `PostgresHarnessStorage.processReceipt`.
+ */
+export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<CrewWebhookResult> {
+    const now = input.now ?? new Date();
+    const imageUrls = input.imageUrls ?? [];
+    const audioUrls = input.audioUrls ?? [];
+    const text = input.text.trim();
+    const nodeId = input.member.company_id;
+
+    if ((!text && imageUrls.length === 0 && audioUrls.length === 0)
+        || (!input.replyToProviderId && imageUrls.length === 0 && audioUrls.length === 0 && isGreetingMessage(text))) {
+        return { handled: false, reply: '' };
+    }
+
+    const actor: CrewMemberProfile = {
+        id: input.member.id,
+        nodeId,
+        name: input.member.full_name ?? input.member.name ?? `Member #${input.member.id}`,
+        role: input.member.member_kind ?? input.member.role ?? 'worker',
+        language: langOf(input.member.language_preference),
+        phone: input.member.phone_number ?? undefined,
+        lastConfirmedScopeRef: input.member.last_confirmed_project_id != null
+            ? String(input.member.last_confirmed_project_id)
+            : null,
+        projectConfirmedAt: input.member.project_confirmed_at
+            ? new Date(input.member.project_confirmed_at).toISOString()
+            : null,
+    };
+
+    if (input.storage) {
+        const domain = new PostgresCrewDomainStore(input.sql, {
+            source: input.source ?? 'whatsapp',
+            fromPhone: actor.phone,
+        });
+        const coordinator = new CrewCoordinator({
+            storage: input.storage,
+            domain,
+            config: input.config,
+        });
+        return coordinator.processTurn({
+            nodeId,
+            actor,
+            text,
+            mediaRefs: imageUrls,
+            audioRefs: audioUrls,
+            messageSid: input.messageSid,
+            source: input.messageSid
+                ? { provider: 'twilio', accountId: input.accountId ?? `node-${nodeId}`, eventId: input.messageSid }
+                : undefined,
+            replyToProviderId: input.replyToProviderId,
+            correlationKey: input.correlationKey,
+            workLogVerified: input.workLogVerified,
+            now,
+        });
+    }
+
+    const pgStorage = new PostgresHarnessStorage(input.sql);
+
+    if (!input.messageSid) {
+        return pgStorage.withTransaction(async (txStorage, tx) => {
+            const domain = new PostgresCrewDomainStore(tx as unknown as Sql, {
+                source: input.source ?? 'whatsapp',
+                fromPhone: actor.phone,
+            });
+            const coordinator = new CrewCoordinator({
+                storage: txStorage,
+                domain,
+                config: input.config,
+            });
+            return coordinator.processTurn({
+                nodeId,
+                actor,
+                text,
+                mediaRefs: imageUrls,
+                audioRefs: audioUrls,
+                replyToProviderId: input.replyToProviderId,
+                correlationKey: input.correlationKey,
+                workLogVerified: input.workLogVerified,
+                now,
+            });
+        });
+    }
+
+    const tenant: Tenant = { nodeId, packId: 'construction' };
+    const source: SourceRef = {
+        provider: 'twilio',
+        accountId: input.accountId ?? `node-${nodeId}`,
+        eventId: input.messageSid,
+    };
+    const receipt: InboundReceipt = {
+        nodeId,
+        packId: 'construction',
+        version: 1,
+        source,
+        actorId: actor.id,
+        receivedAt: now.toISOString(),
+        text,
+        mediaRefs: [...imageUrls],
+        ...(input.replyToProviderId ? { replyToProviderId: input.replyToProviderId } : {}),
+        ...(input.correlationKey ? { correlationKey: input.correlationKey } : {}),
+    };
+
+    const recorded = await pgStorage.recordReceipt(receipt);
+    if (recorded.state === 'processed') {
+        return {
+            handled: true,
+            duplicate: true,
+            reply: recorded.acknowledgement ?? '',
+        };
+    }
+
+    let capturedResult: CrewTurnResult | null = null;
+    const processed = await pgStorage.processReceipt(tenant, source, async (lockedReceipt, txStorage, tx) => {
+        // When the webhook records the receipt before voice transcription, lockedReceipt.text
+        // may still be empty while `text` holds the normalized transcript for this turn.
+        const effectiveReceipt: InboundReceipt =
+            !lockedReceipt.text && text
+                ? { ...lockedReceipt, text, mediaRefs: [...imageUrls] }
+                : lockedReceipt;
+        const finishRelayReply = async (): Promise<CrewTurnResult | null> => {
+            const relay = await input.tryRelayReply?.(tx, effectiveReceipt);
+            if (!relay) return null;
+            const { reply, effectKey } = relay;
+            await recordTurnCommitment(txStorage, {
+                ...tenant, version: 1, source, actorId: actor.id, decidedBy: 'pack_handler',
+                command: 'relay_reply', status: 'handled', reply, effectKeys: [effectKey], createdAt: effectiveReceipt.receivedAt,
+            });
+            return { handled: true, reply };
+        };
+        if (effectiveReceipt.replyToProviderId) {
+            const relay = await finishRelayReply();
+            if (relay) {
+                capturedResult = relay;
+                return relay.reply;
+            }
+        }
+        const domain = new PostgresCrewDomainStore(tx as unknown as Sql, {
+            source: input.source ?? 'whatsapp',
+            fromPhone: actor.phone,
+        });
+        // Run turn against a proxy storage that skips re-recording/re-completing the outer locked receipt,
+        // letting PostgresHarnessStorage.processReceipt complete it atomically at transaction commit.
+        const innerStorage: HarnessStorage = {
+            recordReceipt: async () => ({ receipt: effectiveReceipt, state: 'pending', acknowledgement: null }),
+            completeReceipt: async () => true,
+            appendEvidence: (ev) => txStorage.appendEvidence(ev),
+            listEvidence: (sc) => txStorage.listEvidence(sc),
+            listGoals: (sc) => txStorage.listGoals(sc),
+            saveGoal: (g, exp) => txStorage.saveGoal(g, exp),
+            getSession: (k) => txStorage.getSession(k),
+            saveSession: (s, exp) => txStorage.saveSession(s, exp),
+            enqueue: (intent) => txStorage.enqueue(intent),
+            claimDueIntents: (t, n, l, lim, key) => txStorage.claimDueIntents(t, n, l, lim, key),
+            completeIntent: (c, n, r, retry) => txStorage.completeIntent(c, n, r, retry),
+            appendTurnCommitment: (commitment) => txStorage.appendTurnCommitment(commitment),
+        };
+        const coordinator = new CrewCoordinator({
+            storage: innerStorage,
+            domain,
+            config: input.config,
+        });
+        capturedResult = await coordinator.processTurn({
+            receipt: effectiveReceipt,
+            actor,
+            audioRefs: audioUrls,
+            workLogVerified: input.workLogVerified,
+            now: new Date(effectiveReceipt.receivedAt),
+            tryBareRelayReply: input.tryRelayReply ? finishRelayReply : undefined,
+        });
+        if (capturedResult.ticketId && (imageUrls.length > 0 || audioUrls.length > 0)) {
+            const [mediaTable] = await tx<{ available: boolean }[]>`
+                SELECT to_regclass('public.media_jobs') IS NOT NULL AS available
+            `;
+            if (mediaTable?.available) {
+                const ticket = await domain.getTicket(nodeId, capturedResult.ticketId);
+                await new PostgresMediaJobQueue(tx).enqueue({
+                    nodeId,
+                    packId: 'construction',
+                    scopeKind: 'project',
+                    scopeRef: ticket?.scopeRef ?? '0',
+                    source,
+                    bucketId: capturedResult.ticketId,
+                    actorId: actor.id,
+                    rawText: effectiveReceipt.text,
+                    imageUrls: [...imageUrls],
+                    audioUrls: [...audioUrls],
+                });
+            }
+        }
+        return capturedResult.reply;
+    });
+
+    if (capturedResult) {
+        return capturedResult;
+    }
+    return {
+        handled: true,
+        duplicate: true,
+        reply: processed?.acknowledgement ?? '',
+    };
+}
+
+export const handleCrewWebhook = handleCrewWebhookTurn;

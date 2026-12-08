@@ -1,0 +1,10 @@
+# Subagents inherit the provider selected by the project session.
+model_provider = "openrouter"
+model = "deepseek/deepseek-v4.1-flash-1017"
+model_reasoning_effort = "low"
+
+[model_providers.openrouter]
+name = "OpenRouter"
+base_url = "https://openrouter.ai/api/v1"
+env_key = "OPENROUTER_API_KEY"
+wire_api = "responses"

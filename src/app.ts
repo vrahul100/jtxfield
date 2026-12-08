@@ -1,0 +1,168 @@
+import { getProjectCoordination } from './controllers/projectCoordination.js'
+import { initHarnessScheduler, runHarnessTickFromSql } from './harness/runtime.js'
+import { Hono } from 'hono'
+import type { Context } from 'hono'
+import { Sql } from 'postgres'
+import { serveStatic } from '@hono/node-server/serve-static'
+import fs from 'fs'
+import path from 'path'
+import { handleTwilioWebhook } from './controllers/webhook.js'
+import { handleTwilioStatus } from './controllers/twilioStatus.js'
+import { TWILIO_STATUS_PATH } from './harness/channels.js'
+import { createAdminRoutes } from './controllers/admin.js'
+import { getInbox, bulkAssign, addAlias } from './controllers/inbox.js'
+import { login, logout, checkSession } from './controllers/auth.js'
+import { getWorklog, getWorklogById, approveBucket, updateBucket, rejectBucket } from './controllers/worklog.js'
+import { getMembers, approveMember, inviteMember, updateMember, deleteMember, resendConfirmation } from './controllers/members.js'
+import { getProjects, createProject, updateProject, deleteProject, getProjectSummary, getProjectTimeline, generateProjectDailyRollup } from './controllers/projects.js'
+import { getNodes, createNode, updateNode, deleteNode } from './controllers/nodes.js'
+import { getUsersList, createNewUser, updateUserInfo, deleteUser } from './controllers/users.js'
+import { getSummaryReport, getHeaderStats } from './controllers/reports.js'
+import { getTransactions, updateTransaction } from './controllers/transactions.js'
+import { submitIntegrationInterest } from './controllers/integrations.js'
+import { getCOPackets, createCOPacket, generateCOPacketPDF } from './controllers/copackets.js'
+import { getTimesheets, getTimesheetDetails, approveTimesheet, exportTimesheetsCSV } from './controllers/timesheets.js'
+import { getRateCards, upsertRateCard, deleteRateCard, updateBaseRate } from './controllers/rateCards.js'
+import { requireAuth, requireOM, requireSU } from './middleware/auth.js'
+import { initWhatsAppSummaryScheduler, runBatchSummaryCron } from './cron/whatsappSummaryCron.js'
+
+export const createApp = (sql: Sql) => {
+    const app = new Hono()
+
+    // Initialize scheduled batch WhatsApp summary cron for Basic tier workers
+    if (process.env.NODE_ENV !== 'test') {
+        initWhatsAppSummaryScheduler(sql);
+        if (process.env.HARNESS_SCHEDULER_ENABLED === 'true' && process.env.VERCEL !== '1') {
+            initHarnessScheduler(sql);
+        }
+    }
+
+    // Global Request Logger
+    app.use('*', async (c, next) => {
+        const start = Date.now();
+        console.log(`[Request] Incoming: ${c.req.method} ${c.req.url}`);
+        await next();
+        console.log(`[Request] Completed: ${c.req.method} ${c.req.url} in ${Date.now() - start}ms`);
+    })
+
+    // Health Check (No DB)
+    app.get('/api/health', (c) => c.json({ status: 'ok', timestamp: new Date().toISOString() }))
+
+    // 0. STATIC FILES (for test fixtures)
+    // Only serve in development/test and if directory exists
+    if (process.env.NODE_ENV !== 'production') {
+        const fixturesPath = './tests/fixtures';
+        if (fs.existsSync(fixturesPath)) {
+            app.get('/test-fixtures/*', serveStatic({
+                root: fixturesPath,
+                rewriteRequestPath: (path) => path.replace(/^\/test-fixtures/, '')
+            }))
+        }
+    }
+
+    // 1. TWILIO WEBHOOK (public)
+    app.post('/twhook', (c) => handleTwilioWebhook(c, sql))
+    app.post(TWILIO_STATUS_PATH, (c) => handleTwilioStatus(c, sql))
+
+    // 2. AUTH API (public)
+    app.post('/api/auth/login', (c) => login(c, sql))
+    app.post('/api/auth/logout', (c) => logout(c, sql))
+    app.get('/api/auth/session', (c) => checkSession(c, sql))
+
+    app.get('/api/worklog', requireOM(sql), (c) => getWorklog(c, sql))
+    app.get('/api/worklog/:id', requireOM(sql), (c) => getWorklogById(c, sql))
+    app.post('/api/worklog/:id/approve', requireOM(sql), (c) => approveBucket(c, sql))
+    app.post('/api/worklog/:id/reject', requireOM(sql), (c) => rejectBucket(c, sql))
+    app.put('/api/worklog/:id', requireOM(sql), (c) => updateBucket(c, sql))
+
+    // 4. MEMBERS API (OM & SU)
+    app.get('/api/members', requireOM(sql), (c) => getMembers(c, sql))
+    app.post('/api/members/:id/approve', requireOM(sql), (c) => approveMember(c, sql))
+    app.post('/api/members/:id/resend-confirmation', requireOM(sql), (c) => resendConfirmation(c, sql))
+    app.post('/api/members', requireOM(sql), (c) => inviteMember(c, sql))
+    app.put('/api/members/:id', requireOM(sql), (c) => updateMember(c, sql))
+    app.delete('/api/members/:id', requireOM(sql), (c) => deleteMember(c, sql))
+
+
+    // 5. PROJECTS API (OM & SU)
+    app.get('/api/projects', requireOM(sql), (c) => getProjects(c, sql))
+    app.post('/api/projects', requireOM(sql), (c) => createProject(c, sql))
+    app.get('/api/projects/:id/coordination', requireOM(sql), (c) => getProjectCoordination(c, sql))
+    app.get('/api/projects/:id/summary', requireOM(sql), (c) => getProjectSummary(c, sql))
+    app.get('/api/projects/:id/timeline', requireOM(sql), (c) => getProjectTimeline(c, sql))
+    app.post('/api/projects/:id/daily-summary', requireOM(sql), (c) => generateProjectDailyRollup(c, sql))
+    app.put('/api/projects/:id', requireOM(sql), (c) => updateProject(c, sql))
+    app.delete('/api/projects/:id', requireOM(sql), (c) => deleteProject(c, sql))
+
+    // 6. TRANSACTIONS API (OM & SU)
+    app.get('/api/transactions', requireOM(sql), (c) => getTransactions(c, sql))
+    app.put('/api/transactions/:id', requireOM(sql), (c) => updateTransaction(c, sql))
+
+    // 7. NODES API (SU only)
+    app.get('/api/nodes', requireSU(sql), (c) => getNodes(c, sql))
+    app.post('/api/nodes', requireSU(sql), (c) => createNode(c, sql))
+    app.put('/api/nodes/:id', requireSU(sql), (c) => updateNode(c, sql))
+    app.delete('/api/nodes/:id', requireSU(sql), (c) => deleteNode(c, sql))
+
+    // 7. USERS API (SU only)
+    app.get('/api/users', requireSU(sql), (c) => getUsersList(c, sql))
+    app.post('/api/users', requireSU(sql), (c) => createNewUser(c, sql))
+    app.put('/api/users/:id', requireSU(sql), (c) => updateUserInfo(c, sql))
+    app.delete('/api/users/:id', requireSU(sql), (c) => deleteUser(c, sql))
+
+    // 8. INBOX API (OM & SU)
+    app.get('/api/inbox/:nodeId', requireOM(sql), (c) => getInbox(c, sql))
+    app.post('/api/inbox/bulk-assign', requireOM(sql), (c) => bulkAssign(c, sql))
+    app.post('/api/inbox/add-alias', requireOM(sql), (c) => addAlias(c, sql))
+
+    // 9. REPORTS API (OM & SU)
+    app.get('/api/reports/summary', requireOM(sql), (c) => getSummaryReport(c, sql))
+    app.get('/api/reports/header-stats', requireOM(sql), (c) => getHeaderStats(c, sql))
+
+    // 10. ADMIN API (legacy)
+    app.route('/admin', createAdminRoutes(sql))
+
+    // 11. INTEGRATIONS API
+    app.post('/api/integrations/interest', requireOM(sql), (c) => submitIntegrationInterest(c, sql))
+
+    // 12. CO PACKETS API
+    app.get('/api/copackets', requireOM(sql), (c) => getCOPackets(c, sql))
+    app.post('/api/copackets', requireOM(sql), (c) => createCOPacket(c, sql))
+    app.post('/api/copackets/:id/generate', requireOM(sql), (c) => generateCOPacketPDF(c, sql))
+
+    // 13. TIMESHEETS API
+    app.get('/api/timesheets', requireOM(sql), (c) => getTimesheets(c, sql))
+    app.get('/api/timesheets/export/csv', requireOM(sql), (c) => exportTimesheetsCSV(c, sql))
+    app.get('/api/timesheets/:memberId/details', requireOM(sql), (c) => getTimesheetDetails(c, sql))
+    app.post('/api/timesheets/approve', requireOM(sql), (c) => approveTimesheet(c, sql))
+
+    // 14. RATE CARDS API (OM & SU)
+    app.get('/api/rate-cards', requireOM(sql), (c) => getRateCards(c, sql))
+    app.post('/api/rate-cards', requireOM(sql), (c) => upsertRateCard(c, sql))
+    app.delete('/api/rate-cards/:id', requireOM(sql), (c) => deleteRateCard(c, sql))
+    app.put('/api/rate-cards/base-rate', requireOM(sql), (c) => updateBaseRate(c, sql))
+
+    // 15. CRON TRIGGER API (for external schedulers / tests)
+    const runHarnessTickRoute = async (c: Context) => {
+        if (!process.env.CRON_SECRET || c.req.header('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+            return c.json({ error: 'Unauthorized' }, 401)
+        }
+        try {
+            const result = await runHarnessTickFromSql(sql)
+            return c.json(result)
+        } catch (error) {
+            console.error('[HarnessTick] Failed', error)
+            return c.json({ error: 'Tick failed' }, 500)
+        }
+    }
+    app.get('/api/internal/harness/tick', runHarnessTickRoute)
+    app.post('/api/internal/harness/tick', runHarnessTickRoute)
+
+    app.post('/api/cron/whatsapp-summary', async (c) => {
+        const type = (c.req.query('type') === 'midday' ? 'midday' : 'end_of_shift') as 'midday' | 'end_of_shift';
+        const result = await runBatchSummaryCron(sql, type);
+        return c.json({ success: true, type, ...result });
+    })
+
+    return app
+}

@@ -1,0 +1,836 @@
+import { describe, expect, it } from 'vitest';
+import type { Sql } from 'postgres';
+import {
+    CrewCoordinator,
+    InMemoryCrewDomainStore,
+    extractBlockerSignal,
+    extractReadinessSignal,
+    extractStatedHours,
+    handleCrewWebhookTurn,
+    isProgressOnly,
+    isSilentFillerMessage,
+    type CrewMemberProfile,
+    type CrewProjectInfo,
+    type CrewUndoAction,
+} from '../../src/harness/crew.js';
+import { constructionConfig, validateConfigUpdate } from '../../src/harness/workflows.js';
+import { FakeHarnessStorage } from './fakes.js';
+import { twoProjects } from './two-projects.js';
+
+const WESTSIDE: CrewProjectInfo = {
+    scopeRef: '101',
+    projectId: 101,
+    name: 'Westside',
+    coordinatorId: 10,
+};
+
+const CITY_HALL: CrewProjectInfo = {
+    scopeRef: '102',
+    projectId: 102,
+    name: 'City Hall',
+    coordinatorId: 10,
+};
+
+function setupHarness(options?: {
+    nextTicketId?: number;
+    members?: CrewMemberProfile[];
+    projects?: CrewProjectInfo[];
+    timeZone?: string;
+    config?: ReturnType<typeof constructionConfig.parse>;
+}) {
+    const fixture = twoProjects();
+    const storage = new FakeHarnessStorage();
+    const domain = new InMemoryCrewDomainStore({
+        nodeId: 1,
+        timeZone: options?.timeZone ?? 'America/Los_Angeles',
+        nextTicketId: options?.nextTicketId ?? 11,
+        projects: options?.projects ?? [WESTSIDE, CITY_HALL],
+        members: options?.members ?? [
+            { id: 10, nodeId: 1, name: 'Sam', role: 'foreman', language: 'en', assignedScopeRefs: ['101'] },
+            { id: 20, nodeId: 1, name: 'Ana', role: 'crew', language: 'en', assignedScopeRefs: ['101'] },
+        ],
+    });
+    const coordinator = new CrewCoordinator({
+        storage,
+        domain,
+        config: options?.config ?? fixture.config,
+    });
+    return { fixture, storage, domain, coordinator };
+}
+
+describe('M2 Crew Coordinator & Intake Harness', () => {
+    it('extracts deterministic blocker, readiness, and stated-hours signals accurately', () => {
+        expect(extractBlockerSignal('3.5 hours framing, waiting on brackets')).toEqual({
+            quote: 'waiting on brackets',
+            state: 'reported',
+        });
+        expect(extractBlockerSignal('Still waiting on brackets at Westside')).toEqual({
+            quote: 'waiting on brackets',
+            state: 'reported',
+        });
+        expect(extractBlockerSignal('brackets arrived')).toEqual({
+            quote: 'brackets arrived',
+            state: 'resolved',
+        });
+        expect(extractBlockerSignal('No longer waiting on brackets')).toEqual({
+            quote: 'waiting on brackets',
+            state: 'resolved',
+        });
+
+        expect(extractReadinessSignal('Frame checked at noon')).toEqual({
+            milestone: 'Frame',
+            ready: true,
+        });
+        expect(extractReadinessSignal('Westside framing ready for inspection')).toEqual({
+            milestone: 'Westside framing',
+            ready: true,
+        });
+        expect(extractReadinessSignal('Westside framing not ready for inspection')).toEqual({
+            milestone: 'Westside framing',
+            ready: false,
+        });
+
+        expect(extractStatedHours('3.5 hours framing, waiting on brackets')).toBe(3.5);
+        expect(extractStatedHours('Used 3 brackets')).toBeNull();
+        expect(isProgressOnly('Frame checked at noon')).toBe(true);
+        expect(isProgressOnly('Still waiting on brackets at Westside')).toBe(true);
+        expect(isProgressOnly('3.5 hours framing, waiting on brackets')).toBe(false);
+    });
+
+    it('replays Worked Use Case A: 3-photo burst, duplicate SID retry, burst close, hours, edit, UNDO, and edit SID replay', async () => {
+        const { storage, coordinator } = setupHarness({ nextTicketId: 11 });
+        const ana: CrewMemberProfile = {
+            id: 20,
+            nodeId: 1,
+            name: 'Ana',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101'],
+        };
+
+        // 07:00 local (15:00Z in America/Los_Angeles on 2026-11-25)
+        const t0 = new Date('2026-11-25T15:00:00.000Z');
+
+        // 1. Photo #1 opens draft #11 in DRAFTING with Westside resolved
+        const p1 = await coordinator.processTurn({
+            actor: ana,
+            text: '',
+            mediaRefs: ['https://media.example/westside-1.jpg'],
+            messageSid: 'SM-burst-1',
+            now: t0,
+        });
+        expect(p1.handled).toBe(true);
+        expect(p1.ticketId).toBe(11);
+        expect(p1.lifecycleState).toBe('DRAFTING');
+        expect(p1.reply).toBe('');
+
+        // 2. Photo #2 arrives in burst (+20s)
+        const p2 = await coordinator.processTurn({
+            actor: ana,
+            text: '',
+            mediaRefs: ['https://media.example/westside-2.jpg'],
+            messageSid: 'SM-burst-2',
+            now: new Date(t0.getTime() + 20_000),
+        });
+        expect(p2.handled).toBe(true);
+        expect(p2.ticketId).toBe(11);
+        expect(p2.lifecycleState).toBe('DRAFTING');
+        expect(p2.reply).toBe('');
+
+        // 2b. Webhook retry of photo #2's SID resolves to existing receipt with zero duplicate mutations
+        const p2Retry = await coordinator.processTurn({
+            actor: ana,
+            text: '',
+            mediaRefs: ['https://media.example/westside-2.jpg'],
+            messageSid: 'SM-burst-2',
+            now: new Date(t0.getTime() + 25_000),
+        });
+        expect(p2Retry.handled).toBe(true);
+        expect(p2Retry.duplicate).toBe(true);
+        expect(p2Retry.reply).toBe('');
+
+        // 3. Photo #3 arrives in burst (+45s)
+        const p3 = await coordinator.processTurn({
+            actor: ana,
+            text: '',
+            mediaRefs: ['https://media.example/westside-3.jpg'],
+            messageSid: 'SM-burst-3',
+            now: new Date(t0.getTime() + 45_000),
+        });
+        expect(p3.handled).toBe(true);
+        expect(p3.ticketId).toBe(11);
+        expect(p3.reply).toBe('');
+
+        // Zero committed EvidenceEvents or timesheet hours while in DRAFTING
+        expect(await storage.listEvidence({ nodeId: 1, packId: 'construction', scopeKind: 'project', scopeRef: '101' })).toHaveLength(0);
+        expect((await coordinator.getTimesheet(1, 20, '2026-11-25')).totalHours).toBe(0);
+
+        // 4. Burst closes (+140s) -> moves #11 to PENDING_HOURS and prompts "How many hours on Westside #11?"
+        const tBurstClose = new Date(t0.getTime() + 140_000);
+        const closed = await coordinator.closeBurst({
+            nodeId: 1,
+            actorId: 20,
+            now: tBurstClose,
+            onlyExpired: true,
+        });
+        expect(closed).toHaveLength(1);
+        expect(closed[0].ticketId).toBe(11);
+        expect(closed[0].lifecycleState).toBe('PENDING_HOURS');
+        expect(closed[0].prompt).toBe('How many hours on Westside #11?');
+
+        const dueClaims = await storage.claimDueIntents(
+            { nodeId: 1, packId: 'construction' },
+            tBurstClose.toISOString(),
+            new Date(tBurstClose.getTime() + 60_000).toISOString(),
+            10,
+        );
+        expect(dueClaims).toHaveLength(1);
+        expect(dueClaims[0].intent.body).toBe('How many hours on Westside #11?');
+
+        // Non-duration quantity ("Used 3 brackets") does NOT prematurely commit hours
+        const noteTurn = await coordinator.processTurn({
+            actor: ana,
+            text: 'Used 3 brackets',
+            messageSid: 'SM-note-1',
+            now: new Date(tBurstClose.getTime() + 15_000),
+        });
+        expect(noteTurn.lifecycleState).toBe('PENDING_HOURS');
+        expect((await coordinator.getTimesheet(1, 20, '2026-11-25')).totalHours).toBe(0);
+
+        // 5. Ana replies "3.5 hours" -> commits #11 (revision 1, 3.5h on timesheet, EvidenceEvent rev 1)
+        const tHours = new Date(tBurstClose.getTime() + 30_000);
+        const committed = await coordinator.processTurn({
+            actor: ana,
+            text: '3.5 hours',
+            messageSid: 'SM-hours-1',
+            now: tHours,
+        });
+        expect(committed.handled).toBe(true);
+        expect(committed.ticketId).toBe(11);
+        expect(committed.revision).toBe(1);
+        expect(committed.lifecycleState).toBe('ACTIVE_TODAY');
+        expect(committed.reply).toBe('');
+
+        // 6. Ana edits "#11 change to 4 hours" -> revision 2, timesheet updated to 4h (explicit edit keeps reply)
+        const tEdit = new Date(tHours.getTime() + 30_000);
+        const edited = await coordinator.processTurn({
+            actor: ana,
+            text: '#11 change to 4 hours',
+            messageSid: 'SM-edit-1',
+            now: tEdit,
+        });
+        expect(edited.handled).toBe(true);
+        expect(edited.ticketId).toBe(11);
+        expect(edited.revision).toBe(2);
+        expect(edited.reply).toContain('#11');
+        expect((await coordinator.getTimesheet(1, 20, '2026-11-25')).entries).toHaveLength(1);
+        expect((await coordinator.getTimesheet(1, 20, '2026-11-25')).totalHours).toBe(4);
+
+        const sessionAfterEdit = await storage.getSession({
+            nodeId: 1,
+            packId: 'construction',
+            memberId: 20,
+            sessionDate: '2026-11-25',
+        });
+        expect(sessionAfterEdit?.lastUndoableAction).toMatchObject({
+            ticketId: 11,
+            postEditRevision: 2,
+            previousHours: 3.5,
+        });
+
+        // 7. Ana sends "UNDO" -> revision 3, restores 3.5h, consumes lastUndoableAction
+        const tUndo = new Date(tEdit.getTime() + 20_000);
+        const undone = await coordinator.processTurn({
+            actor: ana,
+            text: 'UNDO',
+            messageSid: 'SM-undo-1',
+            now: tUndo,
+        });
+        expect(undone.handled).toBe(true);
+        expect(undone.ticketId).toBe(11);
+        expect(undone.revision).toBe(3);
+        expect(undone.reply).toContain('#11 restored to 3.5 hours');
+
+        const sessionAfterUndo = await storage.getSession({
+            nodeId: 1,
+            packId: 'construction',
+            memberId: 20,
+            sessionDate: '2026-11-25',
+        });
+        expect(sessionAfterUndo?.lastUndoableAction).toBeNull();
+
+        // 8. Replay the edit's original SID ('SM-edit-1') AFTER UNDO -> leaves restored 3.5h intact!
+        const replayEditAfterUndo = await coordinator.processTurn({
+            actor: ana,
+            text: '#11 change to 4 hours',
+            messageSid: 'SM-edit-1',
+            now: new Date(tUndo.getTime() + 10_000),
+        });
+        expect(replayEditAfterUndo.handled).toBe(true);
+        expect(replayEditAfterUndo.duplicate).toBe(true);
+        expect(replayEditAfterUndo.reply).toBe(edited.reply);
+
+        // Final assertions: 1 ticket, 3 distinct photos, 1 timesheet entry of 3.5h, EvidenceEvent revisions 1 -> 2 -> 3
+        const finalTicket = await coordinator.getTicket(1, 11);
+        expect(finalTicket).not.toBeNull();
+        expect(finalTicket!.hours).toBe(3.5);
+        expect(finalTicket!.mediaRefs).toEqual([
+            'https://media.example/westside-1.jpg',
+            'https://media.example/westside-2.jpg',
+            'https://media.example/westside-3.jpg',
+        ]);
+
+        const timesheet = await coordinator.getTimesheet(1, 20, '2026-11-25');
+        expect(timesheet.entries).toHaveLength(1);
+        expect(timesheet.entries[0]).toMatchObject({ ticketId: 11, hours: 3.5 });
+        expect(timesheet.totalHours).toBe(3.5);
+
+        const events = await storage.listEvidence({
+            nodeId: 1,
+            packId: 'construction',
+            scopeKind: 'project',
+            scopeRef: '101',
+        });
+        expect(events).toHaveLength(3);
+        expect(events.map((e) => ({ rev: e.record.revision, hours: e.hours, retracted: e.retracted }))).toEqual([
+            { rev: 1, hours: 3.5, retracted: false },
+            { rev: 2, hours: 4, retracted: false },
+            { rev: 3, hours: 3.5, retracted: false },
+        ]);
+    });
+
+    it('replays Worked Use Case C: working foreman edits own ticket vs denied edit on Ana’s ticket #19', async () => {
+        const sam: CrewMemberProfile = {
+            id: 10,
+            nodeId: 1,
+            name: 'Sam',
+            role: 'foreman',
+            language: 'en',
+            assignedScopeRefs: ['101'],
+        };
+        const ana: CrewMemberProfile = {
+            id: 20,
+            nodeId: 1,
+            name: 'Ana',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101'],
+        };
+
+        // Part 1: #19 belongs to Sam (working foreman) -> own-ticket edit succeeds & records undo receipt
+        {
+            const { storage, coordinator } = setupHarness({ nextTicketId: 19, members: [sam, ana] });
+            const now = new Date('2026-11-25T18:00:00.000Z');
+
+            const created = await coordinator.processTurn({
+                actor: sam,
+                text: '4 hours drywall on Westside',
+                messageSid: 'SM-sam-create-19',
+                now,
+            });
+            expect(created.ticketId).toBe(19);
+            expect(created.revision).toBe(1);
+
+            const edited = await coordinator.processTurn({
+                actor: sam,
+                text: '#19 change to 6 hours',
+                messageSid: 'SM-sam-edit-19',
+                now: new Date(now.getTime() + 30_000),
+            });
+            expect(edited.handled).toBe(true);
+            expect(edited.verdict).toEqual({ decision: 'ALLOW_FREEFORM' });
+            expect(edited.revision).toBe(2);
+            expect((await coordinator.getTicket(1, 19))?.hours).toBe(6);
+            expect((await coordinator.getTimesheet(1, 10, '2026-11-25')).totalHours).toBe(6);
+
+            const samSession = await storage.getSession({
+                nodeId: 1,
+                packId: 'construction',
+                memberId: 10,
+                sessionDate: '2026-11-25',
+            });
+            expect(samSession?.lastUndoableAction).toMatchObject({
+                ticketId: 19,
+                postEditRevision: 2,
+                previousHours: 4,
+            });
+        }
+
+        // Part 2: #19 belongs to Ana while Sam holds a prior undo receipt on #18 -> DENY preserves Ana & Sam state
+        {
+            const { storage, coordinator } = setupHarness({ nextTicketId: 18, members: [sam, ana] });
+            const now = new Date('2026-11-25T18:00:00.000Z');
+
+            // Sam logs his own #18 so Sam has a prior undoable action
+            const samOwn = await coordinator.processTurn({
+                actor: sam,
+                text: '5 hours layout on Westside',
+                messageSid: 'SM-sam-18',
+                now,
+            });
+            expect(samOwn.ticketId).toBe(18);
+
+            const samSessionBefore = await storage.getSession({
+                nodeId: 1,
+                packId: 'construction',
+                memberId: 10,
+                sessionDate: '2026-11-25',
+            });
+            const priorSamUndo = structuredClone(samSessionBefore?.lastUndoableAction) as CrewUndoAction;
+            expect(priorSamUndo.ticketId).toBe(18);
+
+            // Ana logs her own #19 with 3.5 hours
+            const anaOwn = await coordinator.processTurn({
+                actor: ana,
+                text: '3.5 hours framing on Westside',
+                messageSid: 'SM-ana-19',
+                now: new Date(now.getTime() + 10_000),
+            });
+            expect(anaOwn.ticketId).toBe(19);
+
+            // Foreman Sam attempts "#19 change to 6 hours" -> DENY
+            const denied = await coordinator.processTurn({
+                actor: sam,
+                text: '#19 change to 6 hours',
+                messageSid: 'SM-sam-deny-19',
+                now: new Date(now.getTime() + 20_000),
+            });
+            expect(denied.handled).toBe(true);
+            expect(denied.verdict).toEqual({
+                decision: 'DENY',
+                reasonCode: 'not_ticket_owner',
+                userMessage: 'Only Ana can change her hours on #19',
+            });
+            expect(denied.reply).toBe('Only Ana can change her hours on #19');
+
+            // Ana's ticket #19 and timesheet remain 3.5 hours at revision 1
+            const anaTicket = await coordinator.getTicket(1, 19);
+            expect(anaTicket?.hours).toBe(3.5);
+            expect(anaTicket?.revision).toBe(1);
+            expect((await coordinator.getTimesheet(1, 20, '2026-11-25')).totalHours).toBe(3.5);
+
+            // Sam's previous undo receipt (#18) is preserved intact
+            const samSessionAfter = await storage.getSession({
+                nodeId: 1,
+                packId: 'construction',
+                memberId: 10,
+                sessionDate: '2026-11-25',
+            });
+            expect(samSessionAfter?.lastUndoableAction).toEqual(priorSamUndo);
+        }
+    });
+
+    it('processes twoProjects() "3.5 hours framing, waiting on brackets" into timesheet + blocker EvidenceEvent', async () => {
+        const fixture = twoProjects();
+        const storage = new FakeHarnessStorage();
+        await storage.saveGoal(fixture.hoursGoal, null);
+        await storage.saveGoal(fixture.readinessGoal, null);
+
+        const domain = new InMemoryCrewDomainStore({
+            nodeId: 1,
+            timeZone: 'UTC',
+            nextTicketId: 11,
+            projects: [WESTSIDE, CITY_HALL],
+            members: [
+                { id: 20, nodeId: 1, name: 'Ana', role: 'crew', language: 'en' },
+                { id: 21, nodeId: 1, name: 'Carlos', role: 'crew', language: 'es' },
+                { id: 22, nodeId: 1, name: 'Lead', role: 'lead', language: 'en' },
+            ],
+        });
+        const coordinator = new CrewCoordinator({ storage, domain, config: fixture.config });
+
+        const res = await coordinator.processTurn({
+            receipt: fixture.receipt,
+            actor: { id: 20, nodeId: 1, name: 'Ana', role: 'crew', language: 'en' },
+        });
+        expect(res.handled).toBe(true);
+        expect(res.ticketId).toBe(11);
+        expect(res.revision).toBe(1);
+
+        const timesheet = await coordinator.getTimesheet(1, 20, '2026-11-25');
+        expect(timesheet.entries).toHaveLength(1);
+        expect(timesheet.totalHours).toBe(3.5);
+        expect(timesheet.entries[0].scopeRef).toBe('102');
+
+        const cityHallEvents = await storage.listEvidence({
+            nodeId: 1,
+            packId: 'construction',
+            scopeKind: 'project',
+            scopeRef: '102',
+        });
+        expect(cityHallEvents).toHaveLength(1);
+        expect(cityHallEvents[0]).toEqual({
+            nodeId: 1,
+            packId: 'construction',
+            scopeKind: 'project',
+            scopeRef: '102',
+            version: 1,
+            source: fixture.receipt.source,
+            actorId: 20,
+            record: { kind: 'bucket', id: 11, revision: 1 },
+            occurredAt: fixture.now,
+            effectiveDate: '2026-11-25',
+            summary: 'Framing',
+            hours: 3.5,
+            blocker: { quote: 'waiting on brackets', state: 'reported' },
+            readiness: null,
+            retracted: false,
+        });
+    });
+
+    it('resolves an ambiguous labor report through project selection and commits the same ticket once', async () => {
+        const { storage, domain, coordinator } = setupHarness({ nextTicketId: 60 });
+        const ana: CrewMemberProfile = {
+            id: 20,
+            nodeId: 1,
+            name: 'Ana',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101', '102'],
+        };
+        const t0 = new Date('2026-11-25T17:00:00.000Z');
+
+        const draftTurn = await coordinator.processTurn({
+            actor: ana,
+            text: '3.5 hours framing',
+            messageSid: 'SM-project-draft-1',
+            now: t0,
+        });
+        expect(draftTurn).toMatchObject({
+            handled: true,
+            ticketId: 60,
+            revision: 0,
+            lifecycleState: 'PENDING_PROJECT',
+        });
+        expect(draftTurn.reply).toContain('Select the project');
+
+        const draft = await coordinator.getTicket(1, 60);
+        expect(draft).toMatchObject({
+            scopeRef: null,
+            projectName: null,
+            hours: 3.5,
+            lifecycleState: 'PENDING_PROJECT',
+        });
+        expect((await coordinator.getTimesheet(1, 20, '2026-11-25')).totalHours).toBe(0);
+        expect(await storage.listEvidence({ nodeId: 1, packId: 'construction', scopeKind: 'project', scopeRef: '101' })).toHaveLength(0);
+
+        const selectedTurn = await coordinator.processTurn({
+            actor: ana,
+            text: '1',
+            messageSid: 'SM-project-select-1',
+            now: new Date(t0.getTime() + 30_000),
+        });
+        expect(selectedTurn).toMatchObject({
+            handled: true,
+            ticketId: 60,
+            revision: 1,
+            lifecycleState: 'ACTIVE_TODAY',
+        });
+        expect(selectedTurn.reply).not.toContain('Select the project');
+
+        const selected = await coordinator.getTicket(1, 60);
+        expect(selected).toMatchObject({
+            scopeRef: '101',
+            projectName: 'Westside',
+            hours: 3.5,
+            lifecycleState: 'ACTIVE_TODAY',
+            revision: 1,
+        });
+        expect(await coordinator.getTicket(1, 61)).toBeNull();
+
+        const timesheet = await coordinator.getTimesheet(1, 20, '2026-11-25');
+        expect(timesheet.entries).toHaveLength(1);
+        expect(timesheet.entries[0]).toMatchObject({ ticketId: 60, scopeRef: '101', hours: 3.5 });
+        expect(timesheet.totalHours).toBe(3.5);
+
+        const events = await storage.listEvidence({ nodeId: 1, packId: 'construction', scopeKind: 'project', scopeRef: '101' });
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({
+            record: { kind: 'bucket', id: 60, revision: 1 },
+            hours: 3.5,
+            retracted: false,
+        });
+
+        expect(await domain.getMember(1, 20)).toMatchObject({
+            lastConfirmedScopeRef: '101',
+        });
+    });
+
+    it('commits progress-only updates ("Frame checked at noon") with 0 labor hours and hours: null EvidenceEvent', async () => {
+        const { storage, coordinator } = setupHarness({ nextTicketId: 30 });
+        const lead: CrewMemberProfile = {
+            id: 22,
+            nodeId: 1,
+            name: 'Elena',
+            role: 'lead',
+            language: 'en',
+            assignedScopeRefs: ['101'],
+        };
+
+        const res = await coordinator.processTurn({
+            actor: lead,
+            text: 'Frame checked at noon',
+            messageSid: 'SM-progress-1',
+            now: '2026-11-25T20:00:00.000Z',
+        });
+        expect(res.handled).toBe(true);
+        expect(res.ticketId).toBe(30);
+        expect(res.lifecycleState).toBe('ACTIVE_TODAY');
+
+        // Zero labor hours on local-date timesheet
+        const timesheet = await coordinator.getTimesheet(1, 22, '2026-11-25');
+        expect(timesheet.entries).toHaveLength(0);
+        expect(timesheet.totalHours).toBe(0);
+
+        const events = await storage.listEvidence({
+            nodeId: 1,
+            packId: 'construction',
+            scopeKind: 'project',
+            scopeRef: '101',
+        });
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({
+            actorId: 22,
+            record: { kind: 'bucket', id: 30, revision: 1 },
+            hours: null,
+            blocker: null,
+            readiness: { milestone: 'Frame', ready: true },
+            retracted: false,
+        });
+    });
+
+    it('enforces configured work_log additional_required_fields: ["photo"] and preserves pinned workflow revisions', async () => {
+        const baseConfig = constructionConfig.parse({
+            workflows: [
+                { template: 'work_log', revision: 1 },
+                { template: 'collect_crew_hours', revision: 1 },
+                { template: 'inspection_readiness', revision: 1 },
+            ],
+        });
+        const photoRequiredConfig = validateConfigUpdate(baseConfig, {
+            workflows: [
+                { template: 'work_log', revision: 1 },
+                { template: 'work_log', revision: 2, additional_required_fields: ['photo'] },
+                { template: 'collect_crew_hours', revision: 1 },
+                { template: 'inspection_readiness', revision: 1 },
+            ],
+        });
+
+        const { storage, coordinator } = setupHarness({
+            nextTicketId: 40,
+            config: photoRequiredConfig,
+        });
+        const ana: CrewMemberProfile = {
+            id: 20,
+            nodeId: 1,
+            name: 'Ana',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101', '102'], // Assigned to both, resolved via explicit "Westside" in text
+        };
+        const t0 = new Date('2026-11-25T17:00:00.000Z');
+
+        // 1. "3.5 hours framing on Westside" keeps hours, project, and summary, asking ONLY for the photo
+        const firstTurn = await coordinator.processTurn({
+            actor: ana,
+            text: '3.5 hours framing on Westside',
+            messageSid: 'SM-req-photo-1',
+            now: t0,
+        });
+        expect(firstTurn.handled).toBe(true);
+        expect(firstTurn.ticketId).toBe(40);
+        expect(firstTurn.revision).toBe(0);
+        expect(firstTurn.reply.toLowerCase()).toContain('photo');
+        expect(firstTurn.reply.toLowerCase()).not.toContain('how many hours');
+        expect(firstTurn.reply.toLowerCase()).not.toContain('select the project');
+
+        const draft = await coordinator.getTicket(1, 40);
+        expect(draft).toMatchObject({
+            hours: 3.5,
+            scopeRef: '101',
+            projectName: 'Westside',
+            summary: 'Framing',
+            missingPhoto: true,
+            workflow: { template: 'work_log', revision: 2 },
+        });
+        expect((await coordinator.getTimesheet(1, 20, '2026-11-25')).totalHours).toBe(0);
+        expect(await storage.listEvidence({ nodeId: 1, packId: 'construction', scopeKind: 'project', scopeRef: '101' })).toHaveLength(0);
+
+        // 2. Photo arrives -> commits #40 once with 3.5h on timesheet and ONE EvidenceEvent
+        const secondTurn = await coordinator.processTurn({
+            actor: ana,
+            text: '',
+            mediaRefs: ['https://media.example/framing-proof.jpg'],
+            messageSid: 'SM-req-photo-2',
+            now: new Date(t0.getTime() + 30_000),
+        });
+        expect(secondTurn.handled).toBe(true);
+        expect(secondTurn.ticketId).toBe(40);
+        expect(secondTurn.revision).toBe(1);
+        expect(secondTurn.lifecycleState).toBe('ACTIVE_TODAY');
+
+        const timesheet = await coordinator.getTimesheet(1, 20, '2026-11-25');
+        expect(timesheet.entries).toHaveLength(1);
+        expect(timesheet.totalHours).toBe(3.5);
+
+        const events = await storage.listEvidence({
+            nodeId: 1,
+            packId: 'construction',
+            scopeKind: 'project',
+            scopeRef: '101',
+        });
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({
+            record: { kind: 'bucket', id: 40, revision: 1 },
+            hours: 3.5,
+            summary: 'Framing',
+        });
+    });
+
+    it('handles UNDO of an initial labor log by retracting EvidenceEvent and zeroing timesheet', async () => {
+        const { storage, coordinator } = setupHarness({ nextTicketId: 50 });
+        const ana: CrewMemberProfile = {
+            id: 20,
+            nodeId: 1,
+            name: 'Ana',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101'],
+        };
+        const t0 = new Date('2026-11-25T19:00:00.000Z');
+
+        await coordinator.processTurn({
+            actor: ana,
+            text: '4 hours framing on Westside',
+            messageSid: 'SM-init-50',
+            now: t0,
+        });
+        expect((await coordinator.getTimesheet(1, 20, '2026-11-25')).totalHours).toBe(4);
+
+        const undone = await coordinator.processTurn({
+            actor: ana,
+            text: 'UNDO',
+            messageSid: 'SM-undo-50',
+            now: new Date(t0.getTime() + 15_000),
+        });
+        expect(undone.handled).toBe(true);
+        expect((await coordinator.getTimesheet(1, 20, '2026-11-25')).totalHours).toBe(0);
+
+        const events = await storage.listEvidence({
+            nodeId: 1,
+            packId: 'construction',
+            scopeKind: 'project',
+            scopeRef: '101',
+        });
+        expect(events).toHaveLength(2);
+        expect(events[1]).toMatchObject({
+            record: { kind: 'bucket', id: 50, revision: 2 },
+            hours: null,
+            retracted: true,
+        });
+    });
+
+    it('uses smart replies: silent on clean intake and filler, replies on missing fields, edits, UNDO, and denials', async () => {
+        const { coordinator } = setupHarness({ nextTicketId: 70 });
+        const ana: CrewMemberProfile = {
+            id: 20,
+            nodeId: 1,
+            name: 'Ana',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101'],
+        };
+
+        // Clean complete work log -> silent
+        const cleanLog = await coordinator.processTurn({
+            actor: ana,
+            text: '3.5 hours framing on Westside',
+            messageSid: 'SM-smart-1',
+            now: '2026-11-25T18:00:00.000Z',
+        });
+        expect(cleanLog.handled).toBe(true);
+        expect(cleanLog.reply).toBe('');
+
+        // Clean progress-only report -> silent
+        const cleanProgress = await coordinator.processTurn({
+            actor: ana,
+            text: 'Frame checked at noon',
+            messageSid: 'SM-smart-2',
+            now: '2026-11-25T19:00:00.000Z',
+        });
+        expect(cleanProgress.handled).toBe(true);
+        expect(cleanProgress.reply).toBe('');
+
+        // Filler classification
+        for (const filler of ['ok', 'Thanks!', 'gracias', '👍', '   ']) {
+            expect(isSilentFillerMessage(filler)).toBe(true);
+        }
+        for (const nonFiller of ['hey', 'hola', '3.5 hours framing', 'UNDO']) {
+            expect(isSilentFillerMessage(nonFiller)).toBe(false);
+        }
+    });
+
+    it('does not create tickets for casual conversation or questions', async () => {
+        const { coordinator, domain } = setupHarness({ nextTicketId: 80 });
+        const ana: CrewMemberProfile = {
+            id: 20,
+            nodeId: 1,
+            name: 'Ana',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101', '102'],
+        };
+
+        const chatter = await coordinator.processTurn({
+            actor: ana,
+            text: 'running 10 minutes late',
+            messageSid: 'SM-chat-1',
+            now: '2026-11-25T16:00:00.000Z',
+        });
+        expect(chatter.handled).toBe(true);
+        expect(chatter.ticketId).toBeUndefined();
+        expect(chatter.reply).toContain('no work ticket was created');
+
+        const questionWithProject = await coordinator.processTurn({
+            actor: ana,
+            text: 'what time do we start on Westside?',
+            messageSid: 'SM-chat-2',
+            now: '2026-11-25T16:01:00.000Z',
+        });
+        expect(questionWithProject.handled).toBe(true);
+        expect(questionWithProject.ticketId).toBeUndefined();
+        expect(questionWithProject.reply).toContain('no work ticket was created');
+
+        const compoundNonWork = await coordinator.processTurn({
+            actor: ana,
+            text: 'update hours on Westside where there is no one',
+            messageSid: 'SM-chat-3',
+            now: '2026-11-25T16:02:00.000Z',
+        });
+        expect(compoundNonWork.handled).toBe(true);
+        expect(compoundNonWork.ticketId).toBeUndefined();
+
+        const logistics = await coordinator.processTurn({
+            actor: ana,
+            text: 'heading to Westside now',
+            messageSid: 'SM-chat-4',
+            now: '2026-11-25T16:03:00.000Z',
+        });
+        expect(logistics.handled).toBe(true);
+        expect(logistics.ticketId).toBeUndefined();
+
+        expect(await domain.listMemberTickets(1, 20)).toHaveLength(0);
+
+        // When Jev System 1 verifies bare text IS a field work report, CrewCoordinator opens a draft.
+        const jevVerified = await coordinator.processTurn({
+            actor: ana,
+            text: 'finished framing the hallway on Westside',
+            messageSid: 'SM-chat-5',
+            workLogVerified: true,
+            now: '2026-11-25T16:04:00.000Z',
+        });
+        expect(jevVerified.handled).toBe(true);
+        expect(jevVerified.ticketId).toBe(80);
+        expect(jevVerified.lifecycleState).toBe('PENDING_HOURS');
+    });
+});

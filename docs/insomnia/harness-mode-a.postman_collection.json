@@ -1,0 +1,413 @@
+{
+  "info": {
+    "_postman_id": "jtxfield-harness-mode-a",
+    "name": "Jentyx Field — Harness Mode A (no Twilio)",
+    "description": "Manual harness tests via curl-equivalent requests.\n\n**Mode A:** no Twilio credentials. Set DISABLE_TWILIO_VALIDATION=true on the API.\n\nImport into Insomnia: Application → Import → this file (+ the environment JSON).\n\nAfter each inbound request, check Postgres (receipts, evidence, goals, deliveries, outbound_intents) and optionally HARNESS_TURN_LOG console lines. Fire **Tick** after blocker reports or quiet-hours holds.\n\nSee docs/coordinator_harness_manual_test.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:3000" },
+    { "key": "cron_secret", "value": "test-secret" },
+    { "key": "account_sid", "value": "AClocal" },
+    { "key": "worker_phone", "value": "+15550000120" },
+    { "key": "foreman_phone", "value": "+15550000100" },
+    { "key": "lead_phone", "value": "+15550000122" },
+    { "key": "project_name", "value": "Westside" }
+  ],
+  "item": [
+    {
+      "name": "0. Tick (cron proxy)",
+      "item": [
+        {
+          "name": "Tick — unauthorized",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/internal/harness/tick",
+            "description": "Expect 401 Unauthorized."
+          }
+        },
+        {
+          "name": "Tick — GET authorized",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{cron_secret}}"
+              }
+            ],
+            "url": "{{base_url}}/api/internal/harness/tick",
+            "description": "Runs the same sweeps as cron: goal reconcile, outbox drain, SLA, expiry, schedules.\nExpect 200 JSON { ranAt, tenants: [...] }."
+          }
+        },
+        {
+          "name": "Tick — POST authorized",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{cron_secret}}"
+              }
+            ],
+            "url": "{{base_url}}/api/internal/harness/tick",
+            "description": "Same as GET; Vercel cron often uses GET."
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Crew intake",
+      "item": [
+        {
+          "name": "Crew — labor report 3.5h",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{worker_phone}}" },
+                { "key": "Body", "value": "3.5 hours framing on {{project_name}}" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-crew-labor-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "Expect TwiML with 3.5. Then SQL: one txn, one evidence_events row, inbound_receipts processed.\nChange MessageSid before re-sending a new report."
+          }
+        },
+        {
+          "name": "Crew — duplicate SID (idempotent)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{worker_phone}}" },
+                { "key": "Body", "value": "3.5 hours framing on {{project_name}}" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-crew-labor-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "Same MessageSid as labor report. Expect identical ack; no new txn/evidence rows."
+          }
+        },
+        {
+          "name": "Crew — progress only (no hours)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{worker_phone}}" },
+                { "key": "Body", "value": "Frame checked at noon on {{project_name}}" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-crew-progress-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "Expect evidence hours=null; zero new labor txns for hours."
+          }
+        },
+        {
+          "name": "Crew — blocker report (auto-reconcile)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{worker_phone}}" },
+                { "key": "Body", "value": "{{project_name}} framing, 3.5h, still waiting on brackets" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-crew-blocker-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "Requires an active goal on the project. Goal should move to blocked without manual reconcile. Then run Tick — expect blocker intent enqueued (send may fail without Twilio creds)."
+          }
+        },
+        {
+          "name": "Crew — clear blocker",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{worker_phone}}" },
+                { "key": "Body", "value": "No longer waiting on brackets at {{project_name}}" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-crew-clear-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "Auto-reconcile should clear blocker / return goal toward active."
+          }
+        },
+        {
+          "name": "Crew — UNDO",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{worker_phone}}" },
+                { "key": "Body", "value": "UNDO" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-crew-undo-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "Send immediately after an own-ticket edit within the undo window."
+          }
+        },
+        {
+          "name": "Crew — unknown sender",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:+19999999999" },
+                { "key": "Body", "value": "hello" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-crew-unknown-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "Holding-tank / join flow; no harness receipt for a known member."
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. System 0 + Foreman",
+      "item": [
+        {
+          "name": "System 0 — refuse payroll edit",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{foreman_phone}}" },
+                { "key": "Body", "value": "change Mike's hours to 3" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-sys0-refuse-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "Expect refuse reply. With HARNESS_TURN_LOG: decidedBy=system_0. No payroll write."
+          }
+        },
+        {
+          "name": "Foreman — who's missing hours",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{foreman_phone}}" },
+                { "key": "Body", "value": "who's missing hours" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-foreman-status-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "Read-only crew snapshot in TwiML."
+          }
+        },
+        {
+          "name": "Foreman — ask worker (relay outbox)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{foreman_phone}}" },
+                { "key": "Body", "value": "ask Carlos if the trench was included" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-foreman-ask-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "Daytime: enqueue + drain. Without Twilio creds send fails — still check coordination_jobs/deliveries and outbound_intents.\nQuiet hours (18:00–06:29 node-local): expect Queued until 6:30; delivery HELD."
+          }
+        },
+        {
+          "name": "Foreman — ask again (cap)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{foreman_phone}}" },
+                { "key": "Body", "value": "ask Carlos about the pipe" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-foreman-ask-002" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "After a successful/open first ask, expect won't-ping / cap reply."
+          }
+        },
+        {
+          "name": "Foreman — project fan-out",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{foreman_phone}}" },
+                { "key": "Body", "value": "ask the {{project_name}} crew if inspection passed" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-foreman-fanout-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "One job + per-worker deliveries/intents for matched crew on the project."
+          }
+        },
+        {
+          "name": "Foreman — wrap up",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{foreman_phone}}" },
+                { "key": "Body", "value": "wrap up" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-foreman-wrap-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "End-of-day snapshot; does not lock payroll."
+          }
+        },
+        {
+          "name": "Lead — readiness confirm",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{lead_phone}}" },
+                { "key": "Body", "value": "{{project_name}} framing ready for inspection" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-lead-ready-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "Authorized lead for an inspection_readiness goal → goal completed after auto-reconcile."
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Worker relay reply",
+      "item": [
+        {
+          "name": "Worker — bare reply to open relay",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{worker_phone}}" },
+                { "key": "Body", "value": "Yes, trench was included" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-worker-reply-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "Requires exactly one open SENT/HELD relay for this worker (after a successful ask). Forward to foreman may fail without Twilio; delivery should still move toward ANSWERED when send path succeeds or SQL updates apply.\nFor quoted replies add OriginalRepliedMessageSid = the outbound provider SID."
+          }
+        },
+        {
+          "name": "Worker — quoted reply to relay",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{worker_phone}}" },
+                { "key": "Body", "value": "3.5 hours" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-worker-quote-001" },
+                { "key": "OriginalRepliedMessageSid", "value": "{{relay_provider_message_id}}" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "Set collection/environment variable relay_provider_message_id from coordination_deliveries.provider_message_id after a Mode B send (or a fake SID if you inserted one)."
+          }
+        }
+      ]
+    }
+  ]
+}

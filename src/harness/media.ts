@@ -1,0 +1,448 @@
+import type { Sql, TransactionSql } from 'postgres';
+import {
+    fastIntakeValidation,
+    type FastIntakeResult,
+} from '../services/fastIntakeService.js';
+import { copyTwilioMedia } from '../services/mediaStorage.js';
+import { PostgresHarnessStorage } from './postgres.js';
+import type { HarnessStorage } from './storage.js';
+import type { EvidenceEvent, PackId, Scope, SourceRef, Tenant } from './types.js';
+
+export interface MediaJob extends Scope {
+    source: SourceRef;
+    bucketId: number;
+    actorId: number;
+    rawText: string;
+    imageUrls: string[];
+    audioUrls: string[];
+}
+
+export interface MediaJobClaim {
+    job: MediaJob;
+    token: string;
+    attempts: number;
+    leaseUntil: string;
+}
+
+export interface MediaJobQueue {
+    enqueue(job: MediaJob): Promise<boolean>;
+    claimDue(
+        tenant: Tenant,
+        now: string,
+        leaseUntil: string,
+        limit: number,
+        maxAttempts?: number,
+    ): Promise<MediaJobClaim[]>;
+    complete(claim: MediaJobClaim): Promise<boolean>;
+    fail(claim: MediaJobClaim, error: string, retryable: boolean, maxAttempts?: number): Promise<boolean>;
+}
+
+export interface CopiedMediaUrls {
+    imageUrls: string[];
+    audioUrls: string[];
+}
+
+export interface MediaInterpretationInput {
+    rawText: string;
+    imageUrl: string;
+    projectName: string;
+    ticketId: number;
+    availableProjects: Array<{ id: number; name: string }>;
+}
+
+export interface TicketMediaUpdate {
+    nodeId: number;
+    bucketId: number;
+    imageUrls: string[];
+    audioUrls: string[];
+    visionSummary: string | null;
+    isMismatch: boolean;
+    mismatchReason: string | null;
+}
+
+export interface MediaProcessorDependencies {
+    queue: MediaJobQueue;
+    storage: Pick<HarnessStorage, 'listEvidence' | 'appendEvidence'>;
+    clock?: () => Date;
+    copyMedia?: (job: MediaJob) => Promise<CopiedMediaUrls>;
+    interpretImage?: (input: MediaInterpretationInput) => Promise<Pick<FastIntakeResult, 'theme' | 'isMismatch' | 'mismatchReason'>>;
+    loadProjectContext?: (job: MediaJob) => Promise<{ projectName: string; availableProjects: Array<{ id: number; name: string }> }>;
+    updateTicketMedia: (update: TicketMediaUpdate) => Promise<void>;
+}
+
+export type MediaJobOutcome =
+    | { eventId: string; bucketId: number; status: 'completed'; copiedImages: number; copiedAudio: number; visionSummary: string | null; flagged: boolean }
+    | { eventId: string; bucketId: number; status: 'retry_scheduled' | 'failed'; error: string };
+
+const GENERIC_SUMMARIES = new Set(['', 'field photo', 'field work', 'photo', 'work update', 'work logged']);
+
+export function isGenericSummary(summary: string | null | undefined): boolean {
+    if (!summary) return true;
+    return GENERIC_SUMMARIES.has(summary.trim().toLowerCase());
+}
+
+function parseJsonStringArray(value: unknown): string[] {
+    if (Array.isArray(value)) return value.filter((item): item is string => typeof item === 'string');
+    if (typeof value === 'string') {
+        try {
+            const parsed = JSON.parse(value);
+            return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+        } catch {
+            return [];
+        }
+    }
+    return [];
+}
+
+/**
+ * Copy all attached Twilio media URLs to durable storage (Supabase Storage in production/remote mode).
+ */
+export async function defaultCopyMedia(job: MediaJob): Promise<CopiedMediaUrls> {
+    const imageUrls: string[] = [];
+    for (let i = 0; i < job.imageUrls.length; i++) {
+        const url = job.imageUrls[i];
+        const uploaded = await copyTwilioMedia(
+            [{ url, contentType: 'image/jpeg' }],
+            [],
+            `${job.source.eventId}-img-${i + 1}`,
+        );
+        imageUrls.push(uploaded.imageUrl || url);
+    }
+
+    const audioUrls: string[] = [];
+    for (let i = 0; i < job.audioUrls.length; i++) {
+        const url = job.audioUrls[i];
+        const uploaded = await copyTwilioMedia(
+            [],
+            [{ url, contentType: 'audio/ogg' }],
+            `${job.source.eventId}-aud-${i + 1}`,
+        );
+        audioUrls.push(uploaded.audioUrl || url);
+    }
+
+    return { imageUrls, audioUrls };
+}
+
+/**
+ * Process due async media copy + vision interpretation jobs for a tenant.
+ * Never mutates or invents worker-stated hours.
+ */
+export async function processDueMediaJobs(
+    tenant: Tenant,
+    deps: MediaProcessorDependencies,
+    options: { limit?: number; leaseMs?: number; maxAttempts?: number } = {},
+): Promise<MediaJobOutcome[]> {
+    const limit = options.limit ?? 10;
+    const leaseMs = options.leaseMs ?? 120_000;
+    const maxAttempts = options.maxAttempts ?? 3;
+    const clock = deps.clock ?? (() => new Date());
+    const copyMedia = deps.copyMedia ?? defaultCopyMedia;
+    const interpretImage = deps.interpretImage ?? (async (input) => fastIntakeValidation({
+        rawText: input.rawText,
+        imageUrl: input.imageUrl,
+        projectName: input.projectName,
+        ticketId: input.ticketId,
+        availableProjects: input.availableProjects,
+    }));
+
+    const now = clock();
+    const leaseUntil = new Date(now.getTime() + leaseMs).toISOString();
+    const claims = await deps.queue.claimDue(tenant, now.toISOString(), leaseUntil, limit, maxAttempts);
+    const outcomes: MediaJobOutcome[] = [];
+
+    for (const claim of claims) {
+        const { job } = claim;
+        try {
+            const copied = await copyMedia(job);
+
+            let visionSummary: string | null = null;
+            let isMismatch = false;
+            let mismatchReason: string | null = null;
+
+            if (copied.imageUrls.length > 0) {
+                const projectCtx = deps.loadProjectContext
+                    ? await deps.loadProjectContext(job)
+                    : { projectName: job.scopeRef, availableProjects: [] };
+                const interpreted = await interpretImage({
+                    rawText: job.rawText,
+                    imageUrl: copied.imageUrls[0],
+                    projectName: projectCtx.projectName,
+                    ticketId: job.bucketId,
+                    availableProjects: projectCtx.availableProjects,
+                });
+                const candidateTheme = interpreted.theme?.trim() || null;
+                visionSummary = candidateTheme && !isGenericSummary(candidateTheme) ? candidateTheme : null;
+                isMismatch = Boolean(interpreted.isMismatch);
+                mismatchReason = interpreted.mismatchReason ?? null;
+            }
+
+            await deps.updateTicketMedia({
+                nodeId: job.nodeId,
+                bucketId: job.bucketId,
+                imageUrls: copied.imageUrls,
+                audioUrls: copied.audioUrls,
+                visionSummary,
+                isMismatch,
+                mismatchReason,
+            });
+
+            // Enrich EvidenceEvent summary when vision produced a non-generic description,
+            // preserving existing worker-stated hours, blockers, and readiness untouched.
+            if (visionSummary) {
+                const existing = await deps.storage.listEvidence(job);
+                const bucketEvents = existing
+                    .filter(ev => ev.record.kind === 'bucket' && ev.record.id === job.bucketId)
+                    .sort((a, b) => b.record.revision - a.record.revision);
+                const latest = bucketEvents[0];
+                if (latest && !latest.retracted && isGenericSummary(latest.summary)) {
+                    const enriched: EvidenceEvent = {
+                        ...latest,
+                        record: {
+                            ...latest.record,
+                            revision: latest.record.revision + 1,
+                        },
+                        occurredAt: clock().toISOString(),
+                        summary: visionSummary,
+                    };
+                    await deps.storage.appendEvidence(enriched);
+                }
+            }
+
+            await deps.queue.complete(claim);
+            outcomes.push({
+                eventId: job.source.eventId,
+                bucketId: job.bucketId,
+                status: 'completed',
+                copiedImages: copied.imageUrls.length,
+                copiedAudio: copied.audioUrls.length,
+                visionSummary,
+                flagged: isMismatch,
+            });
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            const retryable = claim.attempts < maxAttempts;
+            await deps.queue.fail(claim, message, retryable, maxAttempts);
+            outcomes.push({
+                eventId: job.source.eventId,
+                bucketId: job.bucketId,
+                status: retryable ? 'retry_scheduled' : 'failed',
+                error: message,
+            });
+        }
+    }
+
+    return outcomes;
+}
+
+interface MediaJobRow {
+    node_id: number;
+    pack_id: PackId;
+    provider: SourceRef['provider'];
+    account_id: string;
+    event_id: string;
+    bucket_id: number;
+    scope_kind: Scope['scopeKind'];
+    scope_ref: string;
+    actor_id: number;
+    raw_text: string;
+    image_urls: unknown;
+    audio_urls: unknown;
+    attempts: number;
+    claim_token: string;
+}
+
+export class PostgresMediaJobQueue implements MediaJobQueue {
+    constructor(private readonly sql: Sql | TransactionSql) {}
+
+    async enqueue(job: MediaJob): Promise<boolean> {
+        const sql = this.sql;
+        const rows = await sql`
+            INSERT INTO media_jobs (
+                node_id, pack_id, provider, account_id, event_id,
+                bucket_id, scope_kind, scope_ref, actor_id, raw_text, image_urls, audio_urls
+            )
+            VALUES (
+                ${job.nodeId}, ${job.packId}, ${job.source.provider}, ${job.source.accountId}, ${job.source.eventId},
+                ${job.bucketId}, ${job.scopeKind}, ${job.scopeRef}, ${job.actorId}, ${job.rawText},
+                ${JSON.stringify(job.imageUrls)}::text::jsonb, ${JSON.stringify(job.audioUrls)}::text::jsonb
+            )
+            ON CONFLICT (node_id, pack_id, provider, account_id, event_id) DO NOTHING
+        `;
+        return rows.count === 1;
+    }
+
+    async claimDue(
+        tenant: Tenant,
+        now: string,
+        leaseUntil: string,
+        limit: number,
+        maxAttempts = 3,
+    ): Promise<MediaJobClaim[]> {
+        if (limit <= 0) return [];
+        const sql = this.sql;
+        const rows = await sql<MediaJobRow[]>`
+            WITH stale AS (
+                SELECT provider, account_id, event_id, attempts
+                FROM media_jobs
+                WHERE node_id = ${tenant.nodeId} AND pack_id = ${tenant.packId}
+                  AND state = 'processing' AND lease_until <= ${now}
+                ORDER BY created_at, event_id
+                FOR UPDATE SKIP LOCKED
+            ), recovered AS (
+                UPDATE media_jobs m
+                SET state = CASE WHEN m.attempts >= ${maxAttempts} THEN 'failed' ELSE 'queued' END,
+                    claim_token = NULL,
+                    lease_until = NULL,
+                    last_error = COALESCE(m.last_error, 'lease_expired'),
+                    updated_at = now()
+                FROM stale s
+                WHERE m.node_id = ${tenant.nodeId} AND m.pack_id = ${tenant.packId}
+                  AND m.provider = s.provider AND m.account_id = s.account_id AND m.event_id = s.event_id
+            ), available AS (
+                SELECT provider, account_id, event_id
+                FROM media_jobs
+                WHERE node_id = ${tenant.nodeId} AND pack_id = ${tenant.packId}
+                  AND state = 'queued' AND attempts < ${maxAttempts}
+                ORDER BY created_at, event_id
+                LIMIT ${limit}
+                FOR UPDATE SKIP LOCKED
+            ), claimed AS (
+                UPDATE media_jobs m
+                SET state = 'processing',
+                    attempts = m.attempts + 1,
+                    claim_token = gen_random_uuid(),
+                    lease_until = ${leaseUntil},
+                    updated_at = now()
+                FROM available a
+                WHERE m.node_id = ${tenant.nodeId} AND m.pack_id = ${tenant.packId}
+                  AND m.provider = a.provider AND m.account_id = a.account_id AND m.event_id = a.event_id
+                RETURNING m.node_id, m.pack_id, m.provider, m.account_id, m.event_id,
+                          m.bucket_id, m.scope_kind, m.scope_ref, m.actor_id, m.raw_text,
+                          m.image_urls, m.audio_urls, m.attempts, m.claim_token
+            )
+            SELECT * FROM claimed
+        `;
+        return rows.map(row => ({
+            job: {
+                nodeId: row.node_id,
+                packId: row.pack_id,
+                scopeKind: row.scope_kind,
+                scopeRef: row.scope_ref,
+                source: { provider: row.provider, accountId: row.account_id, eventId: row.event_id },
+                bucketId: row.bucket_id,
+                actorId: row.actor_id,
+                rawText: row.raw_text,
+                imageUrls: parseJsonStringArray(row.image_urls),
+                audioUrls: parseJsonStringArray(row.audio_urls),
+            },
+            token: row.claim_token,
+            attempts: row.attempts,
+            leaseUntil,
+        }));
+    }
+
+    async complete(claim: MediaJobClaim): Promise<boolean> {
+        const sql = this.sql;
+        const { job } = claim;
+        const rows = await sql`
+            UPDATE media_jobs
+            SET state = 'completed', claim_token = NULL, lease_until = NULL, last_error = NULL, updated_at = now()
+            WHERE node_id = ${job.nodeId} AND pack_id = ${job.packId}
+              AND provider = ${job.source.provider} AND account_id = ${job.source.accountId} AND event_id = ${job.source.eventId}
+              AND state = 'processing' AND claim_token = ${claim.token}
+        `;
+        return rows.count === 1;
+    }
+
+    async fail(claim: MediaJobClaim, error: string, retryable: boolean, maxAttempts = 3): Promise<boolean> {
+        const sql = this.sql;
+        const { job } = claim;
+        const nextState = retryable && claim.attempts < maxAttempts ? 'queued' : 'failed';
+        const rows = await sql`
+            UPDATE media_jobs
+            SET state = ${nextState}, claim_token = NULL, lease_until = NULL, last_error = ${error}, updated_at = now()
+            WHERE node_id = ${job.nodeId} AND pack_id = ${job.packId}
+              AND provider = ${job.source.provider} AND account_id = ${job.source.accountId} AND event_id = ${job.source.eventId}
+              AND state = 'processing' AND claim_token = ${claim.token}
+        `;
+        return rows.count === 1;
+    }
+}
+
+/**
+ * Drain due async media jobs against Postgres (safe no-op if 0004_harness_media_jobs.sql is not yet applied).
+ */
+export async function processDueMediaJobsFromSql(
+    sql: Sql,
+    tenant: Tenant,
+    options: {
+        limit?: number;
+        leaseMs?: number;
+        maxAttempts?: number;
+        clock?: () => Date;
+        copyMedia?: MediaProcessorDependencies['copyMedia'];
+        interpretImage?: MediaProcessorDependencies['interpretImage'];
+    } = {},
+): Promise<MediaJobOutcome[]> {
+    const [table] = await sql<{ available: boolean }[]>`
+        SELECT to_regclass('public.media_jobs') IS NOT NULL AS available
+    `;
+    if (!table?.available) return [];
+
+    const queue = new PostgresMediaJobQueue(sql);
+    const storage = new PostgresHarnessStorage(sql);
+
+    return processDueMediaJobs(
+        tenant,
+        {
+            queue,
+            storage,
+            clock: options.clock,
+            copyMedia: options.copyMedia,
+            interpretImage: options.interpretImage,
+            loadProjectContext: async (job) => {
+                const projectRows = await sql<{ id: number; name: string }[]>`
+                    SELECT id, name FROM projects
+                    WHERE node_id = ${job.nodeId} AND is_active = true AND is_inbox = false
+                    ORDER BY name
+                `;
+                const matched = projectRows.find(p => String(p.id) === job.scopeRef);
+                return {
+                    projectName: matched?.name ?? 'General Project',
+                    availableProjects: projectRows,
+                };
+            },
+            updateTicketMedia: async (update) => {
+                const [bucket] = await sql<{ summary: string | null; image_urls: string | null; audio_urls: string | null }[]>`
+                    SELECT summary, image_urls, audio_urls FROM buckets
+                    WHERE id = ${update.bucketId} AND node_id = ${update.nodeId}
+                `;
+                if (!bucket) return;
+
+                const nextSummary = isGenericSummary(bucket.summary) && update.visionSummary
+                    ? update.visionSummary
+                    : bucket.summary;
+                const existingImages = parseJsonStringArray(bucket.image_urls);
+                const existingAudio = parseJsonStringArray(bucket.audio_urls);
+                const mergedImages = update.imageUrls.length > 0
+                    ? [...new Set([...existingImages.filter(u => !u.includes('twilio.com')), ...update.imageUrls])]
+                    : existingImages;
+                const mergedAudio = update.audioUrls.length > 0
+                    ? [...new Set([...existingAudio.filter(u => !u.includes('twilio.com')), ...update.audioUrls])]
+                    : existingAudio;
+
+                await sql`
+                    UPDATE buckets
+                    SET image_urls = ${JSON.stringify(mergedImages)},
+                        audio_urls = ${JSON.stringify(mergedAudio)},
+                        summary = ${nextSummary},
+                        potential_change = ${update.isMismatch ? true : sql`potential_change`},
+                        flag_reason = ${update.isMismatch && update.mismatchReason ? update.mismatchReason : sql`flag_reason`},
+                        updated_at = NOW()
+                    WHERE id = ${update.bucketId} AND node_id = ${update.nodeId}
+                `;
+            },
+        },
+        { limit: options.limit, leaseMs: options.leaseMs, maxAttempts: options.maxAttempts },
+    );
+}

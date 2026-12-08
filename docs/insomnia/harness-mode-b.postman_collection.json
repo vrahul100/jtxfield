@@ -1,0 +1,65 @@
+{
+  "info": {
+    "_postman_id": "jtxfield-harness-mode-b",
+    "name": "Jentyx Field — Harness Mode B (Twilio live)",
+    "description": "Mode B: real Twilio. Inbound usually comes from phones → Twilio → /twhook.\nUse this collection for **Tick** against your public URL and optional curl-style /twhook smoke tests with signature validation disabled only on local.\n\nEnv: set base_url to https://your-ngrok-host (no trailing slash), cron_secret, and real seed phones.\nDo not leave DISABLE_TWILIO_VALIDATION=true on a public webhook.\n\nSee docs/coordinator_harness_manual_test.md Mode B.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "https://YOUR_NGROK.ngrok-free.app" },
+    { "key": "cron_secret", "value": "test-secret" },
+    { "key": "account_sid", "value": "ACxxxxxxxx" },
+    { "key": "worker_phone", "value": "+1YOURWORKER" },
+    { "key": "foreman_phone", "value": "+1YOURFOREMAN" },
+    { "key": "project_name", "value": "Westside" }
+  ],
+  "item": [
+    {
+      "name": "Tick — GET (after phone inbound)",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{cron_secret}}" }
+        ],
+        "url": "{{base_url}}/api/internal/harness/tick",
+        "description": "After a blocked report or quiet-hours hold from a real phone, fire tick to drain outbox / escalate. Expect accepted sends when Twilio creds are configured on the server."
+      }
+    },
+    {
+      "name": "Tick — POST",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{cron_secret}}" }
+        ],
+        "url": "{{base_url}}/api/internal/harness/tick"
+      }
+    },
+    {
+      "name": "Optional — simulate inbound (local only)",
+      "item": [
+        {
+          "name": "Smoke — worker labor (needs validation disabled OR valid signature)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "From", "value": "whatsapp:{{worker_phone}}" },
+                { "key": "Body", "value": "3.5 hours framing on {{project_name}}" },
+                { "key": "NumMedia", "value": "0" },
+                { "key": "AccountSid", "value": "{{account_sid}}" },
+                { "key": "MessageSid", "value": "SM-modeb-smoke-001" }
+              ]
+            },
+            "url": "{{base_url}}/twhook",
+            "description": "Prefer real phone inbound for Mode B. This curl-style POST only works if the server skips signature validation or you attach a valid X-Twilio-Signature."
+          }
+        }
+      ]
+    }
+  ]
+}

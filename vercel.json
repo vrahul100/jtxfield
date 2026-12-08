@@ -1,0 +1,35 @@
+{
+    "crons": [
+        { "path": "/api/internal/harness/tick", "schedule": "*/5 * * * *" }
+    ],
+    "rewrites": [
+        {
+            "source": "/api/(.*)",
+            "destination": "/api/index"
+        },
+        {
+            "source": "/twhook",
+            "destination": "/api/index"
+        },
+        {
+            "source": "/admin(.*)",
+            "destination": "/api/index"
+        },
+        {
+            "source": "/(.*)",
+            "destination": "/frontend/index.html"
+        }
+    ],
+    "headers": [
+        {
+            "source": "/(.*)",
+            "headers": [
+                {
+                    "key": "X-Content-Type-Options",
+                    "value": "nosniff"
+                }
+            ]
+        }
+    ],
+    "outputDirectory": "frontend/dist"
+}
