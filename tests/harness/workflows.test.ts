@@ -60,7 +60,7 @@ describe('two-project harness fixture', () => {
         expect(await storage.listEvidence(cityHall)).toEqual([report]);
         expect(await storage.listEvidence(westside)).toEqual([]);
         expect(await storage.listEvidence({ ...cityHall, nodeId: 2 })).toEqual([]);
-        expect(await storage.listEvidence({ ...cityHall, packId: 'events' })).toEqual([]);
+        expect(await storage.listEvidence({ ...cityHall, packId: 'restoration' })).toEqual([]);
         expect(await storage.listGoals(westside)).toEqual([readinessGoal]);
         expect(await storage.saveGoal({ ...hoursGoal, revision: 2, status: 'blocked' }, 1)).toBe(true);
         expect(await storage.saveGoal({ ...hoursGoal, revision: 2, status: 'completed' }, 1)).toBe(false);

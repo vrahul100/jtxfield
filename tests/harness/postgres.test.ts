@@ -70,7 +70,7 @@ describe.skipIf(!url)('PostgreSQL harness baseline and persistence', () => {
         expect(await sql`SELECT id, time FROM txns WHERE id = 11`).toEqual([{ id: 11, time: '3.50' }]);
         expect(await storage.listEvidence(cityHall)).toEqual([report]);
         expect(await storage.listEvidence(westside)).toEqual([]);
-        expect(await storage.listEvidence({ ...cityHall, packId: 'events' })).toEqual([]);
+        expect(await storage.listEvidence({ ...cityHall, packId: 'restoration' })).toEqual([]);
         expect(await storage.completeReceipt(receipt, receipt.source, 'Duplicate')).toBe(false);
     });
 
@@ -118,7 +118,7 @@ describe.skipIf(!url)('PostgreSQL harness baseline and persistence', () => {
         expect(await storage.listGoals(cityHall)).toEqual([revision]);
         expect(await storage.listScopeGoals(cityHall)).toEqual([secondCoordinatorGoal, revision]);
         expect(await storage.listScopeGoals(westside)).toEqual([]);
-        expect(await storage.listScopeGoals({ ...cityHall, packId: 'events' })).toEqual([]);
+        expect(await storage.listScopeGoals({ ...cityHall, packId: 'restoration' })).toEqual([]);
         const projected = await sql`
             SELECT g.id, g.objective, g.status, g.revision, g.owner_id
             FROM coordination_goals g
@@ -237,7 +237,7 @@ describe.skipIf(!url)('PostgreSQL harness baseline and persistence', () => {
         expect(await storage.saveSession({ ...updated, revision: 3 }, 1)).toBe(false);
         await migrate();
         expect(await storage.getSession(session)).toEqual(updated);
-        expect(await storage.getSession({ ...session, packId: 'events' })).toBeNull();
+        expect(await storage.getSession({ ...session, packId: 'restoration' })).toBeNull();
         expect(await storage.listEvidence(cityHall)).toEqual([report]);
         expect(await storage.listScopeGoals(cityHall)).toHaveLength(2);
         expect((await sql`SELECT filename FROM harness_schema_versions ORDER BY filename`).map(r => r.filename))

@@ -1,11 +1,11 @@
 // Versioned, JSON-serializable boundaries between intake, reconciliation and delivery.
-export type PackId = 'construction' | 'events';
+export type PackId = 'construction' | 'restoration' | 'property_maintenance';
 export interface Tenant {
     nodeId: number;
     packId: PackId;
 }
 export interface Scope extends Tenant {
-    scopeKind: 'project' | 'event' | 'zone' | 'milestone';
+    scopeKind: 'project' | 'property' | 'site' | 'milestone';
     scopeRef: string;
 }
 export interface CoordinationScope extends Scope {

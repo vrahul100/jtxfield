@@ -166,7 +166,7 @@ export function buildRouteCandidates(
     const statedHours = extractHoursFromText(text);
 
     // Check if foreman is trying to ask an unknown/ambiguous crew member not caught earlier.
-    if (context.actor.role === 'foreman' || context.actor.role === 'producer') {
+    if (context.actor.role === 'foreman' || context.actor.role === 'supervisor') {
         const askMatch = text.match(/\b(?:ask|tell|ping|text|pregunta(?:le)?(?:\s+a)?|dile(?:\s+a)?)\s+([A-Za-zÀ-ÿ'.-]+)/i);
         if (askMatch) {
             const matches = findMatchingRosterWorkers(askMatch[1], context.actor, roster);
@@ -240,7 +240,7 @@ export function buildRouteCandidates(
     }
 
     // 4. Coordinator active goal amendments (only for foreman/producer on their own scopes).
-    if (context.actor.role === 'foreman' || context.actor.role === 'producer') {
+    if (context.actor.role === 'foreman' || context.actor.role === 'supervisor') {
         for (const goal of activeGoals) {
             if (goal.coordinatorId !== context.actor.id) continue;
             if (goal.status === 'cancelled' || goal.status === 'completed') continue;

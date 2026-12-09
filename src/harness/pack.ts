@@ -5,8 +5,7 @@ import {
 import type { DispatchDependencies } from './delivery.js';
 import {
     createConstructionDispatchPolicy,
-    createEventsDispatchPolicy,
-    type EventsDispatchPolicyOptions,
+    type ConstructionDispatchPolicyOptions,
 } from './policy.js';
 import { DEFAULT_CONSTRUCTION_PROCESSES } from './processes/construction.js';
 import {
@@ -19,7 +18,7 @@ import type { HarnessStorage } from './storage.js';
 import type { EvidenceEvent, PackId } from './types.js';
 import type { ReconcileOptions } from '../services/foremanAgent/coordinator.js';
 
-export interface PackPolicyOptions extends EventsDispatchPolicyOptions {}
+export interface PackPolicyOptions extends ConstructionDispatchPolicyOptions {}
 
 export interface EvidenceReconcileContext {
     storage: HarnessStorage;
@@ -48,31 +47,33 @@ export interface DomainPack {
     reconcileDue?(ctx: DueReconcileContext): Promise<void>;
 }
 
-const constructionPack: DomainPack = {
-    id: 'construction',
-    processes: [...DEFAULT_CONSTRUCTION_PROCESSES],
-    createDispatchPolicy: createConstructionDispatchPolicy,
-    async onEvidence(ctx) {
-        await runConciergeSignal(
-            constructionPack.processes,
-            { kind: 'evidence', evidence: ctx.evidence, projects: ctx.projects },
-            { storage: ctx.storage, nowIso: ctx.nowIso, options: ctx.options },
-        );
-    },
-    async reconcileDue(ctx) {
-        await reconcileDueGoals(ctx.storage, ctx.scopes, ctx.now, ctx.options);
-    },
-};
+function createFieldOpsPack(id: PackId, initialProcesses: ConciergeProcess[] = []): DomainPack {
+    const pack: DomainPack = {
+        id,
+        processes: [...initialProcesses],
+        createDispatchPolicy: createConstructionDispatchPolicy,
+        async onEvidence(ctx) {
+            await runConciergeSignal(
+                pack.processes,
+                { kind: 'evidence', evidence: ctx.evidence, projects: ctx.projects },
+                { storage: ctx.storage, nowIso: ctx.nowIso, options: ctx.options },
+            );
+        },
+        async reconcileDue(ctx) {
+            await reconcileDueGoals(ctx.storage, ctx.scopes, ctx.now, ctx.options);
+        },
+    };
+    return pack;
+}
 
-const eventsPack: DomainPack = {
-    id: 'events',
-    processes: [],
-    createDispatchPolicy: createEventsDispatchPolicy,
-};
+const constructionPack = createFieldOpsPack('construction', DEFAULT_CONSTRUCTION_PROCESSES);
+const restorationPack = createFieldOpsPack('restoration');
+const propertyMaintenancePack = createFieldOpsPack('property_maintenance');
 
 const PACKS: Record<PackId, DomainPack> = {
     construction: constructionPack,
-    events: eventsPack,
+    restoration: restorationPack,
+    property_maintenance: propertyMaintenancePack,
 };
 
 export function getDomainPack(packId: PackId): DomainPack {

@@ -76,7 +76,7 @@ export async function loadTenantTickConfigs(
         .filter(node => isHarnessNodeEnabled(node.id));
     if (nodes.length === 0) return [];
 
-    const [foremen, projectCoordinators, eventScopes, relayScopes, projectRows] = await Promise.all([
+    const [foremen, projectCoordinators, adjacentPackScopes, relayScopes, projectRows] = await Promise.all([
         sql<ForemanRow[]>`
             SELECT id, company_id, language_preference
             FROM members
@@ -87,7 +87,7 @@ export async function loadTenantTickConfigs(
         sql<GoalScopeRow[]>`
             SELECT DISTINCT node_id, pack_id, coordinator_id, scope_kind, scope_ref
             FROM coordination_goals
-            WHERE pack_id = 'events' AND status IN ('draft', 'active', 'blocked', 'overdue')
+            WHERE pack_id <> 'construction' AND status IN ('draft', 'active', 'blocked', 'overdue')
             ORDER BY node_id, pack_id, coordinator_id, scope_kind, scope_ref
         `,
         sql<GoalScopeRow[]>`
@@ -102,7 +102,7 @@ export async function loadTenantTickConfigs(
     ]);
     const goalScopes: GoalScopeRow[] = [
         ...projectCoordinators.map(row => ({ ...row, pack_id: 'construction', scope_kind: 'project' as const })),
-        ...eventScopes,
+        ...adjacentPackScopes,
     ];
 
     const configs: NodeTickConfig[] = [];

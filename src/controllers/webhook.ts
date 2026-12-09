@@ -29,7 +29,7 @@ import {
 const validator = getMediaValidator();
 
 function rosterRole(kind: string | null | undefined): RosterMember['role'] {
-  return kind === 'foreman' || kind === 'lead' || kind === 'producer' || kind === 'vendor' ? kind : 'crew';
+  return kind === 'foreman' || kind === 'lead' || kind === 'supervisor' ? kind : 'crew';
 }
 
 interface TwilioMedia {

@@ -42,7 +42,7 @@ export const DEFAULT_CONFIRM_WINDOW_MS = 30 * 60_000;
 export interface RosterMember {
     id: number;
     name: string;
-    role: 'crew' | 'foreman' | 'lead' | 'producer' | 'vendor';
+    role: 'crew' | 'foreman' | 'lead' | 'supervisor';
     language?: 'en' | 'es';
     scopeRefs: string[];
 }
@@ -1317,7 +1317,7 @@ export function resolveDeterministicRoute(
     }
 
     // 10. Foreman deterministic commands & 2-Carlos recipient disambiguation BEFORE Jev.
-    if (context.actor.role === 'foreman' || context.actor.role === 'producer') {
+    if (context.actor.role === 'foreman' || context.actor.role === 'supervisor') {
         const foremanIntent = classifyForemanMessage(text, receipt.mediaRefs.length > 0);
         if (foremanIntent.kind === 'refuse_payroll_edit') {
             return baseOutcome(receipt, {

@@ -1,6 +1,6 @@
 # Coordination Harness Manual Test Plan
 
-Focus: Manual end-to-end verification of the Construction coordination harness — crew webhook intake, **automatic goal reconciliation**, foreman relays on the **unified outbox**, System 0 gate, scheduler/tick dispatch, the manager web view and the Events pack.
+Focus: Manual end-to-end verification of the Construction coordination harness — crew webhook intake, **automatic goal reconciliation**, foreman relays on the **unified outbox**, System 0 gate, scheduler/tick dispatch, the manager web view and Ambient Concierge processes.
 
 The canonical harness handles `/twhook`. Control pilot nodes with `HARNESS_NODE_IDS` and apply schema changes through `db/migrations/`.
 
@@ -488,33 +488,15 @@ API-only alternative: `curl -s --cookie "<session>" localhost:3000/api/projects/
 
 ---
 
-### 9. Events pack (module level — DomainPack registered; webhook vertical still Construction-first)
+### 9. Ambient Concierge & Extensible Processes (`concierge.ts`, `processes/construction.ts`)
 
 | # | Scenario | Command / steps | Expected | Status |
 |---|----------|-----------------|----------|--------|
-| 9.1 | Suites | `npx vitest run tests/harness/events.test.ts` | 4 passed | ⬜ |
-| 9.2 | Pack registry | Confirm `getDomainPack('events')` returns Events pack (policy shared; no Construction-only hardcode for Events tenants in tick) | Tick selects policy via `src/harness/pack.ts` | ⬜ |
-| 9.3 | Incident vs resolution | Script with `EventsCoordinator` (storage backed by your `DATABASE_URL`): `handleReport({ kind: 'incident', ... })` then `reconcile` both goals | Incident goal `completed`; resolution goal stays `active` | ⬜ |
-| 9.4 | Five-zone roll call | Append READY evidence ×5 zones (one duplicate), AV blocked | 4 ready zones, 1 blocker + exactly 1 SLA intent | ⬜ |
-| 9.5 | Cue confirmation | `handleCueShiftTurn('Shift AV cue to 19:00')` then `'YES'` | Prompt first, apply only after explicit YES | ⬜ |
-| 9.6 | Data lands in canonical tables | `SELECT … FROM coordination_goals WHERE pack_id='events'` | Events goals with `pack_id='events'`, zero new schema objects | ⬜ |
-
-Minimal 9.3 script:
-
-```ts
-import { EventsCoordinator, eventsConfig } from './src/harness/events.js';
-import { PostgresHarnessStorage } from './src/harness/postgres.js';
-import postgres from 'postgres';
-const sql = postgres(process.env.DATABASE_URL!);
-const coordinator = new EventsCoordinator({
-  storage: new PostgresHarnessStorage(sql),
-  config: eventsConfig.parse({ workflows: [
-    { template: 'incident_report', revision: 1 },
-    { template: 'zone_readiness', revision: 1, zones: ['North','AV'], eligible_leads: { North: [1], AV: [2] } },
-  ]}),
-  timeZone: 'UTC', coordinatorId: 1, clock: () => new Date(),
-});
-```
+| 9.1 | Concierge suite | `npx vitest run tests/harness/concierge.test.ts` | 4 passed (coalescing, 4:30 PM receipt, 2-way blocker mediation, custom process plug-in) | ⬜ |
+| 9.2 | Pack registry | Confirm `getDomainPack('construction')` registers `daily_goals`, `timesheet_hygiene`, `blocker_mediation`, and adjacent packs (`restoration`, `property_maintenance`) share the field-crew policy | Tick scrubs all registered pack processes via `src/harness/pack.ts` | ⬜ |
+| 9.3 | 4:30 PM crew daily receipt | After silent crew labor intake (§4.1), run `tick` during local 16:30–18:00 | One consolidated `worker-receipt:...` intent per active worker; re-running tick does not duplicate | ⬜ |
+| 9.4 | 2-way blocker mediation | After blocked goal (§6.2), foreman texts `"Pick them up at Home Depot under PO #44"` | Foreman receives confirmation; `relay` intent queued back to blocked worker; `Active blockers` appears in foreman's single afternoon digest | ⬜ |
+| 9.5 | Multi-pack isolation | `SELECT * FROM coordination_goals WHERE pack_id='restoration'` | Adjacent packs isolate cleanly in canonical tables with zero core schema changes | ⬜ |
 
 ---
 

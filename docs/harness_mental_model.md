@@ -1,17 +1,17 @@
 # Coordination Harness — Mental Model
 
-> **One-sentence model:** The harness is a durable **Inbound → Evidence → Reconcile → Policy-Gated Outbox** loop shared across verticals (`construction`, `events`), driven by two entry points: an inbound webhook (`/twhook`) and a 5-minute heartbeat (`/api/internal/harness/tick`).
+> **One-sentence model:** The harness is a durable **Inbound → Evidence → Reconcile → Policy-Gated Outbox** loop built for Construction (`construction`) and adjacent field-crew verticals (`restoration`, `property_maintenance`), driven by two entry points: an inbound webhook (`/twhook`) and a 5-minute heartbeat (`/api/internal/harness/tick`).
 
 ---
 
 ## 1. The 5 Primitives (All the State You Need to Hold in Your Head)
 
-Everything in the harness—whether a construction foreman tracking crew hours or an event producer running a 5-zone doors roll call—reduces to **five durable concepts** scoped by `(node_id, pack_id, scope_kind, scope_ref)`:
+Everything in the harness—whether a construction foreman tracking crew hours or a restoration / property supervisor managing multi-site crews—reduces to **five durable concepts** scoped by `(node_id, pack_id, scope_kind, scope_ref)`:
 
 | Primitive | Question it answers | Canonical table(s) |
 | :--- | :--- | :--- |
 | **1. Receipt** | *"Have we already processed this exact Twilio webhook?"* | `inbound_receipts` |
-| **2. Evidence** | *"What observable fact just happened on this project/event?"* (stated hours, blocker quote, readiness confirmation, retraction) | `evidence_events` |
+| **2. Evidence** | *"What observable fact just happened on this project/site?"* (stated hours, blocker quote, readiness confirmation, retraction) | `evidence_events` |
 | **3. Goal** | *"What outcome is the manager tracking, at what revision?"* | `coordination_goals`, `coordination_goal_revisions` |
 | **4. Session** | *"What is this person in the middle of today?"* (pending question, undo receipt, nudge count, 8h snooze) | `actor_sessions` |
 | **5. Outbox** | *"What outbound message should be sent, when, and did Twilio actually accept it?"* | `outbound_intents`, `coordination_jobs`, `coordination_deliveries`, `outbound_acceptance_receipts` |
@@ -77,15 +77,15 @@ flowchart TD
 
 ---
 
-## 4. How Multi-Vertical Packs & Optional AI Fit In
+## 4. How Multi-Vertical Packs & Extensible Concierge Processes Fit In
 
-The core engine knows **nothing** about drywall or stage doors. Vertical behavior lives behind a thin `DomainPack` seam ([pack.ts](../src/harness/pack.ts)):
+The core engine knows **nothing** about drywall or water mitigation. Vertical behavior lives behind `DomainPack` ([pack.ts](../src/harness/pack.ts)) + pluggable `ConciergeProcess` modules ([concierge.ts](../src/harness/concierge.ts)):
 
-| Concern | Construction (`pack_id = 'construction'`) | Events (`pack_id = 'events'`) |
+| Concern | Construction (`pack_id = 'construction'`) | Adjacent Packs (`restoration`, `property_maintenance`) |
 | :--- | :--- | :--- |
-| **Dispatch policy** | `createConstructionDispatchPolicy`: `18:00–06:29` node-local quiet hours, 8h job TTL, 1 nudge/shift cap, 1 open relay/day, 8h snooze. | `createEventsDispatchPolicy`: phase-based active event window (allows evening/late-night shows), `blocker` / critical urgency bypasses event quiet hours; auth + channel rules always apply. |
-| **Goal evaluators** | `collect_crew_hours` (distinct assigned workers with positive hours), `inspection_readiness` (blocker escalation to foreman; closes only on authorized lead confirmation). | `zone_readiness` (5-zone quorum; duplicate READY from one zone never satisfies another), `vendor_checkin`, `incident_report` + separate `incident_resolution`, `cue_change` (explicit confirmation). |
-| **Schema changes** | Canonical `db/migrations/0001`–`0003`. | **Zero** core schema changes. |
+| **Dispatch policy** | `createConstructionDispatchPolicy`: `18:00–06:29` node-local quiet hours, 8h job TTL, 1 nudge/shift cap, 1 open relay/day, 8h snooze. | Shares the same field-crew dispatch policy, quiet hours, and bilingual WhatsApp transport rules. |
+| **Concierge processes** | `daily_goals` (crew hours & inspection readiness), `timesheet_hygiene` (4:30 PM worker receipt), `blocker_mediation` (2-way foreman ↔ crew relay), plus future `change_order_capture` & `safety_checkin`. | Plugs in vertical-specific processes (e.g. insurance photo/moisture proof, property work-order verification) on the exact same outbox & coalescer. |
+| **Schema changes** | Canonical `db/migrations/0001`–`0004`. | **Zero** core schema changes. |
 
 ### Where AI sits (by design, minimal & gated)
 - **System 0 (`system0.ts`)** — Deterministic rules first (standalone; does not bundle eval fixtures or Jev). Handles dedupe, refusals, explicit `#ticket` edits, `UNDO`, quoted replies, snooze, and roster disambiguation with **0 LLM calls**.
@@ -99,7 +99,7 @@ The core engine knows **nothing** about drywall or stage doors. Vertical behavio
 ### Where things live
 - **Entry points:** [webhook.ts](../src/controllers/webhook.ts) (`/twhook`), [twilioStatus.ts](../src/controllers/twilioStatus.ts) (signed delivery receipts), [app.ts](../src/app.ts) (`/api/internal/harness/tick`, `/api/projects/:id/coordination`), [vercel.json](../vercel.json) (sole 5-min cron).
 - **Core engine:** [types.ts](../src/harness/types.ts), [storage.ts](../src/harness/storage.ts), [postgres.ts](../src/harness/postgres.ts), [system0.ts](../src/harness/system0.ts), [media.ts](../src/harness/media.ts), [reconcile.ts](../src/harness/reconcile.ts), [pack.ts](../src/harness/pack.ts), [policy.ts](../src/harness/policy.ts), [delivery.ts](../src/harness/delivery.ts), [channels.ts](../src/harness/channels.ts), [translate.ts](../src/harness/translate.ts), [tick.ts](../src/harness/tick.ts), [runtime.ts](../src/harness/runtime.ts), [turnLog.ts](../src/harness/turnLog.ts).
-- **Verticals:** Construction crew ([crew.ts](../src/harness/crew.ts)) & foreman ([foremanAgent/](../src/services/foremanAgent/)); Events ([events.ts](../src/harness/events.ts)); Optional Jev eval ([routing.ts](../src/harness/routing.ts)).
+- **Verticals & Processes:** Construction crew ([crew.ts](../src/harness/crew.ts)), foreman ([foremanAgent/](../src/services/foremanAgent/)), Ambient Concierge ([concierge.ts](../src/harness/concierge.ts), [processes/construction.ts](../src/harness/processes/construction.ts)); Optional Jev eval ([routing.ts](../src/harness/routing.ts)).
 - **Database:** [db/migrations/](../db/migrations/) (`0001_domain.sql`, `0002_harness.sql`, `0003_harness_delivery_and_audit.sql`, `0004_harness_media_jobs.sql`) run via `HARNESS_DATABASE_URL=... npm run db:harness:migrate`.
 
 ### Operational switches
