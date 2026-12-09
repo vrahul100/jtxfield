@@ -1,4 +1,4 @@
-import { MessageSource, NormalizedMessage } from '../queue/types.js';
+import { MessageSource, NormalizedMessage } from '../types/messaging.js';
 
 /**
  * Normalize a Twilio webhook payload into a consistent format.

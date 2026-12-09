@@ -1,4 +1,4 @@
-import { ValidationResult } from '../queue/types.js';
+import { ValidationResult } from '../types/messaging.js';
 
 interface TwilioBody {
     From?: string;

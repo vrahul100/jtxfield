@@ -339,23 +339,4 @@ describe('CRUD API Tests', () => {
             expect(data).toHaveProperty('users');
         });
     });
-
-    // ============================================
-    // INBOX TESTS
-    // ============================================
-    describe('Inbox API', () => {
-        it('GET /api/inbox/:nodeId without auth returns 401', async () => {
-            const res = await request('GET', '/api/inbox/1');
-            expect(res.status).toBe(401);
-        });
-
-        it('GET /api/inbox/:nodeId with auth returns 200', async () => {
-            if (!sessionCookie) return;
-            const res = await request('GET', '/api/inbox/1', undefined, sessionCookie);
-            expect(res.status).toBe(200);
-            const data = await res.json();
-            expect(data).toHaveProperty('nodeId');
-            expect(data).toHaveProperty('entries');
-        });
-    });
 });

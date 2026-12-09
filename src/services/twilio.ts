@@ -1,4 +1,4 @@
-import { MessageSource } from '../queue/types.js';
+import { MessageSource } from '../types/messaging.js';
 
 // Twilio credentials (lazy load)
 let twilioClient: any = null;

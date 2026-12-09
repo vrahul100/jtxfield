@@ -3,8 +3,8 @@
 /**
  * Task automation script for Dev and Prod workflows
  * Usage:
- *   npx tsx scripts/deploy.ts dev   (Syncs .env.dev, deploys DEV edge function, launches local dev server)
- *   npx tsx scripts/deploy.ts prod  (Syncs .env.prod, builds API+UI, deploys PROD edge function, deploys Vercel --prod)
+ *   npx tsx scripts/deploy.ts dev   (Syncs .env.dev, launches local dev server)
+ *   npx tsx scripts/deploy.ts prod  (Syncs .env.prod, builds API+UI, deploys Vercel --prod)
  */
 
 import { execSync } from 'child_process';
@@ -38,25 +38,10 @@ console.log(`[1] 📋 Syncing ${envFile} -> .env ...`);
 fs.copyFileSync(targetEnvPath, activeEnvPath);
 console.log(`    Active .env updated to ${target.toUpperCase()}.\n`);
 
-const supabaseProjectRef = target === 'dev' ? 'ourvebdzvojdexygcmbl' : 'gevdamoroboqxpacbdkk';
-
 if (target === 'dev') {
-    // DEV WORKFLOW: No Vercel deploy, deploy DEV Edge Function + start local dev server
-    console.log(`[2] ⚡ Deploying Supabase Edge Function (process-bucket) to DEV [${supabaseProjectRef}]...`);
-    try {
-        const deployCmd = `npx supabase functions deploy process-bucket --no-verify-jwt --project-ref ${supabaseProjectRef}`;
-        console.log(`    Executing: ${deployCmd}`);
-        execSync(deployCmd, { stdio: 'inherit' });
-        console.log(`    Supabase Edge Function deployed to DEV.\n`);
-    } catch (e) {
-        console.warn(`⚠️ Supabase CLI deploy returned a non-zero exit code. Continuing to local server...\n`);
-    }
-
-    console.log(`[3] 💻 Launching Local Dev Server (npm run dev)...`);
+    console.log(`[2] 💻 Launching Local Dev Server (npm run dev)...`);
     execSync('npm run dev', { stdio: 'inherit' });
-
 } else {
-    // PROD WORKFLOW: Build API + UI, deploy PROD Edge Function, deploy to Vercel Prod
     console.log(`[2] 📦 Building application (API + UI)...`);
     try {
         execSync('npm run build', { stdio: 'inherit' });
@@ -66,17 +51,7 @@ if (target === 'dev') {
         process.exit(1);
     }
 
-    console.log(`[3] ⚡ Deploying Supabase Edge Function (process-bucket) to PROD [${supabaseProjectRef}]...`);
-    try {
-        const deployCmd = `npx supabase functions deploy process-bucket --no-verify-jwt --project-ref ${supabaseProjectRef}`;
-        console.log(`    Executing: ${deployCmd}`);
-        execSync(deployCmd, { stdio: 'inherit' });
-        console.log(`    Supabase Edge Function deployed to PROD.\n`);
-    } catch (e) {
-        console.warn(`⚠️ Supabase CLI deploy returned a non-zero exit code. Continuing to Vercel deployment...\n`);
-    }
-
-    console.log(`[4] 🌐 Deploying to Vercel Production (npx vercel --prod)...`);
+    console.log(`[3] 🌐 Deploying to Vercel Production (npx vercel --prod)...`);
     try {
         execSync('npx vercel --prod', { stdio: 'inherit' });
         console.log(`\n✅ PROD Deployment Pipeline Complete!`);

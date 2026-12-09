@@ -9,8 +9,6 @@ import path from 'path'
 import { handleTwilioWebhook } from './controllers/webhook.js'
 import { handleTwilioStatus } from './controllers/twilioStatus.js'
 import { TWILIO_STATUS_PATH } from './harness/channels.js'
-import { createAdminRoutes } from './controllers/admin.js'
-import { getInbox, bulkAssign, addAlias } from './controllers/inbox.js'
 import { login, logout, checkSession } from './controllers/auth.js'
 import { getWorklog, getWorklogById, approveBucket, updateBucket, rejectBucket } from './controllers/worklog.js'
 import { getMembers, approveMember, inviteMember, updateMember, deleteMember, resendConfirmation } from './controllers/members.js'
@@ -24,14 +22,11 @@ import { getCOPackets, createCOPacket, generateCOPacketPDF } from './controllers
 import { getTimesheets, getTimesheetDetails, approveTimesheet, exportTimesheetsCSV } from './controllers/timesheets.js'
 import { getRateCards, upsertRateCard, deleteRateCard, updateBaseRate } from './controllers/rateCards.js'
 import { requireAuth, requireOM, requireSU } from './middleware/auth.js'
-import { initWhatsAppSummaryScheduler, runBatchSummaryCron } from './cron/whatsappSummaryCron.js'
 
 export const createApp = (sql: Sql) => {
     const app = new Hono()
 
-    // Initialize scheduled batch WhatsApp summary cron for Basic tier workers
     if (process.env.NODE_ENV !== 'test') {
-        initWhatsAppSummaryScheduler(sql);
         if (process.env.HARNESS_SCHEDULER_ENABLED === 'true' && process.env.VERCEL !== '1') {
             initHarnessScheduler(sql);
         }
@@ -110,19 +105,11 @@ export const createApp = (sql: Sql) => {
     app.put('/api/users/:id', requireSU(sql), (c) => updateUserInfo(c, sql))
     app.delete('/api/users/:id', requireSU(sql), (c) => deleteUser(c, sql))
 
-    // 8. INBOX API (OM & SU)
-    app.get('/api/inbox/:nodeId', requireOM(sql), (c) => getInbox(c, sql))
-    app.post('/api/inbox/bulk-assign', requireOM(sql), (c) => bulkAssign(c, sql))
-    app.post('/api/inbox/add-alias', requireOM(sql), (c) => addAlias(c, sql))
-
-    // 9. REPORTS API (OM & SU)
+    // 8. REPORTS API (OM & SU)
     app.get('/api/reports/summary', requireOM(sql), (c) => getSummaryReport(c, sql))
     app.get('/api/reports/header-stats', requireOM(sql), (c) => getHeaderStats(c, sql))
 
-    // 10. ADMIN API (legacy)
-    app.route('/admin', createAdminRoutes(sql))
-
-    // 11. INTEGRATIONS API
+    // 9. INTEGRATIONS API
     app.post('/api/integrations/interest', requireOM(sql), (c) => submitIntegrationInterest(c, sql))
 
     // 12. CO PACKETS API
@@ -157,12 +144,6 @@ export const createApp = (sql: Sql) => {
     }
     app.get('/api/internal/harness/tick', runHarnessTickRoute)
     app.post('/api/internal/harness/tick', runHarnessTickRoute)
-
-    app.post('/api/cron/whatsapp-summary', async (c) => {
-        const type = (c.req.query('type') === 'midday' ? 'midday' : 'end_of_shift') as 'midday' | 'end_of_shift';
-        const result = await runBatchSummaryCron(sql, type);
-        return c.json({ success: true, type, ...result });
-    })
 
     return app
 }

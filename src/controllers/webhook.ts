@@ -16,7 +16,17 @@ import { transcribeAudio } from '../services/transcribe.js'
 import { normalizeTwilioPayload } from '../utils/normalize.js'
 import { getRequestBody } from '../utils/request.js';
 import { t, getLang } from '../services/i18n.js'
-import { addToHoldingTank, Member } from '../services/bucketService.js'
+interface Member {
+  id: number;
+  company_id: number;
+  phone_number: string;
+  full_name: string | null;
+  domain: string | null;
+  language_preference: string | null;
+  last_confirmed_project_id: number | null;
+  project_confirmed_at: Date | null;
+  member_kind?: string | null;
+}
 import { handleJoinRequest } from './joinHandler.js'
 import { confirmMemberByPhone } from './members.js'
 import {
@@ -532,14 +542,14 @@ async function handleUnknownUser(sql: Sql, normalized: any, body: any): Promise<
     }
   }
 
-  await addToHoldingTank(sql, {
-    fromPhone: normalized.sender,
-    source: normalized.source,
-    rawText: normalized.text,
-    imageUrls: twilioImages.map(m => m.url),
-    audioUrls: twilioAudio.map(m => m.url),
-    messageSid: body.MessageSid || null,
-  });
+  await sql`
+    INSERT INTO holding_tank (from_phone, source, raw_text, image_urls, audio_urls, message_sid, status)
+    VALUES (
+      ${normalized.sender}, ${normalized.source}, ${normalized.text},
+      ${JSON.stringify(twilioImages.map(m => m.url))}, ${JSON.stringify(twilioAudio.map(m => m.url))},
+      ${body.MessageSid || null}, 'pending'
+    )
+  `;
 }
 
 // Basic-auth header for fetching a raw Twilio media URL (needed before the copy worker runs).

@@ -12,10 +12,6 @@
             "destination": "/api/index"
         },
         {
-            "source": "/admin(.*)",
-            "destination": "/api/index"
-        },
-        {
             "source": "/(.*)",
             "destination": "/frontend/index.html"
         }

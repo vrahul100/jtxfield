@@ -3,8 +3,6 @@ import { handle } from '@hono/node-server/vercel'
 import postgres from 'postgres'
 import dotenv from 'dotenv'
 import { createApp } from './app.js'
-import { QueueWorker } from './workers/QueueWorker.js'
-import { isLocalDevelopment } from './queue/index.js'
 
 dotenv.config()
 
@@ -25,14 +23,6 @@ const sql = postgres(dbUrl, {
   max: 1 // Max 1 connection per lambda to avoid exhausting pool
 })
 const app = createApp(sql)
-
-// Start background queue worker for local development
-// NEVER start this on Vercel, even if NODE_ENV is not production (e.g. preview)
-if (isLocalDevelopment() && !process.env.VERCEL) {
-  console.log('[Server] Starting local queue worker...')
-  const worker = new QueueWorker(sql, 500)  // Poll every 500ms
-  worker.start()
-}
 
 if (process.env.NODE_ENV !== 'production') {
   console.log(`Server is running on port ${process.env.PORT || 3000}`)
