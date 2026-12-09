@@ -6,7 +6,7 @@ The canonical harness handles `/twhook`. Control pilot nodes with `HARNESS_NODE_
 
 **Cohesion updates (M8–M12):** Evidence writes reconcile goals on the live path; foreman ask/fan-out goes enqueue → policy → same-request drain (quiet hours Hold & Release); thin DomainPack registry; System 0 gates `/twhook` before pack handlers; Postgres stores turn commitments and `HARNESS_TURN_LOG` also emits JSON logs.
 
-Companion docs: [Design](./coordinator_harness_design.md) · [Tracker](./coordinator_harness_tracker.md) · [Bucket test plan](./test-plan-buckets.md)
+Companion docs: [Design](./coordinator_harness_design.md) · [Mental model](./harness_mental_model.md) · [Concierge Mode A test cases](./concierge_harness_test_cases.md)
 
 ---
 

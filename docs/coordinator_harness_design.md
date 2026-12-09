@@ -1,11 +1,8 @@
 # Jentyx Field & Operations: Unified Coordination Harness
 
-**Implementation:** [Multi-agent tracker](./coordinator_harness_tracker.md)\
 **Status:** Canonical design for the coordination harness. Use this document for
 architecture and workflow behavior.\
-**Unifies & Generalizes:**
-[Digital Assistant Foreman](./digital_assistant_foreman_design.md) and
-[Worker Reporting](./worker_reporting_design.md)\
+**Mental Model:** [Coordination Harness Mental Model](./harness_mental_model.md)\
 **Initial Vertical:** Construction (`foreman` + `crew` — **Foreman Sidekick / Project Helper**)\
 **Next Adjacent Verticals:** Restoration & Insurance Cleanup (`restoration`), Property Maintenance & Commercial Facilities (`property_maintenance`), Solar / Roofing / HVAC Field Installers
 
