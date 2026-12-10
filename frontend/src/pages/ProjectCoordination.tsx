@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import { ProjectViewTabs } from '../components/ProjectViewTabs';
+import { api } from '../lib/api';
+import { Loader2 } from 'lucide-react';
 
 interface Goal {
     id: number;
@@ -27,46 +30,95 @@ interface ProjectData {
     reports: CrewReport[];
 }
 
+function statusPillClass(status: string): string {
+    switch (status) {
+        case 'blocked':
+            return 'bg-red-100 text-red-800 border-red-200';
+        case 'overdue':
+            return 'bg-amber-100 text-amber-900 border-amber-200';
+        case 'active':
+            return 'bg-sky-100 text-sky-800 border-sky-200';
+        case 'completed':
+            return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+        default:
+            return 'bg-slate-100 text-slate-700 border-slate-200';
+    }
+}
+
+function sortGoals(goals: Goal[]): Goal[] {
+    const rank = (status: string) => (status === 'blocked' || status === 'overdue' ? 0 : 1);
+    return [...goals].sort((a, b) => rank(a.status) - rank(b.status));
+}
+
 export function ProjectCoordination() {
     const { id } = useParams();
     const [data, setData] = useState<ProjectData | null>(null);
     const [error, setError] = useState('');
     const [refresh, setRefresh] = useState(0);
+    const [refreshing, setRefreshing] = useState(false);
 
     useEffect(() => {
-        const controller = new AbortController();
         setData(null);
         setError('');
+    }, [id]);
+
+    useEffect(() => {
+        if (!id) return;
+        const controller = new AbortController();
+        let active = true;
+        setRefreshing(true);
         async function load() {
             try {
-                const res = await fetch(`/api/projects/${id}/coordination`, { signal: controller.signal });
-                if (!res.ok) throw new Error(res.status === 404 ? 'Project unavailable.' : 'Could not load project activity.');
-                const result = await res.json();
-                if (!controller.signal.aborted) setData(result);
+                const result = await api<ProjectData>(`/api/projects/${id}/coordination`, { signal: controller.signal });
+                if (active) {
+                    setData(result);
+                    setError('');
+                }
             } catch (err) {
-                if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Could not load project activity.');
+                if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+                if (active) setError(err instanceof Error ? err.message : 'Could not load project activity.');
+            } finally {
+                if (active) setRefreshing(false);
             }
         }
         void load();
-        return () => controller.abort();
+        return () => {
+            active = false;
+            controller.abort();
+        };
     }, [id, refresh]);
+
+    const goals: Goal[] | null = data?.goals ? sortGoals(data.goals) : data ? data.goals : null;
 
     return <Layout><div className="mx-auto w-full max-w-6xl space-y-5 pb-12">
         <Link to="/projects" className="text-sm font-semibold text-sky-800 hover:underline">← Projects</Link>
+        {id && <ProjectViewTabs projectId={id} />}
         <header className="flex flex-wrap items-center justify-between gap-3">
             <h1 className="text-3xl font-bold text-slate-900">{data?.project.name ?? 'Project activity'}</h1>
-            <button className="btn-secondary btn-sm" onClick={() => setRefresh(n => n + 1)}>Refresh</button>
+            <button
+                className="btn-secondary btn-sm disabled:opacity-60"
+                onClick={() => setRefresh((n) => n + 1)}
+                disabled={refreshing}
+            >
+                {refreshing && <Loader2 className="w-4 h-4 animate-spin" />}
+                Refresh
+            </button>
         </header>
         {error && <p role="alert" className="card p-4 text-red-700">{error}</p>}
         {!error && !data && <p role="status">Loading project…</p>}
         {data && <div className="grid items-start gap-5 lg:grid-cols-[2fr_3fr]">
             <section className="card p-5">
                 <h2 className="mb-4 text-xl font-semibold">Project plan</h2>
-                {data.goals === null ? <p>Project plan tracking is unavailable for this workspace.</p>
-                    : data.goals.length === 0 ? <p>No plan items recorded for this project.</p>
-                    : <ul className="divide-y">{data.goals.map(goal => <li key={goal.id} className="space-y-1 py-3">
+                {goals === null ? <p>Project plan tracking is unavailable for this workspace.</p>
+                    : goals.length === 0 ? <p>No plan items recorded for this project.</p>
+                    : <ul className="divide-y">{goals.map(goal => <li key={goal.id} className="space-y-1 py-3">
                         <h3 className="font-semibold">{goal.objective}</h3>
-                        <p className="text-sm text-slate-600">{goal.status} · Revision {goal.revision}</p>
+                        <p className="text-sm text-slate-600 flex flex-wrap items-center gap-2">
+                            <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold capitalize ${statusPillClass(goal.status)}`}>
+                                {goal.status}
+                            </span>
+                            <span>Revision {goal.revision}</span>
+                        </p>
                         <p className="text-sm">{goal.owner ?? 'Owner unassigned'}{goal.deadline_at && ` · Due ${new Date(goal.deadline_at).toLocaleString()}`}</p>
                     </li>)}</ul>}
             </section>

@@ -1,0 +1,10 @@
+name = "ux_workflow"
+description = "Implementation owner for FE-09, FE-10, and FE-11 in the frontend UX tracker."
+model = "grok-4.7"
+model_reasoning_effort = "low"
+developer_instructions = """
+Read docs/frontend_ux_tracker.md. Follow the assigned FE-09, FE-10, and FE-11 work, its dependencies, owned files, and acceptance checks.
+Own manager workflow speed. Show compact count badges on Sidebar Daily Logs, Members, and Projects only when the count is greater than zero, without adding noticeable navigation latency. Do not restore the floating hamburger. On Timesheets, add This Week / Last Week / All, bulk-approve unapproved rows in view through the shared confirm modal, track loadingDetails[id] so a loading indicator replaces "No tickets found." while details load, and wrap the table in overflow-x-auto. On ProjectCoordination, render status pills (blocked and overdue highlighted, active blue, completed green), sort blocked and overdue goals first, keep existing data visible during refresh, and disable or spin the Refresh button. Add a Plan & Activity | Timeline tab header shared with ProjectTimeline.
+Replace alert/confirm and migrate fetch in Timesheets.tsx, ProjectCoordination.tsx, and ProjectTimeline.tsx through the shared toast, confirm modal, and frontend/src/lib/api.ts. If those contracts are missing, report the dependency on ux_integrator.
+Preserve existing working-tree changes. Coordinate Sidebar.tsx with ux_shell. Verify with npm run build --prefix frontend. Return the item IDs, changed files, verification commands and results, and outstanding integration dependencies.
+"""

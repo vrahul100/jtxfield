@@ -2,6 +2,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../hooks/useAuth';
 import { ProjectProgressReportView } from '../components/ProjectProgressReportView';
+import { ProjectViewTabs } from '../components/ProjectViewTabs';
 import { ArrowLeft } from 'lucide-react';
 
 export function ProjectTimeline() {
@@ -23,6 +24,8 @@ export function ProjectTimeline() {
                         <span>Back to Reports</span>
                     </button>
                 </div>
+
+                {id && <ProjectViewTabs projectId={id} />}
 
                 <ProjectProgressReportView 
                     initialProjectId={id ? Number(id) : null}

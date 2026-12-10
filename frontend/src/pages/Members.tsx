@@ -1,6 +1,9 @@
 import { useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../hooks/useAuth';
+import { api } from '../lib/api';
+import { useToast } from '../lib/toast';
+import { useConfirm } from '../lib/confirm';
 import { TrashIcon, PencilIcon } from 'lucide-react';
 
 interface Member {
@@ -20,6 +23,8 @@ interface Member {
 
 export function Members() {
     const { user } = useAuth();
+    const { toast } = useToast();
+    const confirm = useConfirm();
     const [members, setMembers] = useState<Member[]>([]);
     const [loading, setLoading] = useState(true);
     const [filter, setFilter] = useState('all');
@@ -52,16 +57,13 @@ export function Members() {
             params.append('page', page.toString());
             params.append('limit', '10');
 
-            const response = await fetch(`/api/members?${params.toString()}`, {
-                credentials: 'include',
-            });
-            if (response.ok) {
-                const data = await response.json();
-                if (data.members && Array.isArray(data.members)) {
-                    setMembers(data.members);
-                    setTotalPages(data.totalPages || 1);
-                    setTotal(data.total || 0);
-                }
+            const data = await api<{ members?: Member[]; totalPages?: number; total?: number }>(
+                `/api/members?${params.toString()}`
+            );
+            if (data?.members && Array.isArray(data.members)) {
+                setMembers(data.members);
+                setTotalPages(data.totalPages || 1);
+                setTotal(data.total || 0);
             } else {
                 setMembers([]);
             }
@@ -77,13 +79,8 @@ export function Members() {
     const handleApprove = async (id: number) => {
         setActionLoading(id);
         try {
-            const response = await fetch(`/api/members/${id}/approve`, {
-                method: 'POST',
-                credentials: 'include',
-            });
-            if (response.ok) {
-                fetchMembers();
-            }
+            await api(`/api/members/${id}/approve`, { method: 'POST' });
+            fetchMembers();
         } catch (error) {
             console.error('Failed to approve member:', error);
         } finally {
@@ -94,42 +91,34 @@ export function Members() {
     const handleResendConfirmation = async (id: number) => {
         setActionLoading(id);
         try {
-            const response = await fetch(`/api/members/${id}/resend-confirmation`, {
-                method: 'POST',
-                credentials: 'include',
-            });
-            if (response.ok) {
-                alert('Confirmation message sent!');
-            } else {
-                const data = await response.json();
-                alert(data.error || 'Failed to resend confirmation');
-            }
+            await api(`/api/members/${id}/resend-confirmation`, { method: 'POST' });
+            toast.success('Confirmation message sent!');
         } catch (error) {
             console.error('Failed to resend confirmation:', error);
+            toast.error(error instanceof Error ? error.message : 'Failed to resend confirmation');
         } finally {
             setActionLoading(null);
         }
     };
 
     const handleDelete = async (id: number, name: string) => {
-        if (!confirm(`Are you sure you want to delete ${name || 'this member'}?`)) {
+        const ok = await confirm({
+            title: 'Delete member',
+            message: `Are you sure you want to delete ${name || 'this member'}?`,
+            confirmLabel: 'Delete',
+            danger: true,
+        });
+        if (!ok) {
             return;
         }
 
         setActionLoading(id);
         try {
-            const response = await fetch(`/api/members/${id}`, {
-                method: 'DELETE',
-                credentials: 'include',
-            });
-            if (response.ok) {
-                fetchMembers();
-            } else {
-                const data = await response.json();
-                alert(data.error || 'Failed to delete member');
-            }
+            await api(`/api/members/${id}`, { method: 'DELETE' });
+            fetchMembers();
         } catch (error) {
             console.error('Failed to delete member:', error);
+            toast.error(error instanceof Error ? error.message : 'Failed to delete member');
         } finally {
             setActionLoading(null);
         }
@@ -140,10 +129,9 @@ export function Members() {
         setFormError('');
 
         try {
-            const response = await fetch('/api/members', {
+            const data = await api<{ message?: string }>('/api/members', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
                 body: JSON.stringify({
                     phoneNumber: formData.phone,
                     fullName: formData.name,
@@ -151,19 +139,13 @@ export function Members() {
                 }),
             });
 
-            const data = await response.json();
-
-            if (response.ok) {
-                setFormData({ name: '', phone: '', language: 'en', domain: 'construction', role: 'General Labor' });
-                setShowAddForm(false);
-                fetchMembers();
-                alert(data.message || 'Member added successfully!');
-            } else {
-                setFormError(data.error || 'Failed to add member');
-            }
+            setFormData({ name: '', phone: '', language: 'en', domain: 'construction', role: 'General Labor' });
+            setShowAddForm(false);
+            fetchMembers();
+            toast.success(data?.message || 'Member added successfully!');
         } catch (error) {
             console.error('Failed to add member:', error);
-            setFormError('An error occurred while adding the member');
+            setFormError(error instanceof Error ? error.message : 'An error occurred while adding the member');
         }
     };
 
@@ -173,10 +155,9 @@ export function Members() {
         setFormError('');
 
         try {
-            const response = await fetch(`/api/members/${editingMember.id}`, {
+            await api(`/api/members/${editingMember.id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
                 body: JSON.stringify({
                     fullName: formData.name,
                     language: formData.language,
@@ -185,19 +166,13 @@ export function Members() {
                 }),
             });
 
-            const data = await response.json();
-
-            if (response.ok) {
-                setFormData({ name: '', phone: '', language: 'en', domain: 'construction', role: 'General Labor' });
-                setEditingMember(null);
-                fetchMembers();
-                alert('Member updated successfully!');
-            } else {
-                setFormError(data.error || 'Failed to update member');
-            }
+            setFormData({ name: '', phone: '', language: 'en', domain: 'construction', role: 'General Labor' });
+            setEditingMember(null);
+            fetchMembers();
+            toast.success('Member updated successfully!');
         } catch (error) {
             console.error('Failed to update member:', error);
-            setFormError('An error occurred while updating the member');
+            setFormError(error instanceof Error ? error.message : 'An error occurred while updating the member');
         }
     };
 

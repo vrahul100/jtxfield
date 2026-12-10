@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
+import { api } from '../lib/api';
 import { FileText, Download } from 'lucide-react';
 
 interface COPacket {
@@ -22,11 +23,8 @@ export function COPackets() {
 
     const fetchPackets = async () => {
         try {
-            const res = await fetch('/api/copackets');
-            if (res.ok) {
-                const data = await res.json();
-                setPackets(data.packets || []);
-            }
+            const data = await api<{ packets?: COPacket[] }>('/api/copackets');
+            setPackets(data.packets || []);
         } catch (e) {
             console.error(e);
         } finally {
@@ -36,10 +34,8 @@ export function COPackets() {
 
     const generatePdf = async (id: number) => {
         try {
-            const res = await fetch(`/api/copackets/${id}/generate`, { method: 'POST' });
-            if (res.ok) {
-                fetchPackets();
-            }
+            await api(`/api/copackets/${id}/generate`, { method: 'POST' });
+            fetchPackets();
         } catch (e) {
             console.error(e);
         }

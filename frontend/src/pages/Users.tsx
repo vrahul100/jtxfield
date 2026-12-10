@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
+import { api } from '../lib/api';
+import { useConfirm } from '../lib/confirm';
 
 interface User {
     id: number;
@@ -17,6 +19,7 @@ interface Node {
 }
 
 export function Users() {
+    const confirm = useConfirm();
     const [users, setUsers] = useState<User[]>([]);
     const [nodes, setNodes] = useState<Node[]>([]);
     const [loading, setLoading] = useState(true);
@@ -37,26 +40,18 @@ export function Users() {
     const fetchData = async () => {
         setRefreshing(true);
         try {
-            const [usersRes, nodesRes] = await Promise.all([
-                fetch('/api/users', { credentials: 'include' }),
-                fetch('/api/nodes', { credentials: 'include' }),
+            const [usersData, nodesData] = await Promise.all([
+                api<{ users?: User[] }>('/api/users').catch(() => null),
+                api<{ nodes?: Node[] }>('/api/nodes').catch(() => null),
             ]);
 
-            if (usersRes.ok) {
-                const usersData = await usersRes.json();
-                // Backend returns { users: [...] }
-                if (usersData.users && Array.isArray(usersData.users)) {
-                    setUsers(usersData.users);
-                }
+            if (usersData?.users && Array.isArray(usersData.users)) {
+                setUsers(usersData.users);
             } else {
                 setUsers([]);
             }
-            if (nodesRes.ok) {
-                const nodesData = await nodesRes.json();
-                // Backend returns { nodes: [...] }
-                if (nodesData.nodes && Array.isArray(nodesData.nodes)) {
-                    setNodes(nodesData.nodes);
-                }
+            if (nodesData?.nodes && Array.isArray(nodesData.nodes)) {
+                setNodes(nodesData.nodes);
             } else {
                 setNodes([]);
             }
@@ -89,16 +84,13 @@ export function Users() {
         }
 
         try {
-            const response = await fetch(url, {
+            await api(url, {
                 method,
                 headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
                 body: JSON.stringify(payload),
             });
-            if (response.ok) {
-                resetForm();
-                fetchData();
-            }
+            resetForm();
+            fetchData();
         } catch (error) {
             console.error('Failed to save user:', error);
         }
@@ -116,16 +108,17 @@ export function Users() {
     };
 
     const handleDelete = async (id: number) => {
-        if (!confirm('Are you sure you want to delete this user?')) return;
+        const ok = await confirm({
+            title: 'Delete user',
+            message: 'Are you sure you want to delete this user?',
+            confirmLabel: 'Delete',
+            danger: true,
+        });
+        if (!ok) return;
 
         try {
-            const response = await fetch(`/api/users/${id}`, {
-                method: 'DELETE',
-                credentials: 'include',
-            });
-            if (response.ok) {
-                fetchData();
-            }
+            await api(`/api/users/${id}`, { method: 'DELETE' });
+            fetchData();
         } catch (error) {
             console.error('Failed to delete user:', error);
         }

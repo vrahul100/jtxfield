@@ -111,15 +111,47 @@ export async function getHeaderStats(c: Context, sql: Sql) {
     try {
         const user: User = c.get('user');
         
+        const scope = user.role === 'OM';
         const result = await sql`
             SELECT COALESCE(SUM(t.time * n.default_hourly_rate), 0)::float as weekly_billable
             FROM txns t
             JOIN nodes n ON t.company_id = n.id
             WHERE t.created_at >= date_trunc('week', CURRENT_DATE)
-            ${user.role === 'OM' ? sql`AND t.company_id = ${user.nodeId}` : sql``}
+            ${scope ? sql`AND t.company_id = ${user.nodeId}` : sql``}
         `;
-        
-        return c.json({ weeklyBillable: result[0]?.weekly_billable || 0 });
+
+        const [tickets] = await sql`
+            SELECT COUNT(*)::int AS count
+            FROM buckets b
+            WHERE (b.is_flagged = true OR b.status IN ('flagged', 'pending_review'))
+            ${scope ? sql`AND b.node_id = ${user.nodeId}` : sql``}
+        `;
+
+        const [members] = await sql`
+            SELECT COUNT(*)::int AS count
+            FROM members m
+            WHERE m.status = 'pending'
+            ${scope ? sql`AND (m.company_id = ${user.nodeId} OR m.pending_node_id = ${user.nodeId})` : sql``}
+        `;
+
+        let blockedGoals = 0;
+        const [schema] = await sql`SELECT to_regclass('public.coordination_goals') IS NOT NULL AS available`;
+        if (schema?.available) {
+            const [goals] = await sql`
+                SELECT COUNT(*)::int AS count
+                FROM coordination_goals g
+                WHERE g.status = 'blocked'
+                ${scope ? sql`AND g.node_id = ${user.nodeId}` : sql``}
+            `;
+            blockedGoals = goals?.count || 0;
+        }
+
+        return c.json({
+            weeklyBillable: result[0]?.weekly_billable || 0,
+            unapprovedTickets: tickets?.count || 0,
+            pendingMembers: members?.count || 0,
+            blockedGoals,
+        });
     } catch (error: any) {
         console.error('[Reports] Header stats error:', error);
         return c.json({ error: 'Failed to fetch header stats' }, 500);

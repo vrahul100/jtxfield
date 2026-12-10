@@ -1,6 +1,8 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './hooks/useAuth';
+import { ToastProvider } from './lib/toast';
+import { ConfirmProvider } from './lib/confirm';
 import { Login } from './pages/Login';
 import { Tickets } from './pages/Tickets';
 import { Members } from './pages/Members';
@@ -17,7 +19,13 @@ import { ProjectCoordination } from './pages/ProjectCoordination';
 import { ProjectTimeline } from './pages/ProjectTimeline';
 import './index.css';
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
+function ProtectedRoute({
+    children,
+    requiredRole,
+}: {
+    children: React.ReactNode;
+    requiredRole?: 'SU';
+}) {
     const { user, loading } = useAuth();
 
     if (loading) {
@@ -32,12 +40,18 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
         return <Navigate to="/login" replace />;
     }
 
+    if (requiredRole && user.role !== requiredRole) {
+        return <Navigate to="/tickets" replace />;
+    }
+
     return <>{children}</>;
 }
 
 function App() {
     return (
         <AuthProvider>
+            <ToastProvider>
+            <ConfirmProvider>
             <BrowserRouter>
                 <Routes>
                     <Route path="/login" element={<Login />} />
@@ -109,7 +123,7 @@ function App() {
                     <Route
                         path="/nodes"
                         element={
-                            <ProtectedRoute>
+                            <ProtectedRoute requiredRole="SU">
                                 <Nodes />
                             </ProtectedRoute>
                         }
@@ -117,7 +131,7 @@ function App() {
                     <Route
                         path="/users"
                         element={
-                            <ProtectedRoute>
+                            <ProtectedRoute requiredRole="SU">
                                 <Users />
                             </ProtectedRoute>
                         }
@@ -139,8 +153,11 @@ function App() {
                         }
                     />
                     <Route path="/" element={<Navigate to="/tickets" replace />} />
+                    <Route path="*" element={<Navigate to="/tickets" replace />} />
                 </Routes>
             </BrowserRouter>
+            </ConfirmProvider>
+            </ToastProvider>
         </AuthProvider>
     );
 }

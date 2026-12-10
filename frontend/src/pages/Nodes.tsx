@@ -1,5 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
+import { api } from '../lib/api';
+import { useToast } from '../lib/toast';
+import { useConfirm } from '../lib/confirm';
 
 interface Node {
     id: number;
@@ -11,6 +14,8 @@ interface Node {
 }
 
 export function Nodes() {
+    const { toast } = useToast();
+    const confirm = useConfirm();
     const [nodes, setNodes] = useState<Node[]>([]);
     const [loading, setLoading] = useState(true);
     const [showForm, setShowForm] = useState(false);
@@ -27,15 +32,9 @@ export function Nodes() {
     const fetchNodes = async () => {
         setRefreshing(true);
         try {
-            const response = await fetch('/api/nodes', {
-                credentials: 'include',
-            });
-            if (response.ok) {
-                const data = await response.json();
-                // Backend returns { nodes: [...] }
-                if (data.nodes && Array.isArray(data.nodes)) {
-                    setNodes(data.nodes);
-                }
+            const data = await api<{ nodes?: Node[] }>('/api/nodes');
+            if (data?.nodes && Array.isArray(data.nodes)) {
+                setNodes(data.nodes);
             } else {
                 setNodes([]);
             }
@@ -54,16 +53,13 @@ export function Nodes() {
         const method = editingId ? 'PUT' : 'POST';
 
         try {
-            const response = await fetch(url, {
+            await api(url, {
                 method,
                 headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
                 body: JSON.stringify(formData),
             });
-            if (response.ok) {
-                resetForm();
-                fetchNodes();
-            }
+            resetForm();
+            fetchNodes();
         } catch (error) {
             console.error('Failed to save node:', error);
         }
@@ -78,21 +74,20 @@ export function Nodes() {
     };
 
     const handleDelete = async (id: number) => {
-        if (!confirm('Are you sure you want to delete this node?')) return;
+        const ok = await confirm({
+            title: 'Delete node',
+            message: 'Are you sure you want to delete this node?',
+            confirmLabel: 'Delete',
+            danger: true,
+        });
+        if (!ok) return;
 
         try {
-            const response = await fetch(`/api/nodes/${id}`, {
-                method: 'DELETE',
-                credentials: 'include',
-            });
-            if (response.ok) {
-                fetchNodes();
-            } else {
-                const data = await response.json();
-                alert(data.error || 'Failed to delete node');
-            }
+            await api(`/api/nodes/${id}`, { method: 'DELETE' });
+            fetchNodes();
         } catch (error) {
             console.error('Failed to delete node:', error);
+            toast.error(error instanceof Error ? error.message : 'Failed to delete node');
         }
     };
 

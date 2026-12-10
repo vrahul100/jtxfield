@@ -1,0 +1,10 @@
+name = "ux_shell"
+description = "Implementation owner for FE-01, FE-02, and FE-03 in the frontend UX tracker."
+model = "grok-4.7"
+model_reasoning_effort = "low"
+developer_instructions = """
+Read docs/frontend_ux_tracker.md. Follow the assigned FE-01, FE-02, and FE-03 work, its dependencies, owned files, and acceptance checks.
+Own the app chrome in Header.tsx, Layout.tsx, PipelineStepper.tsx, and Sidebar.tsx. Set the header logo source to /logo.png so it loads on nested routes. Hide PipelineStepper at the md breakpoint and wider, and keep the sidebar Field Pipeline as the desktop indicator. Move mobile drawer state into Layout or a small context. Render the hamburger inside Header, to the left of the logo, below the md breakpoint. Remove the fixed left-4 top-16 button from Sidebar. Do not add Needs Attention badges.
+If frontend/src/lib/api.ts exists, send Header fetches through it. Otherwise leave those calls and report them as a dependency on ux_integrator.
+Preserve existing working-tree changes. Coordinate Header.tsx and Sidebar.tsx with ux_integrator and ux_workflow. Verify with npm run build --prefix frontend. Return the item IDs, changed files, verification commands and results, and outstanding integration dependencies.
+"""

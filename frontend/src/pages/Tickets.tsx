@@ -1,7 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { EditModal, EditField } from '../components/EditModal';
 import { TicketDrawer, Bucket } from '../components/TicketDrawer';
+import { api } from '../lib/api';
+import { useToast } from '../lib/toast';
+import { useConfirm } from '../lib/confirm';
 import {
     SquareChevronLeft,
     SquareChevronRight,
@@ -16,60 +20,116 @@ interface Project {
     name: string;
 }
 
+interface WorklogResponse {
+    buckets?: Bucket[];
+    totalPages?: number;
+    total?: number;
+}
+
+interface ProjectsResponse {
+    projects?: Project[];
+}
+
+interface PacketResponse {
+    packet: { id: number };
+}
+
+const SEARCH_DEBOUNCE_MS = 280;
+
 const formatTicketCode = (nodeName?: string, id?: number) => {
     if (!id) return '#-';
     const prefix = (nodeName ? nodeName.substring(0, 3).toUpperCase() : 'ACE');
     return `${prefix}-${10000 + id}`;
 };
 
+function isAbortError(error: unknown): boolean {
+    return error instanceof Error && error.name === 'AbortError';
+}
+
 export function Tickets() {
+    const { toast } = useToast();
+    const confirm = useConfirm();
+    const [searchParams, setSearchParams] = useSearchParams();
+
+    const statusFilter = searchParams.get('status') || 'all';
+    const projectFilter = searchParams.get('project') || 'all';
+    const changeFilter = searchParams.get('change') || 'all';
+    const sortCombined = searchParams.get('sort') || 'created_at:desc';
+    const urlSearch = searchParams.get('q') || '';
+    const pageRaw = Number(searchParams.get('page'));
+    const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
+
+    const [searchInput, setSearchInput] = useState(urlSearch);
     const [buckets, setBuckets] = useState<Bucket[]>([]);
     const [projects, setProjects] = useState<Project[]>([]);
     const [loading, setLoading] = useState(true);
 
     const [editingBucket, setEditingBucket] = useState<Bucket | null>(null);
-    const [statusFilter, setStatusFilter] = useState<string>('all');
-    const [projectFilter, setProjectFilter] = useState<string>('all');
-    const [sortCombined, setSortCombined] = useState<string>('created_at:desc');
-    const [search, setSearch] = useState('');
-    const [changeFilter, setChangeFilter] = useState('all');
-    const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
     const [total, setTotal] = useState(0);
     const [refreshing, setRefreshing] = useState(false);
-    
+
     const [selectionMode, setSelectionMode] = useState(false);
     const [selectedTickets, setSelectedTickets] = useState<number[]>([]);
     const [creatingPacket, setCreatingPacket] = useState(false);
     const [selectedBucketId, setSelectedBucketId] = useState<number | null>(null);
+    const listAbortRef = useRef<AbortController | null>(null);
 
     useEffect(() => {
-        fetchProjects();
-    }, []);
+        setSearchInput(urlSearch);
+    }, [urlSearch]);
 
     useEffect(() => {
-        setPage(1); // Reset to page 1 when filters change
-    }, [statusFilter, projectFilter, sortCombined, search, changeFilter]);
+        const handle = window.setTimeout(() => {
+            const next = searchInput.trim();
+            if (next === urlSearch) return;
+            setSearchParams(prev => {
+                const params = new URLSearchParams(prev);
+                if (next) params.set('q', next);
+                else params.delete('q');
+                params.delete('page');
+                return params;
+            }, { replace: true });
+        }, SEARCH_DEBOUNCE_MS);
+        return () => window.clearTimeout(handle);
+    }, [searchInput, urlSearch, setSearchParams]);
 
-    useEffect(() => {
-        fetchBuckets();
-    }, [statusFilter, projectFilter, sortCombined, search, changeFilter, page]);
-
-    const fetchProjects = async () => {
-        try {
-            const response = await fetch('/api/projects?limit=100', { credentials: 'include' });
-            if (response.ok) {
-                const data = await response.json();
-                if (data.projects) {
-                    setProjects(data.projects);
-                }
-            }
-        } catch (error) {
-            console.error('Failed to fetch projects:', error);
-        }
+    const updateListParam = (key: string, value: string, defaultValue: string) => {
+        setSearchParams(prev => {
+            const params = new URLSearchParams(prev);
+            if (!value || value === defaultValue) params.delete(key);
+            else params.set(key, value);
+            params.delete('page');
+            return params;
+        }, { replace: true });
     };
 
-    const fetchBuckets = async () => {
+    const setPageParam = (next: number) => {
+        setSearchParams(prev => {
+            const params = new URLSearchParams(prev);
+            if (next <= 1) params.delete('page');
+            else params.set('page', String(next));
+            return params;
+        }, { replace: true });
+    };
+
+    useEffect(() => {
+        const controller = new AbortController();
+        (async () => {
+            try {
+                const data = await api<ProjectsResponse>('/api/projects?limit=100', { signal: controller.signal });
+                if (data.projects) setProjects(data.projects);
+            } catch (error) {
+                if (!isAbortError(error)) console.error('Failed to fetch projects:', error);
+            }
+        })();
+        return () => controller.abort();
+    }, []);
+
+    const fetchBuckets = useCallback(async () => {
+        listAbortRef.current?.abort();
+        const controller = new AbortController();
+        listAbortRef.current = controller;
         setRefreshing(true);
         try {
             const [sortBy, sortOrder] = sortCombined.split(':');
@@ -81,34 +141,38 @@ export function Tickets() {
             params.append('order', sortOrder || 'desc');
             params.append('page', page.toString());
             params.append('limit', '12');
-            if (search.trim()) params.append('search', search.trim());
+            if (urlSearch.trim()) params.append('search', urlSearch.trim());
 
-            const response = await fetch(`/api/worklog?${params.toString()}`, {
-                credentials: 'include',
+            const data = await api<WorklogResponse>(`/api/worklog?${params.toString()}`, {
+                signal: controller.signal,
             });
-            if (response.ok) {
-                const data = await response.json();
-                if (data.buckets && Array.isArray(data.buckets)) {
-                    setBuckets(data.buckets);
-                    setTotalPages(data.totalPages || 1);
-                    setTotal(data.total || 0);
-                    // Select first bucket if none selected and on desktop
-                    if (data.buckets.length > 0 && selectedBucketId === null && window.innerWidth >= 1024) {
-                        setSelectedBucketId(data.buckets[0].id);
-                    }
+            if (controller.signal.aborted) return;
+            if (data.buckets && Array.isArray(data.buckets)) {
+                setBuckets(data.buckets);
+                setTotalPages(data.totalPages || 1);
+                setTotal(data.total || 0);
+                if (data.buckets.length > 0 && window.innerWidth >= 1024) {
+                    setSelectedBucketId(prev => prev === null ? data.buckets![0].id : prev);
                 }
             } else {
-                console.error('Failed to fetch worklog:', response.status);
                 setBuckets([]);
             }
         } catch (error) {
+            if (isAbortError(error) || controller.signal.aborted) return;
             console.error('Failed to fetch worklog:', error);
             setBuckets([]);
         } finally {
-            setLoading(false);
-            setRefreshing(false);
+            if (!controller.signal.aborted) {
+                setLoading(false);
+                setRefreshing(false);
+            }
         }
-    };
+    }, [statusFilter, projectFilter, sortCombined, urlSearch, changeFilter, page]);
+
+    useEffect(() => {
+        fetchBuckets();
+        return () => listAbortRef.current?.abort();
+    }, [fetchBuckets]);
 
     const handleEdit = (bucket: Bucket) => {
         setEditingBucket(bucket);
@@ -117,77 +181,62 @@ export function Tickets() {
     const handleSave = async (values: Record<string, any>) => {
         if (!editingBucket) return;
 
-        const response = await fetch(`/api/worklog/${editingBucket.id}`, {
+        await api(`/api/worklog/${editingBucket.id}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
             body: JSON.stringify({
                 projectId: values.projectId ? Number(values.projectId) : null,
             }),
         });
 
-        if (!response.ok) {
-            throw new Error('Failed to update');
-        }
-
         await fetchBuckets();
     };
 
     const handleSubmit = async (id: number) => {
-        if (!confirm('Are you sure you want to submit this ticket? This will create a transaction.')) return;
+        const ok = await confirm({
+            title: 'Submit ticket',
+            message: 'Are you sure you want to submit this ticket? This will create a transaction.',
+            confirmLabel: 'Submit',
+        });
+        if (!ok) return;
         try {
-            const response = await fetch(`/api/worklog/${id}/approve`, {
-                method: 'POST',
-                credentials: 'include'
-            });
-            if (response.ok) {
-                fetchBuckets();
-            } else {
-                console.error('Failed to submit ticket');
-                alert('Failed to submit ticket');
-            }
+            await api(`/api/worklog/${id}/approve`, { method: 'POST' });
+            fetchBuckets();
         } catch (error) {
             console.error('Error submitting ticket:', error);
-            alert('Error submitting ticket');
+            toast.error(error instanceof Error && error.message ? error.message : 'Failed to submit ticket');
         }
     };
 
     const handleReject = async (id: number) => {
-        if (!confirm('Are you sure you want to reject this ticket?')) return;
+        const ok = await confirm({
+            title: 'Reject ticket',
+            message: 'Are you sure you want to reject this ticket?',
+            confirmLabel: 'Reject',
+            danger: true,
+        });
+        if (!ok) return;
         try {
-            const response = await fetch(`/api/worklog/${id}/reject`, {
-                method: 'POST',
-                credentials: 'include'
-            });
-            if (response.ok) {
-                fetchBuckets();
-            } else {
-                console.error('Failed to reject ticket');
-                alert('Failed to reject ticket');
-            }
+            await api(`/api/worklog/${id}/reject`, { method: 'POST' });
+            fetchBuckets();
         } catch (error) {
             console.error('Error rejecting ticket:', error);
-            alert('Error rejecting ticket');
+            toast.error(error instanceof Error && error.message ? error.message : 'Failed to reject ticket');
         }
     };
 
     const handleTogglePotentialChange = async (id: number, currentValue: boolean | null) => {
         try {
-            const response = await fetch(`/api/worklog/${id}`, {
+            await api(`/api/worklog/${id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
                 body: JSON.stringify({
                     potential_change: !currentValue,
                 }),
             });
-            if (response.ok) {
-                setBuckets(prev => prev.map(b =>
-                    b.id === id ? { ...b, potential_change: !currentValue } : b
-                ));
-            } else {
-                console.error('Failed to toggle potential change');
-            }
+            setBuckets(prev => prev.map(b =>
+                b.id === id ? { ...b, potential_change: !currentValue } : b
+            ));
         } catch (error) {
             console.error('Error toggling potential change:', error);
         }
@@ -195,19 +244,14 @@ export function Tickets() {
 
     const handleUpdateHours = async (id: number, hours: number | null) => {
         try {
-            const response = await fetch(`/api/worklog/${id}`, {
+            await api(`/api/worklog/${id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
                 body: JSON.stringify({ hours }),
             });
-            if (response.ok) {
-                setBuckets(prev => prev.map(b =>
-                    b.id === id ? { ...b, hours } : b
-                ));
-            } else {
-                console.error('Failed to update hours');
-            }
+            setBuckets(prev => prev.map(b =>
+                b.id === id ? { ...b, hours } : b
+            ));
         } catch (error) {
             console.error('Error updating hours:', error);
         }
@@ -237,7 +281,7 @@ export function Tickets() {
         }
 
         try {
-            const res = await fetch('/api/copackets', {
+            const data = await api<PacketResponse>('/api/copackets', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -245,22 +289,18 @@ export function Tickets() {
                     bucketIds: selectedTickets
                 })
             });
-            if (res.ok) {
-                const data = await res.json();
-                try {
-                    await fetch(`/api/copackets/${data.packet.id}/generate`, { method: 'POST' });
-                } catch (e) {
-                    console.error('PDF gen failed');
-                }
-                alert(`Packet created successfully.`);
-                setSelectionMode(false);
-                setSelectedTickets([]);
-                fetchBuckets();
-            } else {
-                alert('Failed to create CO Packet');
+            try {
+                await api(`/api/copackets/${data.packet.id}/generate`, { method: 'POST' });
+            } catch (e) {
+                console.error('PDF gen failed');
             }
+            toast.success('Packet created successfully.');
+            setSelectionMode(false);
+            setSelectedTickets([]);
+            fetchBuckets();
         } catch (e) {
-            alert('Error creating CO Packet');
+            console.error('Error creating CO Packet', e);
+            toast.error(e instanceof Error && e.message ? e.message : 'Failed to create CO Packet');
         } finally {
             setCreatingPacket(false);
         }
@@ -371,8 +411,8 @@ export function Tickets() {
                             <input
                                 type="text"
                                 placeholder="Search worker, project, notes..."
-                                value={search}
-                                onChange={(e) => setSearch(e.target.value)}
+                                value={searchInput}
+                                onChange={(e) => setSearchInput(e.target.value)}
                                 className="w-full h-8 pl-8 pr-2.5 text-xs bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500 outline-none transition-all placeholder:text-slate-400"
                             />
                         </div>
@@ -382,7 +422,7 @@ export function Tickets() {
                             {/* Status Filter */}
                             <select
                                 value={statusFilter}
-                                onChange={(e) => setStatusFilter(e.target.value)}
+                                onChange={(e) => updateListParam('status', e.target.value, 'all')}
                                 className="h-8 px-2 text-xs bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500 outline-none text-slate-700 font-medium cursor-pointer w-28 shrink-0"
                             >
                                 <option value="all">All Statuses</option>
@@ -395,7 +435,7 @@ export function Tickets() {
                             {/* Project Filter */}
                             <select
                                 value={projectFilter}
-                                onChange={(e) => setProjectFilter(e.target.value)}
+                                onChange={(e) => updateListParam('project', e.target.value, 'all')}
                                 className="h-8 px-2 text-xs bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500 outline-none text-slate-700 font-medium cursor-pointer w-32 shrink-0 truncate"
                             >
                                 <option value="all">All Projects</option>
@@ -407,7 +447,7 @@ export function Tickets() {
                             {/* Combined Sort Dropdown */}
                             <select
                                 value={sortCombined}
-                                onChange={(e) => setSortCombined(e.target.value)}
+                                onChange={(e) => updateListParam('sort', e.target.value, 'created_at:desc')}
                                 className="h-8 px-2 text-xs bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500 outline-none text-slate-700 font-medium cursor-pointer w-36 shrink-0"
                             >
                                 <option value="created_at:desc">Sort: Newest First</option>
@@ -419,7 +459,7 @@ export function Tickets() {
                             {/* Potential Change Flag Filter */}
                             <select
                                 value={changeFilter}
-                                onChange={(e) => setChangeFilter(e.target.value)}
+                                onChange={(e) => updateListParam('change', e.target.value, 'all')}
                                 className="h-8 px-2 text-xs bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500 outline-none text-slate-700 font-medium cursor-pointer w-28 shrink-0"
                             >
                                 <option value="all">All Flags</option>
@@ -541,7 +581,7 @@ export function Tickets() {
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                     <button
-                                        onClick={() => setPage(p => Math.max(1, p - 1))}
+                                        onClick={() => setPageParam(Math.max(1, page - 1))}
                                         disabled={page === 1}
                                         className="btn-secondary btn-xs"
                                     >
@@ -552,7 +592,7 @@ export function Tickets() {
                                         {page} / {totalPages}
                                     </span>
                                     <button
-                                        onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                                        onClick={() => setPageParam(Math.min(totalPages, page + 1))}
                                         disabled={page === totalPages}
                                         className="btn-secondary btn-xs"
                                     >

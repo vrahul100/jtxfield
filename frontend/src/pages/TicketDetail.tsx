@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import { api } from '../lib/api';
 import { MapPin, CheckCircle, AlertTriangle, ArrowLeft } from 'lucide-react';
 
 export function TicketDetail() {
@@ -15,11 +16,8 @@ export function TicketDetail() {
 
     const fetchBucket = async () => {
         try {
-            const res = await fetch(`/api/worklog/${id}`);
-            if (res.ok) {
-                const data = await res.json();
-                setBucket(data.bucket);
-            }
+            const data = await api<{ bucket?: any }>(`/api/worklog/${id}`);
+            setBucket(data.bucket);
         } catch (e) {
             console.error(e);
         } finally {

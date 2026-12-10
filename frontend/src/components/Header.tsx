@@ -1,20 +1,29 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../hooks/useAuth';
-import { LogOut, Zap, Building, DollarSign } from 'lucide-react';
+import { api } from '../lib/api';
+import { LogOut, Zap, Building, DollarSign, Menu } from 'lucide-react';
 
-export function Header() {
+interface HeaderProps {
+    onToggleMenu?: () => void;
+}
+
+export function Header({ onToggleMenu }: HeaderProps) {
     const { user, logout } = useAuth();
     const [weeklyBillable, setWeeklyBillable] = useState<number | null>(null);
 
     useEffect(() => {
-        if (user) {
-            fetch('/api/reports/header-stats')
-                .then(r => r.json())
-                .then(d => {
-                    if (d.weeklyBillable !== undefined) setWeeklyBillable(d.weeklyBillable);
-                })
-                .catch(console.error);
-        }
+        if (!user) return;
+        let cancelled = false;
+        api<{ weeklyBillable?: number }>('/api/reports/header-stats')
+            .then(d => {
+                if (!cancelled && d.weeklyBillable !== undefined) setWeeklyBillable(d.weeklyBillable);
+            })
+            .catch(err => {
+                if (!cancelled) console.error(err);
+            });
+        return () => {
+            cancelled = true;
+        };
     }, [user]);
 
     const handleLogout = async () => {
@@ -31,8 +40,16 @@ export function Header() {
             <div className="flex items-center justify-between w-full">
                 {/* Logo */}
                 <div className="flex items-center gap-2 flex-shrink-0">
+                    <button
+                        type="button"
+                        onClick={onToggleMenu}
+                        className="md:hidden p-2 -ml-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md print:hidden"
+                        aria-label="Toggle menu"
+                    >
+                        <Menu className="w-5 h-5" />
+                    </button>
                     <div className="w-12 h-12 rounded-lg flex items-center justify-center">
-                        <img src="logo.png" alt="" className="w-16 h-16 object-contain" />
+                        <img src="/logo.png" alt="" className="w-16 h-16 object-contain" />
                     </div>
                     <div className="hidden sm:flex items-baseline gap-1.5">
                         <h1 className="text-lg font-bold text-slate-900 tracking-tight">Jentyx</h1>

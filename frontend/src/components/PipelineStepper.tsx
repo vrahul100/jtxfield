@@ -40,7 +40,7 @@ export function PipelineStepper() {
     };
 
     return (
-        <nav aria-label="Breadcrumb" className="flex items-center  text-xs py-0.5 mb-1.5 overflow-x-auto select-none">
+        <nav aria-label="Breadcrumb" className="flex items-center text-xs py-0.5 mb-1.5 overflow-x-auto select-none md:hidden">
             {steps.map((step, idx) => {
                 const isActive = path === step.path;
                 const isPassed = steps.findIndex(s => s.path === path) > idx; 

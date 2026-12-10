@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import { api } from '../lib/api';
 import { ProjectProgressReportView } from '../components/ProjectProgressReportView';
 import { 
     FileText, 
@@ -116,16 +117,10 @@ export function Reports() {
         setRefreshing(true);
         try {
             const { startDate, endDate } = getDateRange();
-            const response = await fetch(
-                `/api/reports/summary?startDate=${startDate}&endDate=${endDate}`,
-                { credentials: 'include' }
+            const summary = await api<any>(
+                `/api/reports/summary?startDate=${startDate}&endDate=${endDate}`
             );
-            if (response.ok) {
-                const summary = await response.json();
-                setData(summary);
-            } else {
-                console.error('Failed to fetch summary:', response.status);
-            }
+            setData(summary);
         } catch (error) {
             console.error('Failed to fetch summary:', error);
         } finally {

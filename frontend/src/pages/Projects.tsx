@@ -1,7 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../hooks/useAuth';
+import { api } from '../lib/api';
+import { useToast } from '../lib/toast';
+import { useConfirm } from '../lib/confirm';
 import { PencilIcon, TrashIcon, FileText } from 'lucide-react';
 interface Project {
     id: number;
@@ -22,6 +25,22 @@ interface Project {
 interface NodeOption {
     id: number;
     name: string;
+}
+
+interface ProjectsResponse {
+    projects?: Project[];
+    totalPages?: number;
+    total?: number;
+}
+
+interface NodesResponse {
+    nodes?: NodeOption[];
+}
+
+const SEARCH_DEBOUNCE_MS = 280;
+
+function isAbortError(error: unknown): boolean {
+    return error instanceof Error && error.name === 'AbortError';
 }
 
 // Helper to safely parse aliases JSON string
@@ -47,6 +66,8 @@ function getNodeId(project: Project): number {
 
 export function Projects() {
     const { user } = useAuth();
+    const { toast } = useToast();
+    const confirm = useConfirm();
     const [projects, setProjects] = useState<Project[]>([]);
     const [nodes, setNodes] = useState<NodeOption[]>([]);
     const [loading, setLoading] = useState(true);
@@ -60,38 +81,48 @@ export function Projects() {
         isActive: true,
         nodeId: '',
     });
+    const [searchInput, setSearchInput] = useState('');
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
     const [total, setTotal] = useState(0);
     const [refreshing, setRefreshing] = useState(false);
+    const listAbortRef = useRef<AbortController | null>(null);
+    const prevSearchRef = useRef(search);
 
     useEffect(() => {
+        const handle = window.setTimeout(() => {
+            setSearch(searchInput);
+        }, SEARCH_DEBOUNCE_MS);
+        return () => window.clearTimeout(handle);
+    }, [searchInput]);
+
+    useEffect(() => {
+        if (prevSearchRef.current === search) return;
+        prevSearchRef.current = search;
         setPage(1);
     }, [search]);
 
     useEffect(() => {
-        fetchProjects();
-        if (user?.role === 'SU') {
-            fetchNodes();
-        }
-    }, [search, page]);
-
-    const fetchNodes = async () => {
-        try {
-            const response = await fetch('/api/nodes', { credentials: 'include' });
-            if (response.ok) {
-                const data = await response.json();
+        if (user?.role !== 'SU') return;
+        const controller = new AbortController();
+        (async () => {
+            try {
+                const data = await api<NodesResponse>('/api/nodes', { signal: controller.signal });
                 if (data.nodes && Array.isArray(data.nodes)) {
                     setNodes(data.nodes);
                 }
+            } catch (error) {
+                if (!isAbortError(error)) console.error('Failed to fetch nodes:', error);
             }
-        } catch (error) {
-            console.error('Failed to fetch nodes:', error);
-        }
-    };
+        })();
+        return () => controller.abort();
+    }, [user?.role]);
 
-    const fetchProjects = async () => {
+    const fetchProjects = useCallback(async () => {
+        listAbortRef.current?.abort();
+        const controller = new AbortController();
+        listAbortRef.current = controller;
         setLoading(true);
         setRefreshing(true);
         try {
@@ -100,29 +131,34 @@ export function Projects() {
             params.append('page', page.toString());
             params.append('limit', '10');
 
-            const response = await fetch(`/api/projects?${params.toString()}`, {
-                credentials: 'include',
+            const data = await api<ProjectsResponse>(`/api/projects?${params.toString()}`, {
+                signal: controller.signal,
             });
-            if (response.ok) {
-                const data = await response.json();
-                if (data.projects && Array.isArray(data.projects)) {
-                    // Filter out Inbox project
-                    const filtered = data.projects.filter((p: Project) => p.name !== 'Inbox');
-                    setProjects(filtered);
-                    setTotalPages(data.totalPages || 1);
-                    setTotal(data.total || 0);
-                }
+            if (controller.signal.aborted) return;
+            if (data.projects && Array.isArray(data.projects)) {
+                const filtered = data.projects.filter((p: Project) => p.name !== 'Inbox');
+                setProjects(filtered);
+                setTotalPages(data.totalPages || 1);
+                setTotal(data.total || 0);
             } else {
                 setProjects([]);
             }
         } catch (error) {
+            if (isAbortError(error) || controller.signal.aborted) return;
             console.error('Failed to fetch projects:', error);
             setProjects([]);
         } finally {
-            setLoading(false);
-            setRefreshing(false);
+            if (!controller.signal.aborted) {
+                setLoading(false);
+                setRefreshing(false);
+            }
         }
-    };
+    }, [search, page]);
+
+    useEffect(() => {
+        fetchProjects();
+        return () => listAbortRef.current?.abort();
+    }, [fetchProjects]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -143,22 +179,17 @@ export function Projects() {
         }
 
         try {
-            const response = await fetch(url, {
+            await api(url, {
                 method,
                 headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
                 body: JSON.stringify(payload),
             });
-            if (response.ok) {
-                resetForm();
-                await fetchProjects();
-            } else {
-                const data = await response.json();
-                alert(`Save failed: ${data.error || 'Unknown error'}`);
-            }
+            resetForm();
+            await fetchProjects();
         } catch (error) {
             console.error('Failed to save project:', error);
-            alert('Failed to save project. Check console for details.');
+            const message = error instanceof Error && error.message ? error.message : 'Unknown error';
+            toast.error(`Save failed: ${message}`);
         }
     };
 
@@ -176,23 +207,21 @@ export function Projects() {
     };
 
     const handleDelete = async (id: number) => {
-        if (!confirm('Are you sure you want to delete this project?')) return;
+        const ok = await confirm({
+            title: 'Delete project',
+            message: 'Are you sure you want to delete this project?',
+            confirmLabel: 'Delete',
+            danger: true,
+        });
+        if (!ok) return;
 
         try {
-            const response = await fetch(`/api/projects/${id}`, {
-                method: 'DELETE',
-                credentials: 'include',
-            });
-            if (response.ok) {
-                // Force a fresh fetch
-                await fetchProjects();
-            } else {
-                const data = await response.json();
-                alert(`Delete failed: ${data.error || 'Unknown error'}`);
-            }
+            await api(`/api/projects/${id}`, { method: 'DELETE' });
+            await fetchProjects();
         } catch (error) {
             console.error('Failed to delete project:', error);
-            alert('Failed to delete project. Check console for details.');
+            const message = error instanceof Error && error.message ? error.message : 'Unknown error';
+            toast.error(`Delete failed: ${message}`);
         }
     };
 
@@ -248,8 +277,8 @@ export function Projects() {
                     <input
                         type="text"
                         placeholder="Search projects by name or alias..."
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
+                        value={searchInput}
+                        onChange={(e) => setSearchInput(e.target.value)}
                         className="input-field w-full"
                     />
                 </div>

@@ -1,6 +1,9 @@
 import { useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../hooks/useAuth';
+import { api } from '../lib/api';
+import { useToast } from '../lib/toast';
+import { useConfirm } from '../lib/confirm';
 import { 
     BadgeDollarSign, 
     Plus, 
@@ -29,6 +32,8 @@ interface NodeItem {
 
 export function RateCard() {
     const { user } = useAuth();
+    const { toast } = useToast();
+    const confirm = useConfirm();
     const [rateCards, setRateCards] = useState<RateCardItem[]>([]);
     const [baseRate, setBaseRate] = useState<number>(85.00);
     const [nodeName, setNodeName] = useState<string>('');
@@ -64,14 +69,11 @@ export function RateCard() {
 
     const fetchNodes = async () => {
         try {
-            const res = await fetch('/api/nodes', { credentials: 'include' });
-            if (res.ok) {
-                const data = await res.json();
-                if (data.nodes && Array.isArray(data.nodes)) {
-                    setNodes(data.nodes);
-                    if (!selectedNodeId && data.nodes.length > 0) {
-                        setSelectedNodeId(data.nodes[0].id);
-                    }
+            const data = await api<{ nodes?: NodeItem[] }>('/api/nodes');
+            if (data?.nodes && Array.isArray(data.nodes)) {
+                setNodes(data.nodes);
+                if (!selectedNodeId && data.nodes.length > 0) {
+                    setSelectedNodeId(data.nodes[0].id);
                 }
             }
         } catch (err) {
@@ -87,15 +89,17 @@ export function RateCard() {
                 params.append('nodeId', selectedNodeId.toString());
             }
 
-            const res = await fetch(`/api/rate-cards?${params.toString()}`, { credentials: 'include' });
-            if (res.ok) {
-                const data = await res.json();
-                setBaseRate(data.baseRate || 85.00);
-                setBaseRateInput((data.baseRate || 85.00).toFixed(2));
-                setNodeName(data.nodeName || '');
-                setRateCards(data.rateCards || []);
-                setSuggestedRoles(data.suggestedRoles || []);
-            }
+            const data = await api<{
+                baseRate?: number;
+                nodeName?: string;
+                rateCards?: RateCardItem[];
+                suggestedRoles?: string[];
+            }>(`/api/rate-cards?${params.toString()}`);
+            setBaseRate(data.baseRate || 85.00);
+            setBaseRateInput((data.baseRate || 85.00).toFixed(2));
+            setNodeName(data.nodeName || '');
+            setRateCards(data.rateCards || []);
+            setSuggestedRoles(data.suggestedRoles || []);
         } catch (err) {
             console.error('Failed to fetch rate card data:', err);
         } finally {
@@ -107,33 +111,27 @@ export function RateCard() {
     const handleSaveBaseRate = async () => {
         const parsed = parseFloat(baseRateInput);
         if (isNaN(parsed) || parsed <= 0) {
-            alert('Please enter a valid base rate greater than $0.');
+            toast.error('Please enter a valid base rate greater than $0.');
             return;
         }
 
         setSavingBaseRate(true);
         try {
-            const res = await fetch('/api/rate-cards/base-rate', {
+            await api('/api/rate-cards/base-rate', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
                 body: JSON.stringify({
                     baseRate: parsed,
                     nodeId: selectedNodeId
                 })
             });
 
-            if (res.ok) {
-                setBaseRate(parsed);
-                setEditingBaseRate(false);
-                fetchRateCardData();
-            } else {
-                const data = await res.json();
-                alert(data.error || 'Failed to update base rate');
-            }
+            setBaseRate(parsed);
+            setEditingBaseRate(false);
+            fetchRateCardData();
         } catch (err) {
             console.error('Error updating base rate:', err);
-            alert('Failed to update base rate');
+            toast.error(err instanceof Error ? err.message : 'Failed to update base rate');
         } finally {
             setSavingBaseRate(false);
         }
@@ -174,10 +172,9 @@ export function RateCard() {
 
         setSaving(true);
         try {
-            const res = await fetch('/api/rate-cards', {
+            await api('/api/rate-cards', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
                 body: JSON.stringify({
                     role,
                     hourlyRate: rate,
@@ -185,41 +182,33 @@ export function RateCard() {
                 })
             });
 
-            if (res.ok) {
-                setShowAddModal(false);
-                fetchRateCardData();
-            } else {
-                const data = await res.json();
-                setFormError(data.error || 'Failed to save role rate');
-            }
+            setShowAddModal(false);
+            fetchRateCardData();
         } catch (err) {
             console.error('Failed to save role rate:', err);
-            setFormError('An error occurred while saving');
+            setFormError(err instanceof Error ? err.message : 'An error occurred while saving');
         } finally {
             setSaving(false);
         }
     };
 
     const handleDeleteRoleRate = async (id: number, roleName: string) => {
-        if (!confirm(`Remove "${roleName}" from the rate card? Workers with this role will revert to the base rate ($${baseRate.toFixed(2)}/hr).`)) {
+        const ok = await confirm({
+            title: 'Remove role rate',
+            message: `Remove "${roleName}" from the rate card? Workers with this role will revert to the base rate ($${baseRate.toFixed(2)}/hr).`,
+            confirmLabel: 'Remove',
+            danger: true,
+        });
+        if (!ok) {
             return;
         }
 
         try {
-            const res = await fetch(`/api/rate-cards/${id}`, {
-                method: 'DELETE',
-                credentials: 'include'
-            });
-
-            if (res.ok) {
-                fetchRateCardData();
-            } else {
-                const data = await res.json();
-                alert(data.error || 'Failed to delete role rate');
-            }
+            await api(`/api/rate-cards/${id}`, { method: 'DELETE' });
+            fetchRateCardData();
         } catch (err) {
             console.error('Failed to delete role rate:', err);
-            alert('Failed to delete role rate');
+            toast.error(err instanceof Error ? err.message : 'Failed to delete role rate');
         }
     };
 

@@ -1,5 +1,6 @@
 import React from 'react';
 import { X } from 'lucide-react';
+import { useToast } from '../lib/toast';
 
 export interface EditField {
     name: string;
@@ -21,6 +22,7 @@ interface EditModalProps {
 }
 
 export function EditModal({ isOpen, title, fields, onSave, onClose, loading }: EditModalProps) {
+    const { toast } = useToast();
     const [values, setValues] = React.useState<Record<string, any>>({});
     const [saving, setSaving] = React.useState(false);
 
@@ -45,7 +47,7 @@ export function EditModal({ isOpen, title, fields, onSave, onClose, loading }: E
             onClose();
         } catch (error) {
             console.error('Failed to save:', error);
-            alert('Failed to save changes');
+            toast.error(error instanceof Error ? error.message : 'Failed to save changes');
         } finally {
             setSaving(false);
         }

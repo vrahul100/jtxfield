@@ -1,7 +1,15 @@
 # Subagents inherit the provider selected by the project session.
-model_provider = "openrouter"
-model = "deepseek/deepseek-v4.1-flash-1017"
+# UX agents use Grok directly. Harness agents still name OpenRouter model ids;
+# switch model_provider back to "openrouter" for those sessions.
+model_provider = "xai"
+model = "grok-4.7"
 model_reasoning_effort = "low"
+
+[model_providers.xai]
+name = "xAI"
+base_url = "https://api.x.ai/v1"
+env_key = "XAI_API_KEY"
+wire_api = "responses"
 
 [model_providers.openrouter]
 name = "OpenRouter"

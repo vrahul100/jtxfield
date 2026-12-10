@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Layout } from '../components/Layout';
+import { api } from '../lib/api';
+import { useToast } from '../lib/toast';
 import { Settings2, ArrowRight, CheckCircle2 } from 'lucide-react';
 
 const INTEGRATIONS = [
@@ -9,24 +11,21 @@ const INTEGRATIONS = [
 ];
 
 export function Integrations() {
+    const { toast } = useToast();
     const [submitting, setSubmitting] = useState<string | null>(null);
     const [submitted, setSubmitted] = useState<string[]>([]);
 
     const handleInterest = async (id: string, name: string) => {
         setSubmitting(id);
         try {
-            const res = await fetch('/api/integrations/interest', {
+            await api('/api/integrations/interest', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ integrationName: name })
             });
-            if (res.ok) {
-                setSubmitted(prev => [...prev, id]);
-            } else {
-                alert('Failed to register interest');
-            }
+            setSubmitted(prev => [...prev, id]);
         } catch (e) {
-            alert('Error registering interest');
+            toast.error(e instanceof Error ? e.message : 'Failed to register interest');
         } finally {
             setSubmitting(null);
         }

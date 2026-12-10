@@ -13,6 +13,7 @@ import {
     Share2,
     FolderKanban
 } from 'lucide-react';
+import { api } from '../lib/api';
 
 export interface ProjectSummaryStats {
     totalTickets: number;
@@ -92,16 +93,13 @@ export function ProjectProgressReportView({
     const fetchProjectsList = async () => {
         setLoadingProjects(true);
         try {
-            const res = await fetch('/api/projects?limit=100', { credentials: 'include' });
-            if (res.ok) {
-                const data = await res.json();
-                const list: ProjectOption[] = data.projects || [];
-                setProjects(list);
-                if (!selectedProjectId && list.length > 0) {
-                    const firstId = list[0].id;
-                    setSelectedProjectId(firstId);
-                    if (onProjectChange) onProjectChange(firstId);
-                }
+            const data = await api<{ projects?: ProjectOption[] }>('/api/projects?limit=100');
+            const list: ProjectOption[] = data.projects || [];
+            setProjects(list);
+            if (!selectedProjectId && list.length > 0) {
+                const firstId = list[0].id;
+                setSelectedProjectId(firstId);
+                if (onProjectChange) onProjectChange(firstId);
             }
         } catch (err) {
             console.error('Failed to fetch projects list:', err);
@@ -155,13 +153,12 @@ export function ProjectProgressReportView({
 
     const fetchSummary = async (projectId: number) => {
         try {
-            const res = await fetch(`/api/projects/${projectId}/summary`, { credentials: 'include' });
-            if (res.ok) {
-                const data = await res.json();
-                if (data.project?.name) setProjectName(data.project.name);
-                if (data.project?.node_name) setNodeName(data.project.node_name);
-                setStats(data.stats);
-            }
+            const data = await api<{ project?: { name?: string; node_name?: string }; stats?: ProjectSummaryStats }>(
+                `/api/projects/${projectId}/summary`
+            );
+            if (data.project?.name) setProjectName(data.project.name);
+            if (data.project?.node_name) setNodeName(data.project.node_name);
+            setStats(data.stats ?? null);
         } catch (err) {
             console.error('Failed to fetch project summary:', err);
         }
@@ -172,19 +169,15 @@ export function ProjectProgressReportView({
         setRefreshing(true);
         try {
             const { startDate, endDate, timeframeLabel } = getDateRange();
-            const res = await fetch(`/api/projects/${projectId}/daily-summary`, {
+            const data = await api<PeriodProgressReport & { projectName?: string; nodeName?: string }>(`/api/projects/${projectId}/daily-summary`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
                 body: JSON.stringify({ startDate, endDate, timeframeLabel })
             });
 
-            if (res.ok) {
-                const data = await res.json();
-                setReport(data);
-                if (data.projectName) setProjectName(data.projectName);
-                if (data.nodeName) setNodeName(data.nodeName);
-            }
+            setReport(data);
+            if (data.projectName) setProjectName(data.projectName);
+            if (data.nodeName) setNodeName(data.nodeName);
         } catch (err) {
             console.error('Failed to generate project progress summary:', err);
         } finally {

@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { api, registerAuthClear } from '../lib/api';
 
 interface User {
     id: number;
@@ -24,16 +25,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const checkSession = async () => {
         try {
-            const res = await fetch('/api/auth/session', {
-                credentials: 'include',
-            });
-
-            if (res.ok) {
-                const data = await res.json();
-                setUser(data.user);
-            } else {
-                setUser(null);
-            }
+            const data = await api<{ user: User }>('/api/auth/session');
+            setUser(data.user);
         } catch (error) {
             console.error('Session check failed:', error);
             setUser(null);
@@ -43,32 +36,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     const login = async (email: string, password: string) => {
-        const res = await fetch('/api/auth/login', {
+        const data = await api<{ user: User; error?: string }>('/api/auth/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ email, password }),
-            credentials: 'include',
         });
-
-        if (!res.ok) {
-            const data = await res.json();
-            throw new Error(data.error || 'Login failed');
-        }
-
-        const data = await res.json();
         setUser(data.user);
     };
 
     const logout = async () => {
-        await fetch('/api/auth/logout', {
-            method: 'POST',
-            credentials: 'include',
-        });
+        await api('/api/auth/logout', { method: 'POST' });
         setUser(null);
     };
 
     useEffect(() => {
+        registerAuthClear(() => setUser(null));
         checkSession();
+        return () => registerAuthClear(null);
     }, []);
 
     return (
