@@ -30,7 +30,7 @@ export function Layout({ children, showBilling }: LayoutProps) {
     }, [chatOpen]);
 
     return (
-        <div className="h-screen max-h-screen bg-slate-100 flex flex-col overflow-hidden print:h-auto print:max-h-none print:bg-white print:overflow-visible print:block">
+        <div className="h-screen max-h-screen bg-primary-50 flex flex-col overflow-hidden print:h-auto print:max-h-none print:bg-white print:overflow-visible print:block">
             <Header
                 onToggleMenu={() => setMobileNavOpen(open => !open)}
                 menuOpen={mobileNavOpen}

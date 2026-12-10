@@ -318,11 +318,11 @@ export function Tickets() {
     const getStatusColors = (status: string) => {
         switch (status?.toLowerCase()) {
             case 'open':
-                return 'bg-sky-500 text-white font-bold border-sky-600 shadow-2xs';
+                return 'bg-primary-600 text-white font-bold border-primary-700';
             case 'submitted':
-                return 'bg-emerald-600 text-white font-bold border-emerald-700 shadow-2xs';
+                return 'bg-emerald-100 text-emerald-900 font-bold border-emerald-200';
             case 'pending_review':
-                return 'bg-amber-500 text-white font-bold border-amber-600 shadow-2xs';
+                return 'bg-accent-100 text-accent-950 font-bold border-accent-300';
             case 'rejected':
                 return 'bg-rose-600 text-white font-bold border-rose-700 shadow-2xs';
             default:
@@ -359,13 +359,13 @@ export function Tickets() {
 
     return (
         <Layout>
-            <div className="flex flex-1 flex-col pt-2 xl:min-h-0 xl:overflow-hidden">
+            <div className="flex flex-1 flex-col pt-3 xl:min-h-0 xl:overflow-hidden">
                 
                 {/* 1. Page Header & Actions */}
                 <div className="flex-shrink-0 mb-2">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
                         <div>
-                            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">Daily Work Logs</h1>
+                            <h1 className="text-xl sm:text-2xl font-bold text-primary-950 tracking-tight">Daily Work Logs</h1>
                             <p className="text-xs text-slate-500">Capture, verify, and classify inbound field tickets</p>
                         </div>
 
@@ -392,7 +392,7 @@ export function Tickets() {
                                     className="btn-secondary btn-sm" 
                                     onClick={() => setSelectionMode(true)}
                                 >
-                                    <PlusCircle className="w-3.5 h-3.5" />
+                                    <PlusCircle className="w-3.5 h-3.5 text-accent-700" />
                                     Select for CO Packet
                                 </button>
                             )}
@@ -412,18 +412,18 @@ export function Tickets() {
                 </div>
 
                 {/* Search and filters */}
-                <div className="bg-white rounded-lg p-1.5 px-3 mb-2 flex-shrink-0 shadow-xs border border-slate-200">
+                <div className="bg-white rounded-xl p-2 px-3 mb-2 flex-shrink-0 shadow-sm border border-primary-200">
                     <div className="flex w-full flex-col gap-2 xl:flex-row xl:items-center">
                         {/* Search field */}
                         <div className="relative flex-1 min-w-0">
-                            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-primary-700 pointer-events-none" />
                             <input
                                 type="text"
                                 aria-label="Search work logs"
                                 placeholder="Search worker, project, notes..."
                                 value={searchInput}
                                 onChange={(e) => setSearchInput(e.target.value)}
-                                className="h-11 w-full rounded-md border border-slate-200 bg-slate-50 pl-8 pr-2.5 text-sm outline-none focus:border-sky-500 focus:bg-white focus:ring-1 focus:ring-sky-500 xl:h-8"
+                                className="h-11 w-full rounded-md border border-primary-200 bg-primary-50 pl-8 pr-2.5 text-sm outline-none focus:border-primary-500 focus:bg-white focus:ring-1 focus:ring-primary-500 xl:h-8"
                             />
                         </div>
 
@@ -488,10 +488,10 @@ export function Tickets() {
                 <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2.5 items-stretch overflow-hidden">
                     
                     {/* Left Pane: Compact Table */}
-                    <div className="flex-1 min-h-0 flex flex-col card overflow-hidden border-slate-200 bg-white shadow-xs">
+                    <div className="flex-1 min-h-0 flex flex-col card overflow-hidden border-primary-200">
                         <div className="flex-1 min-h-0 overflow-auto">
                             <table className="w-full text-left border-collapse min-w-[620px]">
-                                <thead className="bg-slate-50/95 border-b border-slate-200 sticky top-0 z-10 backdrop-blur-xs">
+                                <thead className="bg-primary-100 border-b border-primary-200 sticky top-0 z-10">
                                     <tr>
                                         {selectionMode && <th className="p-3 w-9 text-center"></th>}
                                         <th className="p-3 text-xs font-bold text-slate-600 uppercase tracking-wider w-20">ID</th>
@@ -504,7 +504,7 @@ export function Tickets() {
                                         <th className="p-3 text-xs font-bold text-slate-600 uppercase tracking-wider w-28 text-center">Status</th>
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y divide-slate-100 bg-white">
+                                <tbody className="divide-y divide-primary-100 bg-white">
                                     {buckets.map((bucket) => {
                                         const isSelected = selectedBucketId === bucket.id;
                                         const dateStr = formatDate(bucket.created_at);
@@ -513,8 +513,8 @@ export function Tickets() {
                                             <tr
                                                 key={bucket.id}
                                                 onClick={() => setSelectedBucketId(bucket.id)}
-                                                className={`hover:bg-sky-50/40 cursor-pointer transition-colors ${
-                                                    isSelected ? 'bg-sky-50/90 hover:bg-sky-50 border-l-4 border-l-sky-600 shadow-xs' : ''
+                                                className={`cursor-pointer transition-colors ${
+                                                    isSelected ? 'bg-primary-100 border-l-4 border-l-accent-500' : 'odd:bg-primary-50/40 hover:bg-primary-50'
                                                 }`}
                                             >
                                                 {selectionMode && (
@@ -531,12 +531,12 @@ export function Tickets() {
                                                         />
                                                     </td>
                                                 )}
-                                                <td className="p-3 font-mono text-xs font-bold text-sky-700 whitespace-nowrap">
+                                                <td className="p-3 font-mono text-xs font-bold text-primary-700 whitespace-nowrap">
                                                     {formatTicketCode(bucket.node_name, bucket.id)}
                                                 </td>
                                                 <td className="p-3 text-slate-900 whitespace-nowrap">
                                                     <div className="flex items-center gap-2">
-                                                        <span className="bg-slate-200/90 rounded-full w-6 h-6 flex items-center justify-center text-[11px] font-bold text-slate-800 flex-shrink-0 shadow-2xs">
+                                                        <span className="bg-primary-100 rounded-full w-6 h-6 flex items-center justify-center text-[11px] font-bold text-primary-900 flex-shrink-0">
                                                             {bucket.member_name ? 
                                                                 bucket.member_name.split(' ').map(n => n[0]).join('').toUpperCase() :
                                                                 'U'
@@ -563,7 +563,7 @@ export function Tickets() {
                                                 </td>
                                                 <td className="p-3 text-center">
                                                     {bucket.potential_change ? (
-                                                        <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-xs font-bold border border-amber-300" title="Flagged Potential Change">⚠️ CO</span>
+                                                        <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-accent-100 text-accent-950 text-xs font-bold border border-accent-300" title="Flagged Potential Change">⚠️ CO</span>
                                                     ) : (
                                                         <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-extrabold" title="Verified">✓</span>
                                                     )}

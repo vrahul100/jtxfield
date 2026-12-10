@@ -50,7 +50,7 @@ export function COPackets() {
     return (
         <Layout>
             <div className="relative">
-                <div className="sticky top-0 z-10 bg-slate-100 pt-2 pb-2 mb-4">
+                <div className="sticky top-0 z-10 bg-primary-50 pt-2 pb-2 mb-4">
                     <div className="flex justify-between items-center mb-4">
                         <h1 className="text-3xl font-bold text-gray-900">Change Order Packets</h1>
                         <button onClick={fetchPackets} className="btn-secondary btn-sm">Refresh</button>

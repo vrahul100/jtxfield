@@ -244,7 +244,7 @@ export function Projects() {
     return (
         <Layout>
             <div className="relative">
-                <div className="sticky top-0 z-10 bg-slate-100 pt-2 pb-3 mb-4">
+                <div className="sticky top-0 z-10 bg-primary-50 pt-2 pb-3 mb-4">
                     <div className="flex justify-between items-center">
                         <h1 className="text-3xl font-bold text-gray-900">Projects</h1>
                         <div className="flex gap-2">

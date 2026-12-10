@@ -25,7 +25,7 @@ const adminLinks = [
 
 function CountBadge({ count }: { count: number }) {
     if (count <= 0) return null;
-    return <span className="ml-auto rounded-full bg-amber-200 px-2 py-0.5 text-xs font-bold text-amber-950">
+    return <span className="ml-auto rounded-full bg-accent-100 px-2 py-0.5 text-xs font-bold text-accent-950">
         {count > 99 ? '99+' : count}
     </span>;
 }
@@ -60,20 +60,20 @@ export function Sidebar({ open, onClose }: SidebarProps) {
 
     return (
         <>
-            {open && <div className="fixed inset-0 top-14 z-30 bg-black/50 md:hidden print:hidden" onClick={onClose} />}
+            {open && <div className="fixed inset-0 top-14 z-30 bg-primary-950/50 md:hidden print:hidden" onClick={onClose} />}
             <aside id="app-sidebar" onKeyDown={event => { if (event.key === 'Escape') onClose(); }}
-                className={`fixed bottom-0 left-0 top-14 z-40 w-64 overflow-y-auto bg-slate-900 transition-transform duration-300 md:visible md:translate-x-0 print:hidden
+                className={`fixed bottom-0 left-0 top-14 z-40 w-64 overflow-y-auto bg-gradient-to-b from-primary-950 via-primary-800 to-primary-900 transition-transform duration-300 md:visible md:translate-x-0 print:hidden
                     ${open ? 'visible translate-x-0' : 'invisible -translate-x-full'}`}>
                 <nav aria-label="Main navigation" className="space-y-6 p-4 pt-5">
                     {groups.map(group => (
                         <div key={group.label}>
-                            <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-slate-400">{group.label}</p>
+                            <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-primary-100">{group.label}</p>
                             <ul className="space-y-1">
                                 {group.links.map(({ to, label, icon: Icon }) => (
                                     <li key={to}>
                                         <NavLink to={to} onClick={onClose}
-                                            className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold
-                                                ${isActive ? 'bg-sky-700 text-white' : 'text-slate-200 hover:bg-slate-800 hover:text-white'}`}>
+                                            className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white
+                                                ${isActive ? 'bg-accent-500 text-primary-950 shadow-sm hover:bg-accent-400' : 'text-white hover:bg-white/10'}`}>
                                             <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
                                             {label}
                                             <CountBadge count={attention[to] ?? 0} />

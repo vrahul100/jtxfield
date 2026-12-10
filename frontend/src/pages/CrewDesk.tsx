@@ -91,7 +91,7 @@ function InviteWorker({ workspaceId, onSaved }: { workspaceId: number; onSaved: 
                         </select>
                     </label>
                 </div>
-                <button className="btn-primary btn-md min-h-11 w-full" type="submit">
+                <button className="btn-accent btn-md min-h-11 w-full" type="submit">
                     <UserPlus className="h-4 w-4" aria-hidden="true" />
                     {sending ? 'Sending…' : 'Send WhatsApp invite'}
                 </button>
@@ -110,7 +110,7 @@ function WorkLogRow({ log, formatter }: { log: WorkLog; formatter: Intl.DateTime
     const needsReview = log.flagged || log.status === 'flagged' || log.status === 'pending_review';
     return (
         <li>
-            <Link to={`/tickets/${log.id}`} className="group flex items-center gap-3 px-4 py-4 hover:bg-slate-50 sm:px-5">
+            <Link to={`/tickets/${log.id}`} className="group flex items-center gap-3 px-4 py-4 hover:bg-primary-50 sm:px-5">
                 <div className="min-w-0 flex-1">
                     <span className="font-semibold text-slate-900">{log.worker || 'Crew member'}</span>
                     {log.summary && <p className="mt-1 line-clamp-2 text-sm text-slate-700">{log.summary}</p>}
@@ -183,7 +183,7 @@ export function CrewDesk() {
             <div className="mx-auto w-full max-w-6xl space-y-5 pb-8 pt-4 sm:space-y-6 sm:pt-7">
                 <header className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                        <h1 className="text-3xl font-bold tracking-tight text-slate-950">Crew desk</h1>
+                        <h1 className="text-3xl font-bold tracking-tight text-primary-950">Crew desk</h1>
                         {workspace && <p className="mt-1 text-sm text-slate-600">{workspace.name}</p>}
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -219,45 +219,45 @@ export function CrewDesk() {
 
                 {workspace && activity && (
                     <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.55fr)]">
-                        <section className="card lg:col-start-1 lg:row-start-1 space-y-4 p-4 sm:p-5" aria-labelledby="invite-worker">
+                        <section className="card lg:col-start-1 lg:row-start-1 space-y-4 border-t-4 border-t-accent-500 p-4 sm:p-5" aria-labelledby="invite-worker">
                             <div>
-                                <h2 id="invite-worker" className="text-lg font-bold text-slate-950">Invite a worker</h2>
+                                <h2 id="invite-worker" className="text-lg font-bold text-primary-950">Invite a worker</h2>
                                 <p className="mt-1 text-sm text-slate-600">They reply in WhatsApp and can start sending hours, photos, or voice notes.</p>
                             </div>
                             <InviteWorker key={workspace.id} workspaceId={workspace.id} onSaved={reload} />
                         </section>
                         <section className="card lg:col-start-2 lg:row-start-1 overflow-hidden" aria-labelledby="crew-attention">
-                            <h2 id="crew-attention" className="px-4 pt-4 text-lg font-bold text-slate-950 sm:px-5 sm:pt-5">Needs attention</h2>
-                            <div className="mt-2 divide-y divide-slate-100">
-                                <Link to={`/members?${pendingQuery}`} className="flex min-h-12 items-center gap-3 px-4 py-3 hover:bg-slate-50 sm:px-5">
-                                    <UserPlus className="h-5 w-5 text-slate-500" aria-hidden="true" />
+                            <h2 id="crew-attention" className="px-4 pt-4 text-lg font-bold text-primary-950 sm:px-5 sm:pt-5">Needs attention</h2>
+                            <div className="mt-2 divide-y divide-primary-100">
+                                <Link to={`/members?${pendingQuery}`} className="flex min-h-12 items-center gap-3 px-4 py-3 hover:bg-primary-50 sm:px-5">
+                                    <UserPlus className="h-5 w-5 text-primary-600" aria-hidden="true" />
                                     <span className="flex-1 text-sm font-semibold text-slate-800">Invitations awaiting a reply</span>
-                                    <span className="font-bold tabular-nums">{activity.pendingInvites}</span>
+                                    <span className="inline-flex min-w-7 justify-center rounded-full bg-accent-100 px-2 py-0.5 text-sm font-bold tabular-nums text-accent-950">{activity.pendingInvites}</span>
                                     <ChevronRight className="h-4 w-4 text-slate-400" aria-hidden="true" />
                                 </Link>
-                                <Link to={`/tickets?${reviewQuery}`} className="flex min-h-12 items-center gap-3 px-4 py-3 hover:bg-slate-50 sm:px-5">
-                                    <ClipboardCheck className="h-5 w-5 text-slate-500" aria-hidden="true" />
+                                <Link to={`/tickets?${reviewQuery}`} className="flex min-h-12 items-center gap-3 px-4 py-3 hover:bg-primary-50 sm:px-5">
+                                    <ClipboardCheck className="h-5 w-5 text-primary-600" aria-hidden="true" />
                                     <span className="flex-1 text-sm font-semibold text-slate-800">Work logs to review</span>
-                                    <span className="font-bold tabular-nums">{activity.needsReview}</span>
+                                    <span className="inline-flex min-w-7 justify-center rounded-full bg-accent-100 px-2 py-0.5 text-sm font-bold tabular-nums text-accent-950">{activity.needsReview}</span>
                                     <ChevronRight className="h-4 w-4 text-slate-400" aria-hidden="true" />
                                 </Link>
                             </div>
                         </section>
                         <section className="card lg:col-start-2 lg:row-start-2 overflow-hidden" aria-labelledby="recent-work">
                             <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pb-3 pt-4 sm:px-5">
-                                <h2 id="recent-work" className="text-lg font-bold text-slate-950">Recent work from the crew</h2>
-                                <Link to={workspaceQuery ? `/tickets?${workspaceQuery}` : '/tickets'} className="text-sm font-semibold text-sky-800 hover:underline">All work logs</Link>
+                                <h2 id="recent-work" className="text-lg font-bold text-primary-950">Recent work from the crew</h2>
+                                <Link to={workspaceQuery ? `/tickets?${workspaceQuery}` : '/tickets'} className="text-sm font-semibold text-primary-700 hover:underline">All work logs</Link>
                             </div>
                             {activity.recentLogs.length ? (
-                                <ul className="divide-y divide-slate-100 border-t border-slate-100">
+                                    <ul className="divide-y divide-primary-100 border-t border-primary-100">
                                     {activity.recentLogs.map(log => <WorkLogRow key={log.id} log={log} formatter={formatter} />)}
                                 </ul>
                             ) : <p className="px-4 pb-4 text-sm text-slate-600 sm:px-5">Work logged through WhatsApp or SMS will appear here.</p>}
                         </section>
                         <section className="card lg:col-start-1 lg:row-start-2 p-4 sm:p-5" aria-labelledby="crew-activity">
                             <div className="flex flex-wrap items-baseline justify-between gap-2">
-                                <h2 id="crew-activity" className="text-lg font-bold text-slate-950">Crew activity</h2>
-                                <Link to={workspaceQuery ? `/members?${workspaceQuery}` : '/members'} className="text-sm font-semibold text-sky-800 hover:underline">Crew directory</Link>
+                                <h2 id="crew-activity" className="text-lg font-bold text-primary-950">Crew activity</h2>
+                                <Link to={workspaceQuery ? `/members?${workspaceQuery}` : '/members'} className="text-sm font-semibold text-primary-700 hover:underline">Crew directory</Link>
                             </div>
                             <dl className="mt-3 divide-y divide-slate-100 text-sm text-slate-700">
                                 <div className="flex justify-between gap-3 py-2"><dt>Messaged in the last {current.activityWindowDays} days</dt><dd className="font-bold tabular-nums text-emerald-800">{activity.recentlyMessaged}</dd></div>

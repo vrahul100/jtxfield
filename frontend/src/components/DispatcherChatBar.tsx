@@ -166,15 +166,15 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
     return (
         <aside
             aria-label="AI Dispatcher chat"
-            className="fixed right-0 top-14 bottom-0 z-30 w-full sm:w-96 bg-white border-l border-slate-200 shadow-xl flex flex-col print:hidden"
+            className="fixed right-0 top-14 bottom-0 z-30 w-full sm:w-96 bg-white border-l border-primary-200 shadow-xl shadow-primary-950/10 flex flex-col print:hidden"
         >
             {/* Header */}
-            <div className="px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2">
+            <div className="px-4 py-3 border-b border-primary-700 bg-primary-600 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                        <Bot className="w-4 h-4 text-sky-600 flex-shrink-0" />
-                        <h2 className="text-sm font-bold text-slate-900 truncate">AI Dispatcher</h2>
-                        <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-emerald-100 text-emerald-700 rounded">
+                        <Bot className="w-4 h-4 text-white flex-shrink-0" />
+                        <h2 className="text-sm font-bold text-white truncate">AI Dispatcher</h2>
+                        <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-accent-100 text-accent-950 rounded whitespace-nowrap">
                             In-app · No Twilio
                         </span>
                     </div>
@@ -183,7 +183,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                             aria-label="Select foreman thread"
                             value={selectedMemberId ?? foreman?.id ?? ''}
                             onChange={e => setSelectedMemberId(Number(e.target.value))}
-                            className="mt-1 text-xs text-slate-600 bg-white border border-slate-200 rounded px-1.5 py-0.5 max-w-full"
+                            className="mt-1 text-xs text-primary-950 bg-white border border-primary-200 rounded px-1.5 py-0.5 max-w-full"
                         >
                             {foremen.map(f => (
                                 <option key={f.id} value={f.id}>
@@ -192,7 +192,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                             ))}
                         </select>
                     ) : foreman ? (
-                        <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                        <p className="text-[11px] text-primary-100 mt-0.5 truncate">
                             Thread for {foreman.name} (synced with WhatsApp)
                         </p>
                     ) : null}
@@ -203,7 +203,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                         type="button"
                         onClick={() => void loadMessages(selectedMemberId)}
                         disabled={loading}
-                        className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 rounded-md transition-colors disabled:opacity-50"
+                        className="p-1.5 text-white hover:bg-white/10 rounded-md transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-white disabled:opacity-50"
                         title="Refresh messages"
                         aria-label="Refresh messages"
                     >
@@ -212,7 +212,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                     <button
                         type="button"
                         onClick={onClose}
-                        className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 rounded-md transition-colors"
+                        className="p-1.5 text-white hover:bg-white/10 rounded-md transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
                         title="Close AI Dispatcher"
                         aria-label="Close AI Dispatcher"
                     >
@@ -222,16 +222,16 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
             </div>
 
             {/* Message Feed */}
-            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 bg-white">
+            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 bg-primary-50">
                 {loading && messages.length === 0 ? (
                     <div className="h-full flex items-center justify-center text-xs text-slate-500 gap-2">
                         <Loader2 className="w-4 h-4 animate-spin" />
                         <span>Loading conversation…</span>
                     </div>
                 ) : !foreman ? (
-                    <div className="rounded-lg border border-slate-200 bg-white p-4 text-xs text-slate-600 space-y-2">
+                    <div className="rounded-lg border border-primary-200 bg-white p-4 text-xs text-slate-600 space-y-2">
                         <div className="flex items-center gap-2 font-semibold text-slate-800">
-                            <MessageSquare className="w-4 h-4 text-sky-600" />
+                            <MessageSquare className="w-4 h-4 text-primary-600" />
                             <span>No active foreman configured</span>
                         </div>
                         <p>
@@ -239,7 +239,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                         </p>
                     </div>
                 ) : messages.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-slate-300 bg-white p-4 text-xs text-slate-600 space-y-2">
+                    <div className="rounded-lg border border-dashed border-primary-300 bg-white p-4 text-xs text-slate-600 space-y-2">
                         <p className="font-semibold text-slate-800">Ready when you are</p>
                         <p>
                             Ask for crew status, set project goals, reply to blockers, or ask a worker a question. Web chat stays in-app (no Twilio); only outbound crew pings go over WhatsApp/SMS.
@@ -257,8 +257,8 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                                 <div
                                     className={`max-w-[85%] rounded-xl px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap shadow-xs ${
                                         isUser
-                                            ? 'bg-sky-600 text-white rounded-br-xs'
-                                            : 'bg-slate-100 text-slate-800 border border-slate-200 rounded-bl-xs'
+                                            ? 'bg-primary-600 text-white rounded-br-sm'
+                                            : 'bg-white text-primary-950 border border-primary-200 rounded-bl-sm'
                                     }`}
                                 >
                                     {badge && (
@@ -268,7 +268,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                                     )}
                                     <div>{msg.text}</div>
                                 </div>
-                                <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400 px-1">
+                                <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-600 px-1">
                                     <span>{msg.surface === 'whatsapp' ? 'WhatsApp' : msg.surface === 'system' ? 'Dispatcher' : 'Web'}</span>
                                     {msg.timestamp && <span>· {formatTime(msg.timestamp)}</span>}
                                 </div>
@@ -280,7 +280,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
             </div>
 
             {/* Quick Prompts + Composer */}
-            <div className="border-t border-slate-200 bg-white p-3 space-y-2">
+            <div className="border-t border-primary-200 bg-white p-3 space-y-2">
                 {foreman && (
                     <div className="flex flex-wrap gap-1.5">
                         {QUICK_PROMPTS.map(prompt => (
@@ -289,7 +289,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                                 type="button"
                                 disabled={sending}
                                 onClick={() => void sendMessage(prompt)}
-                                className="px-2 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-sky-50 hover:text-sky-700 border border-slate-200 rounded-full transition-colors disabled:opacity-50"
+                                className="px-2.5 py-1 text-[11px] font-semibold text-accent-950 bg-accent-50 hover:bg-accent-100 border border-accent-200 rounded-full transition-colors disabled:opacity-50"
                             >
                                 {prompt}
                             </button>
@@ -305,13 +305,13 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                         onKeyDown={handleKeyDown}
                         disabled={!foreman || sending}
                         placeholder={foreman ? 'Message AI Dispatcher (e.g. "Status", "Ask Carlos if trench is done")…' : 'Assign a foreman first…'}
-                        className="flex-1 resize-none rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 disabled:bg-slate-100"
+                        className="min-w-0 flex-1 resize-none rounded-lg border border-primary-200 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-500 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 disabled:bg-slate-100"
                     />
                     <button
                         type="button"
                         onClick={() => void sendMessage()}
                         disabled={!foreman || sending || !draft.trim()}
-                        className="h-9 px-3 rounded-lg bg-sky-600 text-white hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center transition-colors"
+                        className="btn-accent h-9 px-3"
                         title="Send message"
                         aria-label="Send message"
                     >

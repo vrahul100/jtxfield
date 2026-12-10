@@ -26,16 +26,16 @@ export function Login() {
     };
 
     return (
-        <div className="min-h-screen bg-gradient-to-br from-primary-50 to-primary-100 flex items-center justify-center p-4">
-            <div className="card max-w-md w-full p-8">
+        <div className="min-h-screen bg-gradient-to-br from-primary-100 via-primary-50 to-accent-100 flex items-center justify-center p-4">
+            <div className="card max-w-md w-full border-t-4 border-t-accent-500 p-8">
                 {/* Logo */}
                 <div className="flex justify-center mb-8">
-                    <div className="w-48 h-48 bg-primary-600 rounded-xl flex items-center justify-center">
-                        <img src="/logo.jpg" alt="" />
+                    <div className="brand-logo w-48">
+                        <img src="/logo.jpg" alt="Jentyx" />
                     </div>
                 </div>
 
-                <h2 className="text-2xl font-bold text-center text-gray-900 mb-2">
+                <h2 className="text-2xl font-bold text-center text-primary-950 mb-2">
                     Welcome to Jentyx
                 </h2>
                 <p className="text-center text-gray-600 mb-8">

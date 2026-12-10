@@ -40,38 +40,38 @@ export function Header({ onToggleMenu, menuOpen, onToggleChat, chatOpen, showBil
     };
 
     return (
-        <header className="bg-white border-b border-slate-200 h-14 flex items-center px-3 sm:px-6 fixed top-0 left-0 right-0 z-20 shadow-xs print:hidden">
-            <div className="flex items-center justify-between w-full">
+        <header className="bg-white border-b border-primary-200 h-14 flex items-center px-3 sm:px-6 fixed top-0 left-0 right-0 z-20 shadow-sm shadow-primary-950/5 print:hidden">
+            <div className="flex items-center justify-between gap-2 w-full">
                 {/* Logo */}
                 <div className="flex items-center gap-2 flex-shrink-0">
                     <button
                         type="button"
                         onClick={onToggleMenu}
-                        className="md:hidden p-2 -ml-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md print:hidden"
+                        className="md:hidden p-2 -ml-1 text-primary-800 hover:bg-primary-100 rounded-md print:hidden"
                         aria-label="Toggle menu"
                         aria-controls="app-sidebar"
                         aria-expanded={menuOpen}
                     >
                         <Menu className="w-5 h-5" />
                     </button>
-                    <div className="w-40 h-40 rounded-lg flex items-center justify-center">
-                        <img src="/logo.jpg" alt="" className="object-contain" />
+                    <div className="brand-logo w-[88px] sm:w-[116px]">
+                        <img src="/logo.jpg" alt="Jentyx" />
                     </div>
                     <div className="hidden sm:flex items-baseline gap-1.5">
-                        <h1 className="text-lg font-bold text-slate-900 tracking-tight">Jentyx</h1>
-                        <span className="text-lg font-medium text-slate-500">Work</span>
+                        <h1 className="text-lg font-bold text-primary-950 tracking-tight">Jentyx</h1>
+                        <span className="text-lg font-medium text-primary-700">Work</span>
                     </div>
                 </div>
 
                 {/* Right side - User info & logout */}
                 {user && (
-                    <div className="flex items-center gap-2 sm:gap-4 flex-shrink-0">
+                    <div className="flex items-center gap-1.5 sm:gap-4 flex-shrink-0">
                         {/* Weekly Billable */}
                         {showBilling && weeklyBillable !== null && (
-                            <div className="flex items-center gap-1 px-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded-md text-emerald-700 text-xs font-semibold">
+                            <div className="hidden min-[360px]:flex items-center gap-1 px-2 py-1 bg-primary-50 border border-primary-200 rounded-md text-primary-800 text-xs font-semibold sm:px-2.5">
                                 <DollarSign className="w-3.5 h-3.5" />
                                 <span>{weeklyBillable.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                                <span className="text-[10px] text-emerald-600 font-medium ml-0.5 hidden md:inline">This Week</span>
+                                <span className="text-[10px] text-primary-700 font-medium ml-0.5 hidden md:inline">This Week</span>
                             </div>
                         )}
                         {/* AI Dispatcher side chat toggle */}
@@ -80,11 +80,8 @@ export function Header({ onToggleMenu, menuOpen, onToggleChat, chatOpen, showBil
                                 type="button"
                                 onClick={onToggleChat}
                                 aria-expanded={chatOpen}
-                                className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors ${
-                                    chatOpen
-                                        ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
-                                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-sky-50 hover:text-sky-700 hover:border-sky-200'
-                                }`}
+                                className={`btn-accent btn-sm min-h-8 ${chatOpen ? 'ring-2 ring-accent-200 ring-offset-1' : ''}`}
+                                aria-label="AI Dispatcher"
                                 title="Toggle AI Dispatcher chat"
                             >
                                 <MessageSquare className="w-3.5 h-3.5" />
@@ -109,13 +106,13 @@ export function Header({ onToggleMenu, menuOpen, onToggleChat, chatOpen, showBil
                             </div>
                         </div>
                         {/* Avatar */}
-                        <div className="w-8 h-8 bg-gradient-to-br from-sky-500 to-slate-700 rounded-full flex items-center justify-center text-white font-bold text-xs flex-shrink-0 shadow-xs">
+                        <div className="w-8 h-8 bg-primary-600 rounded-full flex items-center justify-center text-white font-bold text-xs flex-shrink-0 shadow-sm">
                             {(user.fullName || user.email).charAt(0).toUpperCase()}
                         </div>
                         {/* Logout button */}
                         <button
                             onClick={handleLogout}
-                            className="flex items-center gap-1.5 px-2.5 py-1 text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors"
+                            className="flex items-center gap-1.5 px-2 py-1 text-xs text-primary-800 hover:bg-primary-50 rounded-md transition-colors sm:px-2.5"
                             title="Logout"
                         >
                             <LogOut className="w-4 h-4" />

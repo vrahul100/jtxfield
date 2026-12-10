@@ -220,7 +220,7 @@ export function Timesheets() {
     return (
         <Layout>
             <div className="relative">
-                <div className="sticky top-0 z-10 bg-slate-100 pt-2 pb-2 mb-4">
+                <div className="sticky top-0 z-10 bg-primary-50 pt-2 pb-2 mb-4">
                     <div className="flex justify-between items-end gap-3 flex-wrap">
                         <div>
                             <h1 className="text-3xl font-bold text-gray-900 flex items-center gap-2">
@@ -238,7 +238,7 @@ export function Timesheets() {
                                         onClick={() => setWeekFilter(option.id)}
                                         className={`px-3 py-1.5 text-sm font-semibold rounded-md ${
                                             weekFilter === option.id
-                                                ? 'bg-sky-600 text-white'
+                                                ? 'bg-primary-600 text-white'
                                                 : 'text-slate-600 hover:bg-slate-100'
                                         }`}
                                     >

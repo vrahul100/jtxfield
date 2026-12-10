@@ -141,11 +141,11 @@ export function TicketDrawer({
     const getStatusColor = (status: string) => {
         switch (status?.toLowerCase()) {
             case 'open':
-                return 'bg-sky-500 text-white font-bold border-sky-600 shadow-2xs';
+                return 'bg-primary-600 text-white font-bold border-primary-700';
             case 'submitted':
-                return 'bg-emerald-600 text-white font-bold border-emerald-700 shadow-2xs';
+                return 'bg-emerald-100 text-emerald-900 font-bold border-emerald-200';
             case 'pending_review':
-                return 'bg-amber-500 text-white font-bold border-amber-600 shadow-2xs';
+                return 'bg-accent-100 text-accent-950 font-bold border-accent-300';
             case 'rejected':
                 return 'bg-rose-600 text-white font-bold border-rose-700 shadow-2xs';
             default:
@@ -200,21 +200,21 @@ export function TicketDrawer({
     return (
         <>
             {/* Drawer Container (Side Panel) */}
-            <div className="w-full lg:w-[540px] xl:w-[600px] flex-shrink-0 flex flex-col h-full bg-white border-2 border-slate-200 rounded-xl shadow-xl overflow-hidden transition-all animate-in slide-in-from-right duration-200 z-10">
+            <div className="w-full lg:w-[540px] xl:w-[600px] flex-shrink-0 flex flex-col h-full bg-white border border-primary-200 rounded-xl shadow-sm overflow-hidden transition-all animate-in slide-in-from-right duration-200 z-10">
                 
                 {/* 1. Drawer Header */}
-                <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex-shrink-0 flex flex-col gap-2">
+                <div className="px-4 py-3 bg-primary-50 border-b border-primary-200 flex-shrink-0 flex flex-col gap-2">
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                            <span className="font-mono font-black text-slate-950 text-lg tracking-tight">
+                            <span className="font-mono font-black text-primary-950 text-lg tracking-tight">
                                 {formatTicketCode(bucket.node_name, bucket.id)}
                             </span>
                             <span className={`px-2.5 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide border ${getStatusColor(bucket.status)}`}>
                                 {bucket.status?.replace('_', ' ')}
                             </span>
                             {bucket.potential_change && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
-                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-700 fill-amber-300" />
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-extrabold bg-accent-100 text-accent-950 border border-accent-300">
+                                    <AlertTriangle className="w-3.5 h-3.5 text-accent-800" />
                                     Flagged CO
                                 </span>
                             )}
@@ -222,7 +222,7 @@ export function TicketDrawer({
 
                         <button
                             onClick={onClose}
-                            className="p-1 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-200 transition-colors"
+                            className="p-1 rounded-md text-primary-800 hover:bg-primary-100 transition-colors"
                             title="Close Drawer"
                         >
                             <X className="w-5 h-5" />
@@ -230,7 +230,7 @@ export function TicketDrawer({
                     </div>
 
                     {/* Quick Action Toolbar */}
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200 flex-wrap">
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-primary-200 flex-wrap">
                         <div className="flex items-center gap-1.5 flex-wrap">
                             {showReviewActions && (
                                 <>
@@ -257,18 +257,18 @@ export function TicketDrawer({
                                 onClick={onToggleChange}
                                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold border transition-colors cursor-pointer ${
                                     bucket.potential_change
-                                        ? 'bg-amber-100 text-amber-900 border-amber-400 hover:bg-amber-200'
-                                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                                        ? 'bg-accent-100 text-accent-950 border-accent-400 hover:bg-accent-200'
+                                        : 'bg-white text-primary-900 border-primary-200 hover:bg-primary-50'
                                 }`}
                                 title={bucket.potential_change ? 'Remove Potential Change Flag' : 'Flag as Potential Change Order'}
                             >
-                                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 fill-amber-200" />
+                                <AlertTriangle className="w-3.5 h-3.5 text-accent-700" />
                                 {bucket.potential_change ? 'Unflag' : 'Flag CO'}
                             </button>
 
                             <button
                                 onClick={onEdit}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-md text-xs font-bold transition-colors cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-primary-50 text-primary-900 border border-primary-200 rounded-md text-xs font-bold transition-colors cursor-pointer"
                                 title="Edit Project & Classification"
                             >
                                 <Pencil className="w-3.5 h-3.5" />
@@ -283,19 +283,19 @@ export function TicketDrawer({
                 </div>
 
                 {/* 2. Drawer Tab Switcher */}
-                <div className="flex border-b border-slate-200 bg-slate-100/90 px-4 pt-1.5 flex-shrink-0">
+                <div className="flex border-b border-primary-200 bg-primary-100 px-4 pt-1.5 flex-shrink-0">
                     <button
                         onClick={() => setActiveTab('whatsapp')}
                         className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-extrabold border-b-2 transition-all cursor-pointer ${
                             activeTab === 'whatsapp'
-                                ? 'border-emerald-600 text-emerald-900 bg-white rounded-t-md shadow-2xs'
-                                : 'border-transparent text-slate-600 hover:text-slate-900 font-semibold'
+                                ? 'border-accent-500 text-primary-950 bg-white rounded-t-md'
+                                : 'border-transparent text-primary-800 hover:text-primary-950 font-semibold'
                         }`}
                     >
-                        <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+                        <MessageSquare className="w-3.5 h-3.5 text-primary-600" />
                         WhatsApp Context
                         {(parsedAudio.length > 0 || parsedImages.length > 0) && (
-                            <span className="ml-1 px-1.5 py-0.2 bg-emerald-100 text-emerald-800 rounded-full text-[10px] font-bold">
+                            <span className="ml-1 px-1.5 py-0.5 bg-primary-100 text-primary-900 rounded-full text-[10px] font-bold">
                                 {parsedAudio.length + parsedImages.length}
                             </span>
                         )}
@@ -305,17 +305,17 @@ export function TicketDrawer({
                         onClick={() => setActiveTab('data')}
                         className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-extrabold border-b-2 transition-all cursor-pointer ${
                             activeTab === 'data'
-                                ? 'border-sky-500 text-sky-900 bg-white rounded-t-md shadow-2xs'
-                                : 'border-transparent text-slate-600 hover:text-slate-900 font-semibold'
+                                ? 'border-accent-500 text-primary-950 bg-white rounded-t-md'
+                                : 'border-transparent text-primary-800 hover:text-primary-950 font-semibold'
                         }`}
                     >
-                        <Layers className="w-3.5 h-3.5 text-sky-600" />
+                        <Layers className="w-3.5 h-3.5 text-primary-600" />
                         Data & Evidence
                     </button>
                 </div>
 
                 {/* 3. Drawer Scrollable Body */}
-                <div className="flex-1 min-h-0 overflow-y-auto p-3.5 bg-slate-100/40 space-y-3.5">
+                <div className="flex-1 min-h-0 overflow-y-auto p-3.5 bg-white space-y-3.5">
 
                     {/* Inconsistency & Flagged Alert Card (If Ticket is Flagged) */}
                     {(bucket.is_flagged || bucket.flag_reason) && (
@@ -366,16 +366,9 @@ export function TicketDrawer({
                     {activeTab === 'whatsapp' && (
                         <div className="space-y-3">
                             {/* WhatsApp Chat Canvas */}
-                            <div 
-                                className="rounded-xl border-2 border-slate-300 p-3 sm:p-4 space-y-3 min-h-[320px] max-h-[500px] overflow-y-auto shadow-inner"
-                                style={{
-                                    backgroundColor: '#ECE5DD',
-                                    backgroundImage: 'radial-gradient(#c5bbb0 0.85px, transparent 0.85px)',
-                                    backgroundSize: '12px 12px'
-                                }}
-                            >
+                            <div className="conversation-canvas rounded-xl border border-primary-200 p-3 sm:p-4 space-y-3 min-h-[320px] max-h-[500px] overflow-y-auto">
                                 <div className="text-center">
-                                    <span className="inline-block px-3.5 py-1 rounded-full bg-white/95 text-xs font-bold text-slate-800 shadow-xs border border-slate-200">
+                                    <span className="inline-block px-3.5 py-1 rounded-full bg-white text-xs font-bold text-primary-900 shadow-sm border border-primary-200">
                                         WhatsApp Conversation • {formatDate(bucket.created_at)}
                                     </span>
                                 </div>
@@ -391,13 +384,13 @@ export function TicketDrawer({
                                                 <div
                                                     className={`max-w-[88%] rounded-2xl px-4 py-2.5 shadow-xs space-y-1.5 ${
                                                         isUser
-                                                            ? 'bg-white text-slate-950 rounded-tl-xs border border-slate-300'
-                                                            : 'bg-[#DCF8C6] text-slate-950 rounded-tr-xs border border-emerald-300'
+                                                            ? 'bg-white text-slate-950 rounded-tl-sm border border-primary-200'
+                                                            : 'bg-accent-100 text-slate-950 rounded-tr-sm border border-accent-300'
                                                     }`}
                                                 >
                                                     {/* Sender tag */}
                                                     <div className="flex items-center justify-between gap-2 text-xs font-bold">
-                                                        <span className={isUser ? 'text-sky-900' : 'text-emerald-950 font-black'}>
+                                                        <span className={isUser ? 'text-primary-900' : 'text-accent-950 font-black'}>
                                                             {isUser ? (bucket.member_name || bucket.member_phone || 'Worker') : 'Jentyx Assistant'}
                                                         </span>
                                                     </div>
@@ -452,8 +445,8 @@ export function TicketDrawer({
                                     /* Fallback when conversation_history is not structured */
                                     <div className="space-y-3">
                                         <div className="flex flex-col items-start">
-                                            <div className="max-w-[88%] rounded-2xl rounded-tl-xs px-4 py-2.5 shadow-xs bg-white text-slate-950 border border-slate-300 space-y-1.5">
-                                                <div className="flex items-center justify-between gap-2 text-xs font-bold text-sky-900">
+                                            <div className="max-w-[88%] rounded-2xl rounded-tl-sm px-4 py-2.5 shadow-sm bg-white text-slate-950 border border-primary-200 space-y-1.5">
+                                                <div className="flex items-center justify-between gap-2 text-xs font-bold text-primary-900">
                                                     <span>{bucket.member_name || bucket.member_phone || 'Worker'}</span>
                                                 </div>
 
@@ -497,8 +490,8 @@ export function TicketDrawer({
 
                                         {bucket.summary && (
                                             <div className="flex flex-col items-end">
-                                                <div className="max-w-[88%] rounded-2xl rounded-tr-xs px-4 py-2.5 shadow-xs bg-[#DCF8C6] text-slate-950 border border-emerald-300 space-y-1">
-                                                    <div className="text-xs text-emerald-950 font-black">
+                                                <div className="max-w-[88%] rounded-2xl rounded-tr-sm px-4 py-2.5 shadow-sm bg-accent-100 text-slate-950 border border-accent-300 space-y-1">
+                                                    <div className="text-xs text-accent-950 font-black">
                                                         Jentyx Confirmation
                                                     </div>
                                                     <p className="text-sm leading-relaxed font-normal text-slate-950">
