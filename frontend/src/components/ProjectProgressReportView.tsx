@@ -399,7 +399,7 @@ ${workerLines}`;
             {/* Print-Only Document Cover Header */}
             <div className="hidden print:flex justify-between items-start border-b-2 border-slate-900 pb-3 mb-2">
                 <div className="flex items-center gap-2.5">
-                    <img src="/logo.png" alt="Jentyx" className="h-8 w-auto object-contain" />
+                    <img src="/logo.jpg" alt="Jentyx" className="h-8 w-auto object-contain" />
                     <div>
                         <div className="text-base font-black text-slate-950 tracking-tight leading-tight">Jentyx Work</div>
                         <div className="text-xs text-slate-600 font-semibold">{nodeName ? `${nodeName} • ` : ''}Executive Progress Report</div>

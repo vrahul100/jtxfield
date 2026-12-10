@@ -1,15 +1,17 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
-import { LogOut, Zap, Building, DollarSign, Menu } from 'lucide-react';
+import { LogOut, Zap, Building, DollarSign, Menu, MessageSquare } from 'lucide-react';
 
 interface HeaderProps {
     onToggleMenu?: () => void;
     menuOpen?: boolean;
+    onToggleChat?: () => void;
+    chatOpen?: boolean;
     showBilling?: boolean;
 }
 
-export function Header({ onToggleMenu, menuOpen, showBilling = true }: HeaderProps) {
+export function Header({ onToggleMenu, menuOpen, onToggleChat, chatOpen, showBilling = true }: HeaderProps) {
     const { user, logout } = useAuth();
     const [weeklyBillable, setWeeklyBillable] = useState<number | null>(null);
 
@@ -52,8 +54,8 @@ export function Header({ onToggleMenu, menuOpen, showBilling = true }: HeaderPro
                     >
                         <Menu className="w-5 h-5" />
                     </button>
-                    <div className="w-12 h-12 rounded-lg flex items-center justify-center">
-                        <img src="/logo.png" alt="" className="w-16 h-16 object-contain" />
+                    <div className="w-40 h-40 rounded-lg flex items-center justify-center">
+                        <img src="/logo.jpg" alt="" className="object-contain" />
                     </div>
                     <div className="hidden sm:flex items-baseline gap-1.5">
                         <h1 className="text-lg font-bold text-slate-900 tracking-tight">Jentyx</h1>
@@ -71,6 +73,23 @@ export function Header({ onToggleMenu, menuOpen, showBilling = true }: HeaderPro
                                 <span>{weeklyBillable.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                 <span className="text-[10px] text-emerald-600 font-medium ml-0.5 hidden md:inline">This Week</span>
                             </div>
+                        )}
+                        {/* AI Dispatcher side chat toggle */}
+                        {onToggleChat && (
+                            <button
+                                type="button"
+                                onClick={onToggleChat}
+                                aria-expanded={chatOpen}
+                                className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors ${
+                                    chatOpen
+                                        ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
+                                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-sky-50 hover:text-sky-700 hover:border-sky-200'
+                                }`}
+                                title="Toggle AI Dispatcher chat"
+                            >
+                                <MessageSquare className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">AI Dispatcher</span>
+                            </button>
                         )}
                         {/* User info */}
                         <div className="text-right hidden md:block">

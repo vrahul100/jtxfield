@@ -5,7 +5,7 @@ import { isHarnessNodeEnabled } from '../harness/rollout.js'
 import { routeWithJev } from '../harness/routing.js'
 import { gateSystem0, type OpenTicket, type RosterMember } from '../harness/system0.js'
 import { recordTurnCommitment } from '../harness/turnLog.js'
-import type { InboundReceipt } from '../harness/types.js'
+import type { InboundReceipt, SourceRef, Tenant } from '../harness/types.js'
 import { lifecycleFromStatus } from '../services/ticketLifecycle.js'
 import { zonedDayBounds } from '../services/foremanAgent/time.js'
 import { Context } from 'hono'
@@ -290,165 +290,23 @@ Your message has been saved. An admin will add you to your project soon!`;
   // Matched domain actions continue into foreman/crew executors below.
   let jevWorkLogVerified: boolean | undefined;
   if (intentText && !hasMedia && !replyToProviderId) {
-    const [nodeRow] = await sql<{ timezone: string | null }[]>`
-      SELECT timezone FROM nodes WHERE id = ${member.company_id}
-    `;
-    const dayBounds = zonedDayBounds(nodeRow?.timezone || 'UTC', new Date(turnAt));
-    const [rosterRows, bucketRows, projectRows, session] = await Promise.all([
-      sql<{
-        id: number;
-        full_name: string | null;
-        member_kind: string | null;
-        language_preference: string | null;
-        assigned_project_id: number | null;
-      }[]>`
-        SELECT id, full_name, member_kind, language_preference, assigned_project_id
-        FROM members
-        WHERE company_id = ${member.company_id} AND status = 'active'
-      `,
-      sql<{
-        id: number;
-        member_id: number;
-        project_id: number | null;
-        summary: string | null;
-        hours: string | number | null;
-        lifecycle_state: string | null;
-        status: string | null;
-        updated_at: Date | string | null;
-      }[]>`
-        SELECT id, member_id, project_id, summary, hours, lifecycle_state, status, updated_at
-        FROM buckets
-        WHERE node_id = ${member.company_id}
-          AND created_at >= ${dayBounds.start}
-          AND created_at < ${dayBounds.end}
-          AND (lifecycle_state IS NULL OR lifecycle_state <> 'SEALED')
-        ORDER BY id DESC
-        LIMIT 20
-      `,
-      sql<{ id: number; name: string }[]>`
-        SELECT id, name
-        FROM projects
-        WHERE node_id = ${member.company_id} AND is_active = true AND NOT is_inbox
-        ORDER BY id
-      `,
-      storage.getSession({ ...tenant, memberId: member.id, sessionDate: dayBounds.label }),
-    ]);
-    const roster: RosterMember[] = rosterRows.map(row => ({
-      id: row.id,
-      name: row.full_name || `Member #${row.id}`,
-      role: rosterRole(row.member_kind),
-      language: row.language_preference === 'es' ? 'es' : 'en',
-      scopeRefs: projectRows.some(project => project.id === row.assigned_project_id) ? [String(row.assigned_project_id)] : [],
-    }));
-    const openTickets: OpenTicket[] = bucketRows.map(row => ({
-      id: row.id,
-      ownerId: row.member_id,
-      scopeKind: 'project',
-      scopeRef: row.project_id ? String(row.project_id) : '0',
-      summary: row.summary || '',
-      hours: row.hours !== null && row.hours !== undefined ? Number(row.hours) : null,
-      lifecycleState: (row.lifecycle_state as OpenTicket['lifecycleState']) ?? lifecycleFromStatus(row.status) ?? 'ACTIVE_TODAY',
-      revision: 1,
-      updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : turnAt,
-    }));
-    const scopes = projectRows.map(row => ({
-      scopeKind: 'project' as const,
-      scopeRef: String(row.id),
-      name: row.name,
-    }));
-    const actor = roster.find(row => row.id === member.id) ?? {
-      id: member.id,
-      name: member.full_name || `Member #${member.id}`,
-      role: rosterRole(member.member_kind),
-      language: getLang(member) === 'es' ? 'es' as const : 'en' as const,
-      scopeRefs: [],
-    };
-    const routingReceipt: InboundReceipt = {
-      ...tenant,
-      version: 1,
+    const preRoute = await evaluateSystem0AndJev({
+      sql,
+      storage,
+      tenant,
       source,
-      actorId: member.id,
-      receivedAt: turnAt,
-      text: intentText,
-      mediaRefs: [],
-    };
-    const routingContext = { actor, language: actor.language, roster, openTickets, scopes, session };
-    const system0 = gateSystem0(routingReceipt, routingContext);
-    if (system0.kind === 'terminal') {
-      await recordTurnCommitment(storage, {
-        ...tenant,
-        version: 1,
-        source,
-        actorId: member.id,
-        decidedBy: 'system_0',
-        command: system0.outcome.command ?? null,
-        status: system0.outcome.status,
-        reply: system0.reply,
-        effectKeys: [],
-        createdAt: turnAt,
-      });
-      if (messageSid) {
-        await storage.completeReceipt(tenant, source, system0.reply);
-      }
+      member,
+      intentText,
+      turnAt,
+      completeReceipt: Boolean(messageSid),
+    });
+    jevWorkLogVerified = preRoute.jevWorkLogVerified;
+    if (preRoute.terminalReply) {
       return c.text(
-        `<Response><Message>${escapeXml(system0.reply)}</Message></Response>`,
+        `<Response><Message>${escapeXml(preRoute.terminalReply)}</Message></Response>`,
         200,
         { 'Content-Type': 'text/xml' },
       );
-    }
-
-    // System 1 (Jev via OpenRouter): runs only on unresolved turns when OPENROUTER_API_KEY is configured.
-    if (!system0.outcome.handled) {
-      const jevClient = getOpenRouterJevClientFromEnv();
-      if (jevClient) {
-        const jevOutcome = await routeWithJev(routingReceipt, routingContext, jevClient);
-        if (jevOutcome.decidedBy === 'jev_system_1') {
-          console.log(
-            `[JEV] status=${jevOutcome.status} selected=${jevOutcome.jevScores?.selected ?? 'none'} conf=${jevOutcome.jevScores?.confidence ?? 0} workLogNoul=${jevOutcome.jevScores?.isWorkLogReportNoul ?? 'n/a'} model=${jevOutcome.jevScores?.modelRevision ?? ''}`,
-          );
-          if (typeof jevOutcome.jevScores?.isWorkLogReportNoul === 'number') {
-            jevWorkLogVerified = jevOutcome.jevScores.isWorkLogReportNoul >= 0.6;
-          } else if (jevOutcome.status === 'matched' && jevOutcome.matchedCandidate?.workflow.template === 'work_log') {
-            jevWorkLogVerified = true;
-          } else if (jevOutcome.status === 'unresolved') {
-            jevWorkLogVerified = false;
-          }
-        }
-
-        const terminalReply =
-          jevOutcome.status === 'refused' && jevOutcome.refusal?.message
-            ? jevOutcome.refusal.message
-            : (jevOutcome.status === 'clarify'
-                && jevOutcome.promptText
-                && (!isForemanMember(member)
-                  || jevOutcome.promptKey === 'clarify_recipient'
-                  || jevOutcome.promptKey === 'clarify_compound_intent'))
-              ? jevOutcome.promptText
-              : null;
-
-        if (terminalReply) {
-          await recordTurnCommitment(storage, {
-            ...tenant,
-            version: 1,
-            source,
-            actorId: member.id,
-            decidedBy: jevOutcome.decidedBy,
-            command: jevOutcome.command ?? null,
-            status: jevOutcome.status,
-            reply: terminalReply,
-            effectKeys: [],
-            createdAt: turnAt,
-          });
-          if (messageSid) {
-            await storage.completeReceipt(tenant, source, terminalReply);
-          }
-          return c.text(
-            `<Response><Message>${escapeXml(terminalReply)}</Message></Response>`,
-            200,
-            { 'Content-Type': 'text/xml' },
-          );
-        }
-      }
     }
   }
 
@@ -514,7 +372,7 @@ Your message has been saved. An admin will add you to your project soon!`;
   return c.text(`<Response><Message>${escapeXml(greeting)}</Message></Response>`, 200, { 'Content-Type': 'text/xml' });
 };
 
-function greetingReply(text: string): string {
+export function greetingReply(text: string): string {
   const trimmed = text.toLowerCase().trim();
   const esPatterns = ['hola', 'buenos dias', 'buenas tardes', 'buenas noches', 'gracias', 'como estas', 'que tal', 'adios', 'nos vemos', 'prueba', 'ola'];
   const isSpanish = esPatterns.some(p => trimmed === p || trimmed.startsWith(p));
@@ -592,7 +450,7 @@ const NUM_ONES: Record<string, number> = {
 const NUM_TENS: Record<string, number> = {
   twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
 };
-function wordsToDigits(text: string): string {
+export function wordsToDigits(text: string): string {
   return text
     // "twenty two" → 22 (tens optionally followed by ones)
     .replace(
@@ -604,4 +462,185 @@ function wordsToDigits(text: string): string {
       /\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)\b/gi,
       (_m, w: string) => String(NUM_ONES[w.toLowerCase()]),
     );
+}
+
+export interface System0AndJevResult {
+  terminalReply: string | null;
+  decidedBy?: 'system_0' | 'jev_system_1';
+  jevWorkLogVerified?: boolean;
+}
+
+/**
+ * Run deterministic System 0 + optional Jev System 1 routing for a text turn.
+ * Shared across Twilio `/twhook` and in-app `/api/dispatcher/chat` (`web_chat`).
+ */
+export async function evaluateSystem0AndJev(input: {
+  sql: Sql;
+  storage: PostgresHarnessStorage;
+  tenant: Tenant;
+  source: SourceRef;
+  member: Member;
+  intentText: string;
+  turnAt: string;
+  completeReceipt?: boolean;
+}): Promise<System0AndJevResult> {
+  const { sql, storage, tenant, source, member, intentText, turnAt } = input;
+  const shouldComplete = input.completeReceipt !== false;
+
+  const [nodeRow] = await sql<{ timezone: string | null }[]>`
+    SELECT timezone FROM nodes WHERE id = ${member.company_id}
+  `;
+  const dayBounds = zonedDayBounds(nodeRow?.timezone || 'UTC', new Date(turnAt));
+  const [rosterRows, bucketRows, projectRows, session] = await Promise.all([
+    sql<{
+      id: number;
+      full_name: string | null;
+      member_kind: string | null;
+      language_preference: string | null;
+      assigned_project_id: number | null;
+    }[]>`
+      SELECT id, full_name, member_kind, language_preference, assigned_project_id
+      FROM members
+      WHERE company_id = ${member.company_id} AND status = 'active'
+    `,
+    sql<{
+      id: number;
+      member_id: number;
+      project_id: number | null;
+      summary: string | null;
+      hours: string | number | null;
+      lifecycle_state: string | null;
+      status: string | null;
+      updated_at: Date | string | null;
+    }[]>`
+      SELECT id, member_id, project_id, summary, hours, lifecycle_state, status, updated_at
+      FROM buckets
+      WHERE node_id = ${member.company_id}
+        AND created_at >= ${dayBounds.start}
+        AND created_at < ${dayBounds.end}
+        AND (lifecycle_state IS NULL OR lifecycle_state <> 'SEALED')
+      ORDER BY id DESC
+      LIMIT 20
+    `,
+    sql<{ id: number; name: string }[]>`
+      SELECT id, name
+      FROM projects
+      WHERE node_id = ${member.company_id} AND is_active = true AND NOT is_inbox
+      ORDER BY id
+    `,
+    storage.getSession({ ...tenant, memberId: member.id, sessionDate: dayBounds.label }),
+  ]);
+
+  const roster: RosterMember[] = rosterRows.map(row => ({
+    id: row.id,
+    name: row.full_name || `Member #${row.id}`,
+    role: rosterRole(row.member_kind),
+    language: row.language_preference === 'es' ? 'es' : 'en',
+    scopeRefs: projectRows.some(project => project.id === row.assigned_project_id) ? [String(row.assigned_project_id)] : [],
+  }));
+  const openTickets: OpenTicket[] = bucketRows.map(row => ({
+    id: row.id,
+    ownerId: row.member_id,
+    scopeKind: 'project',
+    scopeRef: row.project_id ? String(row.project_id) : '0',
+    summary: row.summary || '',
+    hours: row.hours !== null && row.hours !== undefined ? Number(row.hours) : null,
+    lifecycleState: (row.lifecycle_state as OpenTicket['lifecycleState']) ?? lifecycleFromStatus(row.status) ?? 'ACTIVE_TODAY',
+    revision: 1,
+    updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : turnAt,
+  }));
+  const scopes = projectRows.map(row => ({
+    scopeKind: 'project' as const,
+    scopeRef: String(row.id),
+    name: row.name,
+  }));
+  const actor = roster.find(row => row.id === member.id) ?? {
+    id: member.id,
+    name: member.full_name || `Member #${member.id}`,
+    role: rosterRole(member.member_kind),
+    language: getLang(member) === 'es' ? 'es' as const : 'en' as const,
+    scopeRefs: [],
+  };
+  const routingReceipt: InboundReceipt = {
+    ...tenant,
+    version: 1,
+    source,
+    actorId: member.id,
+    receivedAt: turnAt,
+    text: intentText,
+    mediaRefs: [],
+  };
+  const routingContext = { actor, language: actor.language, roster, openTickets, scopes, session };
+  const system0 = gateSystem0(routingReceipt, routingContext);
+
+  if (system0.kind === 'terminal') {
+    await recordTurnCommitment(storage, {
+      ...tenant,
+      version: 1,
+      source,
+      actorId: member.id,
+      decidedBy: 'system_0',
+      command: system0.outcome.command ?? null,
+      status: system0.outcome.status,
+      reply: system0.reply,
+      effectKeys: [],
+      createdAt: turnAt,
+    });
+    if (shouldComplete) {
+      await storage.completeReceipt(tenant, source, system0.reply);
+    }
+    return { terminalReply: system0.reply, decidedBy: 'system_0' };
+  }
+
+  let jevWorkLogVerified: boolean | undefined;
+  if (!system0.outcome.handled) {
+    const jevClient = getOpenRouterJevClientFromEnv();
+    if (jevClient) {
+      const jevOutcome = await routeWithJev(routingReceipt, routingContext, jevClient);
+      if (jevOutcome.decidedBy === 'jev_system_1') {
+        console.log(
+          `[JEV] status=${jevOutcome.status} selected=${jevOutcome.jevScores?.selected ?? 'none'} conf=${jevOutcome.jevScores?.confidence ?? 0} workLogNoul=${jevOutcome.jevScores?.isWorkLogReportNoul ?? 'n/a'} model=${jevOutcome.jevScores?.modelRevision ?? ''}`,
+        );
+        if (typeof jevOutcome.jevScores?.isWorkLogReportNoul === 'number') {
+          jevWorkLogVerified = jevOutcome.jevScores.isWorkLogReportNoul >= 0.6;
+        } else if (jevOutcome.status === 'matched' && jevOutcome.matchedCandidate?.workflow.template === 'work_log') {
+          jevWorkLogVerified = true;
+        } else if (jevOutcome.status === 'unresolved') {
+          jevWorkLogVerified = false;
+        }
+      }
+
+      const terminalReply =
+        jevOutcome.status === 'refused' && jevOutcome.refusal?.message
+          ? jevOutcome.refusal.message
+          : (jevOutcome.status === 'clarify'
+              && jevOutcome.promptText
+              && (!isForemanMember(member)
+                || jevOutcome.promptKey === 'clarify_recipient'
+                || jevOutcome.promptKey === 'clarify_compound_intent'))
+            ? jevOutcome.promptText
+            : null;
+
+      if (terminalReply) {
+        await recordTurnCommitment(storage, {
+          ...tenant,
+          version: 1,
+          source,
+          actorId: member.id,
+          decidedBy: jevOutcome.decidedBy,
+          command: jevOutcome.command ?? null,
+          status: jevOutcome.status,
+          reply: terminalReply,
+          effectKeys: [],
+          createdAt: turnAt,
+        });
+        if (shouldComplete) {
+          await storage.completeReceipt(tenant, source, terminalReply);
+        }
+        return { terminalReply, decidedBy: 'jev_system_1', jevWorkLogVerified };
+      }
+    }
+  }
+
+  return { terminalReply: null, jevWorkLogVerified };
 }

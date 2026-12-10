@@ -1,5 +1,6 @@
 import { getProjectCoordination } from './controllers/projectCoordination.js'
 import { getCrewOverview } from './controllers/crewOverview.js'
+import { getDispatcherMessages, postDispatcherChat } from './controllers/dispatcherChat.js'
 import { initHarnessScheduler, runHarnessTickFromSql } from './harness/runtime.js'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
@@ -72,6 +73,8 @@ export const createApp = (sql: Sql) => {
     app.put('/api/worklog/:id', requireOM(sql), (c) => updateBucket(c, sql))
 
     // 4. MEMBERS API (OM & SU)
+    app.get('/api/dispatcher/messages', requireOM(sql), (c) => getDispatcherMessages(c, sql))
+    app.post('/api/dispatcher/chat', requireOM(sql), (c) => postDispatcherChat(c, sql))
     app.get('/api/crew/overview', requireOM(sql), (c) => getCrewOverview(c, sql))
     app.get('/api/members', requireOM(sql), (c) => getMembers(c, sql))
     app.post('/api/members/:id/approve', requireOM(sql), (c) => approveMember(c, sql))

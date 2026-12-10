@@ -1,6 +1,6 @@
-# Jentyx Field — Supabase Setup Guide
+# Jentyx Work — Supabase Setup Guide
 
-Step-by-step guide to provisioning a fresh Supabase project for Jentyx Field (canonical `db/migrations/` schema — no Edge Functions or legacy `drizzle/` scripts required).
+Step-by-step guide to provisioning a fresh Supabase project for Jentyx Work (canonical `db/migrations/` schema — no Edge Functions or legacy `drizzle/` scripts required).
 
 ---
 

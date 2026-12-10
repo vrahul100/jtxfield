@@ -31,7 +31,7 @@ export function Login() {
                 {/* Logo */}
                 <div className="flex justify-center mb-8">
                     <div className="w-48 h-48 bg-primary-600 rounded-xl flex items-center justify-center">
-                        <img src="/logo.png" alt="" />
+                        <img src="/logo.jpg" alt="" />
                     </div>
                 </div>
 

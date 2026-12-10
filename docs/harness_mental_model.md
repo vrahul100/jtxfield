@@ -1,6 +1,6 @@
 # Coordination Harness — Mental Model
 
-> **One-sentence model:** The harness is a durable **Inbound → Evidence → Reconcile → Policy-Gated Outbox** loop built for Construction (`construction`) and adjacent field-crew verticals (`restoration`, `property_maintenance`), driven by two entry points: an inbound webhook (`/twhook`) and a 5-minute heartbeat (`/api/internal/harness/tick`).
+> **One-sentence model:** The harness is a durable **Inbound → Evidence → Reconcile → Policy-Gated Outbox** loop built for Construction (`construction`) and adjacent field-crew verticals (`restoration`, `property_maintenance`), driven by inbound turns (from Twilio `/twhook` or the in-app **AI Dispatcher** `web_chat` bar, bypassing Twilio) and a 5-minute heartbeat (`/api/internal/harness/tick`).
 
 ---
 
@@ -26,8 +26,8 @@ The entire runtime is **two loops** communicating only through Postgres:
 
 ```mermaid
 flowchart TD
-    subgraph A["Loop A: Inbound Turn (POST /twhook)"]
-        TW["Twilio WhatsApp / SMS"] --> GATE["Rollout Gate (HARNESS_NODE_IDS)"]
+    subgraph A["Loop A: Inbound Turn (POST /twhook or web_chat)"]
+        TW["Twilio WhatsApp / SMS or Web Chat Bar (no Twilio)"] --> GATE["Rollout Gate (HARNESS_NODE_IDS)"]
         GATE --> REC["1. Record Receipt BEFORE Whisper<br/>(duplicate SID -> return saved ack)"]
         REC --> VOICE["Voice note? Transcribe audio"]
         VOICE --> SYS0["2. System 0 Gate (system0.ts)<br/>Hydrates openTickets + ActorSession<br/>Refuses foreign payroll edits, clarifies ambiguity"]

@@ -2534,6 +2534,7 @@ export interface CrewWebhookTurn {
     imageUrls?: string[];
     audioUrls?: string[];
     source?: 'whatsapp' | 'sms';
+    sourceProvider?: SourceRef['provider'];
     accountId?: string;
     messageSid?: string | null;
     replyToProviderId?: string;
@@ -2597,7 +2598,7 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
             audioRefs: audioUrls,
             messageSid: input.messageSid,
             source: input.messageSid
-                ? { provider: 'twilio', accountId: input.accountId ?? `node-${nodeId}`, eventId: input.messageSid }
+                ? { provider: input.sourceProvider ?? 'twilio', accountId: input.accountId ?? `node-${nodeId}`, eventId: input.messageSid }
                 : undefined,
             replyToProviderId: input.replyToProviderId,
             correlationKey: input.correlationKey,
@@ -2635,7 +2636,7 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
 
     const tenant: Tenant = { nodeId, packId: 'construction' };
     const source: SourceRef = {
-        provider: 'twilio',
+        provider: input.sourceProvider ?? 'twilio',
         accountId: input.accountId ?? `node-${nodeId}`,
         eventId: input.messageSid,
     };

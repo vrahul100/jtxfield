@@ -1,9 +1,9 @@
-# Jentyx Field & Operations: Unified Coordination Harness
+# Jentyx Work — AI Dispatcher (Unified Coordination Harness)
 
 **Status:** Canonical design for the coordination harness. Use this document for
 architecture and workflow behavior.\
 **Mental Model:** [Coordination Harness Mental Model](./harness_mental_model.md)\
-**Initial Vertical:** Construction (`foreman` + `crew` — **Foreman Sidekick / Project Helper**)\
+**Initial Vertical:** Construction (`foreman` + `crew` — **AI Dispatcher**)\
 **Next Adjacent Verticals:** Restoration & Insurance Cleanup (`restoration`), Property Maintenance & Commercial Facilities (`property_maintenance`), Solar / Roofing / HVAC Field Installers
 
 ---
@@ -125,6 +125,32 @@ accepted changes and pending manager questions separately and allow resolution
 through the same policy-checked command used for a WhatsApp reply. Viewing the
 page, refreshing it or resolving a plan conflict generates zero crew
 announcements.
+
+### Web Chat Bar (In-App AI Dispatcher Surface)
+
+Users are never forced onto either WhatsApp or the web app—each person uses the
+surface that is easiest in the moment. Foremen and managers working in **Jentyx
+Work** can interact with the **AI Dispatcher** through a collapsible side chat bar
+without switching to WhatsApp.
+
+- **Same harness, zero Twilio routing:** Messages sent from the side chat bar
+  hit an authenticated app endpoint (e.g., `POST /api/dispatcher/chat` and
+  `GET /api/dispatcher/messages`) and enter the same harness pipeline
+  (`System 0` → pack/foreman/concierge handlers → atomic commits →
+  `turn_commitments`) with `provider = 'web_chat'` and `channel = 'web_chat'`.
+- **Direct persistence & rendering (`$0` Twilio spend):** Inbound web chat
+  messages and AI Dispatcher replies back to that user are persisted in Postgres
+  and rendered directly in the chat bar—**never** routed through Twilio and
+  unconstrained by the WhatsApp 24-hour session window.
+- **Cross-party outreach still uses the recipient's channel:** When a foreman
+  asks the AI Dispatcher in the web chat bar to contact a crew member (e.g.,
+  asking Carlos a question or relaying a blocker decision), only that outbound
+  crew ping enters the normal policy-gated outbox on the recipient's preferred
+  channel (`whatsapp` or `sms`).
+- **Shared session continuity:** `web_chat` shares `actor_sessions`,
+  `coordination_goals`, and `turn_commitments` with WhatsApp so a foreman can
+  start a conversation in the field on WhatsApp and continue it seamlessly in
+  the web chat bar.
 
 ### From a foreman’s priorities to a project watchlist
 
@@ -486,7 +512,7 @@ export type SendResult =
   | { status: "unknown" };
 
 export interface ChannelAdapter {
-  channel: "whatsapp" | "sms" | "slack";
+  channel: "whatsapp" | "sms" | "web_chat" | "slack";
   evaluateTransportPolicy(recipient: Participant, now: Date): PolicyVerdict;
   sendFreeform(to: string, body: string): Promise<SendResult>;
   sendTemplate?(

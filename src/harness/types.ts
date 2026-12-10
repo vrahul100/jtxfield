@@ -12,7 +12,7 @@ export interface CoordinationScope extends Scope {
     coordinatorId: number;
 }
 export interface SourceRef {
-    provider: 'twilio' | 'harness';
+    provider: 'twilio' | 'harness' | 'web_chat';
     accountId: string;
     eventId: string;
 }

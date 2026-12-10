@@ -1,6 +1,6 @@
-# Jentyx Field — Unified Coordination & Ambient Concierge Harness
+# Jentyx Work — AI Dispatcher & Field Operations
 
-Zero-app field coordination and worklog platform for construction crews, foremen, and office managers. Crew members and foremen text one WhatsApp/SMS thread; the **Coordination Harness & Ambient Concierge** captures work logs, reconciles project goals, mediates blockers, and batches receipts/digests within quiet hours and messaging caps — backed by a React manager web dashboard.
+Zero-app field coordination and worklog platform for construction crews, foremen, and office managers. Crew members and foremen use whichever surface fits best—WhatsApp/SMS in the field or the **AI Dispatcher** side chat bar in the Jentyx Work web app (without routing web chat through Twilio). The **AI Dispatcher** (coordination harness & ambient concierge) captures work logs, reconciles project goals, mediates blockers, and batches receipts/digests within quiet hours and messaging caps.
 
 ## Documentation
 
@@ -92,9 +92,9 @@ npm run dev --prefix frontend
 
 ### Add a worker from WhatsApp
 
-An active foreman can share one WhatsApp contact card or text `Add Juan Perez +12025550123 to Westside`. In Spanish, use `Agrega Juan Pérez +12025550123 a Westside`. When there's more than one possible job, Sidekick asks for `Job: Westside` or `Obra: Westside`. The follow-up expires after 30 minutes.
+An active foreman can share one WhatsApp contact card or text `Add Juan Perez +12025550123 to Westside`. In Spanish, use `Agrega Juan Pérez +12025550123 a Westside`. When there's more than one possible job, the AI Dispatcher asks for `Job: Westside` or `Obra: Westside`. The follow-up expires after 30 minutes.
 
-The worker can text Sidekick as soon as the foreman gets confirmation. The assignment supplies a default job for their work logs. Scheduled missing-hours reminders pause after seven days without an inbound message and resume eligibility when the worker texts again.
+The worker can text the AI Dispatcher as soon as the foreman gets confirmation. The assignment supplies a default job for their work logs. Scheduled missing-hours reminders pause after seven days without an inbound message and resume eligibility when the worker texts again.
 
 ## Mode A Smoke Test (No Twilio)
 
@@ -114,7 +114,7 @@ tick
 
 Two loops communicating solely through PostgreSQL:
 
-1. **Inbound Loop (`POST /twhook`):** Deduplicates Twilio `MessageSid` in `inbound_receipts` → runs deterministic **System 0** guardrails (refuses foreign payroll edits, handles `#id` edits, `UNDO`, snooze) → dispatches to the Construction pack (`CrewCoordinator` or `foremanAgent` + `blocker_mediation`) → commits tickets/timesheets/`evidence_events` atomically → silently reconciles active goals (`daily_goals`) and enqueues `outbound_intents`.
+1. **Inbound Loop (`POST /twhook` or in-app `web_chat`):** Deduplicates Twilio `MessageSid` in `inbound_receipts` (or accepts authenticated in-app web chat turns directly without Twilio) → runs deterministic **System 0** guardrails (refuses foreign payroll edits, handles `#id` edits, `UNDO`, snooze) → dispatches to the Construction pack (`CrewCoordinator` or `foremanAgent` + `blocker_mediation`) → commits tickets/timesheets/`evidence_events` atomically → silently reconciles active goals (`daily_goals`) and enqueues `outbound_intents`.
 2. **Heartbeat Loop (`GET/POST /api/internal/harness/tick`, every 5 min via Vercel Cron):** Drains async media/vision jobs (`media_jobs`) → runs `ConciergeProcess` scrubs (`daily_goals`, `timesheet_hygiene` 4:30 PM worker receipt) → claims due `outbound_intents` with `FOR UPDATE SKIP LOCKED` → rechecks policy (quiet hours `18:00–06:29`, stale revisions, satisfied evidence, caps, 24h window) → dispatches via Twilio with signed delivery status callbacks (`POST /api/webhooks/twilio/status`) → emits afternoon portfolio digests.
 
 ### Tech Stack
