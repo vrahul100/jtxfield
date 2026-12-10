@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Bot, Loader2, MessageSquare, RefreshCw, Send, X } from 'lucide-react';
+import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
+
+interface CompanySummary {
+    id: number;
+    name: string;
+}
 
 interface ForemanSummary {
     id: number;
     nodeId: number;
+    companyName?: string;
     name: string;
     language: 'en' | 'es';
 }
@@ -20,6 +27,8 @@ interface DispatcherMessage {
 }
 
 interface MessagesResponse {
+    company: CompanySummary | null;
+    companies: CompanySummary[];
     foreman: ForemanSummary | null;
     foremen: ForemanSummary[];
     messages: DispatcherMessage[];
@@ -56,7 +65,11 @@ function formatTime(iso: string): string {
 }
 
 export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
+    const { user } = useAuth();
     const { toast } = useToast();
+    const [company, setCompany] = useState<CompanySummary | null>(null);
+    const [companies, setCompanies] = useState<CompanySummary[]>([]);
+    const [selectedCompanyId, setSelectedCompanyId] = useState<number | null>(null);
     const [foreman, setForeman] = useState<ForemanSummary | null>(null);
     const [foremen, setForemen] = useState<ForemanSummary[]>([]);
     const [selectedMemberId, setSelectedMemberId] = useState<number | null>(null);
@@ -66,16 +79,42 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
     const [draft, setDraft] = useState('');
     const bottomRef = useRef<HTMLDivElement | null>(null);
 
-    const loadMessages = useCallback(async (memberIdOverride?: number | null, signal?: AbortSignal) => {
+    // Clear all conversation state when the signed-in user or company changes.
+    useEffect(() => {
+        setCompany(null);
+        setCompanies([]);
+        setSelectedCompanyId(null);
+        setForeman(null);
+        setForemen([]);
+        setSelectedMemberId(null);
+        setMessages([]);
+    }, [user?.id, user?.nodeId, user?.role]);
+
+    const loadMessages = useCallback(async (
+        companyIdOverride?: number | null,
+        memberIdOverride?: number | null,
+        signal?: AbortSignal,
+    ) => {
+        if (!user) return;
         setLoading(true);
         try {
-            const targetId = memberIdOverride ?? selectedMemberId;
-            const query = targetId ? `?memberId=${targetId}` : '';
-            const data = await api<MessagesResponse>(`/api/dispatcher/messages${query}`, { signal });
+            const params = new URLSearchParams();
+            const targetCompanyId = user.role === 'SU' ? (companyIdOverride ?? selectedCompanyId) : null;
+            const targetMemberId = memberIdOverride ?? selectedMemberId;
+            if (targetCompanyId !== null) params.set('nodeId', String(targetCompanyId));
+            if (targetMemberId !== null) params.set('memberId', String(targetMemberId));
+            const qs = params.toString();
+            const data = await api<MessagesResponse>(`/api/dispatcher/messages${qs ? `?${qs}` : ''}`, { signal });
             if (signal?.aborted) return;
+
+            setCompany(data.company);
+            setCompanies(data.companies);
             setForeman(data.foreman);
             setForemen(data.foremen);
-            if (data.foreman && selectedMemberId === null) {
+            if (data.company && selectedCompanyId === null) {
+                setSelectedCompanyId(data.company.id);
+            }
+            if (data.foreman && (selectedMemberId === null || !data.foremen.some(f => f.id === selectedMemberId))) {
                 setSelectedMemberId(data.foreman.id);
             }
             setMessages(data.messages);
@@ -85,14 +124,14 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
         } finally {
             if (!signal?.aborted) setLoading(false);
         }
-    }, [selectedMemberId, toast]);
+    }, [user, selectedCompanyId, selectedMemberId, toast]);
 
     useEffect(() => {
-        if (!open) return;
+        if (!open || !user) return;
         const controller = new AbortController();
-        void loadMessages(selectedMemberId, controller.signal);
+        void loadMessages(selectedCompanyId, selectedMemberId, controller.signal);
         return () => controller.abort();
-    }, [open, selectedMemberId, loadMessages]);
+    }, [open, user, selectedCompanyId, selectedMemberId, loadMessages]);
 
     useEffect(() => {
         if (!open) return;
@@ -125,6 +164,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                 method: 'POST',
                 body: JSON.stringify({
                     text,
+                    nodeId: foreman.nodeId,
                     memberId: foreman.id,
                     clientMessageId,
                 }),
@@ -178,11 +218,38 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                             In-app · No Twilio
                         </span>
                     </div>
+                    {user?.role === 'SU' && companies.length > 1 ? (
+                        <select
+                            aria-label="Select company"
+                            value={selectedCompanyId ?? company?.id ?? ''}
+                            onChange={e => {
+                                const nextId = Number(e.target.value);
+                                setMessages([]);
+                                setForeman(null);
+                                setSelectedMemberId(null);
+                                setSelectedCompanyId(nextId);
+                            }}
+                            className="mt-1 mr-1.5 text-xs text-primary-950 bg-white border border-primary-200 rounded px-1.5 py-0.5 max-w-full"
+                        >
+                            {companies.map(c => (
+                                <option key={c.id} value={c.id}>
+                                    {c.name}
+                                </option>
+                            ))}
+                        </select>
+                    ) : company ? (
+                        <p className="text-[11px] font-medium text-primary-100 mt-0.5 truncate">
+                            {company.name}{foreman && foremen.length <= 1 ? ` · ${foreman.name}` : ''}
+                        </p>
+                    ) : null}
                     {foremen.length > 1 ? (
                         <select
                             aria-label="Select foreman thread"
                             value={selectedMemberId ?? foreman?.id ?? ''}
-                            onChange={e => setSelectedMemberId(Number(e.target.value))}
+                            onChange={e => {
+                                setMessages([]);
+                                setSelectedMemberId(Number(e.target.value));
+                            }}
                             className="mt-1 text-xs text-primary-950 bg-white border border-primary-200 rounded px-1.5 py-0.5 max-w-full"
                         >
                             {foremen.map(f => (
@@ -191,7 +258,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                                 </option>
                             ))}
                         </select>
-                    ) : foreman ? (
+                    ) : !company && foreman ? (
                         <p className="text-[11px] text-primary-100 mt-0.5 truncate">
                             Thread for {foreman.name} (synced with WhatsApp)
                         </p>
@@ -201,7 +268,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                 <div className="flex items-center gap-1 flex-shrink-0">
                     <button
                         type="button"
-                        onClick={() => void loadMessages(selectedMemberId)}
+                        onClick={() => void loadMessages(selectedCompanyId, selectedMemberId)}
                         disabled={loading}
                         className="p-1.5 text-white hover:bg-white/10 rounded-md transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-white disabled:opacity-50"
                         title="Refresh messages"

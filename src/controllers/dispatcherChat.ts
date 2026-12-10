@@ -14,6 +14,7 @@ import { evaluateSystem0AndJev, greetingReply, wordsToDigits } from './webhook.j
 interface ForemanMemberRow {
     id: number;
     company_id: number;
+    company_name: string | null;
     status: string;
     phone_number: string;
     full_name: string | null;
@@ -24,7 +25,13 @@ interface ForemanMemberRow {
     member_kind: string | null;
 }
 
+interface CompanySummary {
+    id: number;
+    name: string;
+}
+
 interface ReceiptHistoryRow {
+    node_id: number;
     provider: string;
     event_id: string;
     payload: InboundReceipt;
@@ -32,6 +39,7 @@ interface ReceiptHistoryRow {
 }
 
 interface OutboundHistoryRow {
+    node_id: number;
     effect_key: string;
     due_at: Date | string;
     payload: OutboundIntent;
@@ -50,32 +58,127 @@ function toForemanSummary(row: ForemanMemberRow) {
     return {
         id: row.id,
         nodeId: row.company_id,
+        companyName: row.company_name || `Company #${row.company_id}`,
         name: row.full_name || `Foreman #${row.id}`,
         language: getLang(row),
     };
 }
 
-async function listAllowedForemen(sql: Sql, user: User, nodeIdParam?: number | null): Promise<ForemanMemberRow[]> {
-    const scopedNodeId = user.role === 'OM' ? user.nodeId : (nodeIdParam ?? null);
-    if (user.role === 'OM' && !scopedNodeId) return [];
-
+async function queryActiveForemen(sql: Sql, companyId: number | null): Promise<ForemanMemberRow[]> {
     return sql<ForemanMemberRow[]>`
-        SELECT id, company_id, status, phone_number, full_name, domain,
-               language_preference, last_confirmed_project_id, project_confirmed_at, member_kind
-        FROM members
-        WHERE member_kind = 'foreman'
-          AND status = 'active'
-          ${scopedNodeId ? sql`AND company_id = ${scopedNodeId}` : sql``}
-        ORDER BY company_id, id
+        SELECT m.id, m.company_id, n.name AS company_name, m.status, m.phone_number, m.full_name, m.domain,
+               m.language_preference, m.last_confirmed_project_id, m.project_confirmed_at, m.member_kind
+        FROM members m
+        JOIN nodes n ON n.id = m.company_id
+        WHERE m.member_kind = 'foreman'
+          AND m.status = 'active'
+          ${companyId !== null ? sql`AND m.company_id = ${companyId}` : sql``}
+        ORDER BY m.company_id, m.id
     `;
 }
 
-function selectForeman(foremen: ForemanMemberRow[], requestedId?: number | null): ForemanMemberRow | null {
-    if (foremen.length === 0) return null;
-    if (requestedId && Number.isSafeInteger(requestedId)) {
-        return foremen.find(f => f.id === requestedId) ?? null;
+type ResolveCompanyResult =
+    | { ok: false; status: 403 | 404; error: string }
+    | {
+        ok: true;
+        company: CompanySummary | null;
+        companies: CompanySummary[];
+        foreman: ForemanMemberRow | null;
+        foremen: ForemanMemberRow[];
+    };
+
+async function resolveCompanyAndForeman(
+    sql: Sql,
+    user: User,
+    requestedNodeId: number | null,
+    requestedMemberId: number | null,
+): Promise<ResolveCompanyResult> {
+    if (user.role === 'OM') {
+        if (!user.nodeId) {
+            return { ok: false, status: 403, error: 'Forbidden: no company assigned' };
+        }
+        if (requestedNodeId !== null && requestedNodeId !== user.nodeId) {
+            return { ok: false, status: 403, error: 'Forbidden: cross-company access denied' };
+        }
+
+        const companyForemen = await queryActiveForemen(sql, user.nodeId);
+        let companyName = companyForemen[0]?.company_name ?? null;
+        if (!companyName) {
+            const [node] = await sql<{ id: number; name: string }[]>`
+                SELECT id, name FROM nodes WHERE id = ${user.nodeId}
+            `;
+            companyName = node?.name ?? `Company #${user.nodeId}`;
+        }
+        const company: CompanySummary = { id: user.nodeId, name: companyName };
+
+        let foreman: ForemanMemberRow | null = null;
+        if (requestedMemberId !== null) {
+            foreman = companyForemen.find(f => f.id === requestedMemberId) ?? null;
+            if (!foreman) {
+                return { ok: false, status: 403, error: 'Forbidden: foreman does not belong to your company' };
+            }
+        } else {
+            foreman = companyForemen[0] ?? null;
+        }
+
+        return {
+            ok: true,
+            company,
+            companies: [company],
+            foreman,
+            foremen: companyForemen,
+        };
     }
-    return foremen[0];
+
+    // Super User (SU): one active company at a time; never mix foremen from different companies.
+    const allForemen = await queryActiveForemen(sql, null);
+    const companyMap = new Map<number, CompanySummary>();
+    for (const row of allForemen) {
+        if (!companyMap.has(row.company_id)) {
+            companyMap.set(row.company_id, {
+                id: row.company_id,
+                name: row.company_name || `Company #${row.company_id}`,
+            });
+        }
+    }
+    const companies = [...companyMap.values()];
+
+    let activeCompanyId: number | null = requestedNodeId;
+    if (activeCompanyId === null) {
+        if (requestedMemberId !== null) {
+            const target = allForemen.find(f => f.id === requestedMemberId);
+            if (!target) {
+                return { ok: false, status: 404, error: 'Foreman not found' };
+            }
+            activeCompanyId = target.company_id;
+        } else {
+            activeCompanyId = companies[0]?.id ?? null;
+        }
+    }
+
+    if (activeCompanyId === null) {
+        return { ok: true, company: null, companies: [], foreman: null, foremen: [] };
+    }
+
+    const companyForemen = allForemen.filter(f => f.company_id === activeCompanyId);
+    let foreman: ForemanMemberRow | null = null;
+    if (requestedMemberId !== null) {
+        foreman = companyForemen.find(f => f.id === requestedMemberId) ?? null;
+        if (!foreman) {
+            return { ok: false, status: 403, error: 'Forbidden: foreman does not belong to selected company' };
+        }
+    } else {
+        foreman = companyForemen[0] ?? null;
+    }
+
+    const company = companyMap.get(activeCompanyId) ?? null;
+    return {
+        ok: true,
+        company,
+        companies,
+        foreman,
+        foremen: companyForemen,
+    };
 }
 
 function parseOptionalInt(raw: unknown): number | null {
@@ -86,20 +189,27 @@ function parseOptionalInt(raw: unknown): number | null {
 
 /**
  * GET /api/dispatcher/messages
- * Returns active foremen in the user's scope and chronological web + WhatsApp thread messages.
+ * Returns active foremen strictly within one company and chronological web + WhatsApp thread messages.
  */
 export async function getDispatcherMessages(c: Context, sql: Sql) {
+    c.header('Cache-Control', 'no-store');
     const user: User = c.get('user');
     const requestedMemberId = parseOptionalInt(c.req.query('memberId'));
     const requestedNodeId = parseOptionalInt(c.req.query('nodeId'));
     const rawLimit = Number(c.req.query('limit') ?? '40');
     const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 100) : 40;
 
-    const foremen = await listAllowedForemen(sql, user, requestedNodeId);
-    const foreman = selectForeman(foremen, requestedMemberId);
+    const resolved = await resolveCompanyAndForeman(sql, user, requestedNodeId, requestedMemberId);
+    if (!resolved.ok) {
+        return c.json({ error: resolved.error }, resolved.status);
+    }
+
+    const { company, companies, foreman, foremen } = resolved;
 
     if (!foreman) {
         return c.json({
+            company,
+            companies,
             foreman: null,
             foremen: foremen.map(toForemanSummary),
             messages: [],
@@ -108,7 +218,7 @@ export async function getDispatcherMessages(c: Context, sql: Sql) {
 
     const [receipts, outbound] = await Promise.all([
         sql<ReceiptHistoryRow[]>`
-            SELECT provider, event_id, payload, acknowledgement
+            SELECT node_id, provider, event_id, payload, acknowledgement
             FROM inbound_receipts
             WHERE node_id = ${foreman.company_id}
               AND pack_id = 'construction'
@@ -117,7 +227,7 @@ export async function getDispatcherMessages(c: Context, sql: Sql) {
             LIMIT ${limit}
         `,
         sql<OutboundHistoryRow[]>`
-            SELECT effect_key, due_at, payload
+            SELECT node_id, effect_key, due_at, payload
             FROM outbound_intents
             WHERE node_id = ${foreman.company_id}
               AND pack_id = 'construction'
@@ -131,6 +241,9 @@ export async function getDispatcherMessages(c: Context, sql: Sql) {
     const items: Array<DispatcherMessageItem & { sortOrder: number }> = [];
 
     for (const row of receipts) {
+        if (row.node_id !== foreman.company_id) continue;
+        if (row.payload?.nodeId !== undefined && row.payload.nodeId !== foreman.company_id) continue;
+
         const ts = row.payload?.receivedAt || new Date().toISOString();
         const surface: 'web_chat' | 'whatsapp' = row.provider === 'web_chat' ? 'web_chat' : 'whatsapp';
         const userText = typeof row.payload?.text === 'string' ? row.payload.text.trim() : '';
@@ -158,6 +271,9 @@ export async function getDispatcherMessages(c: Context, sql: Sql) {
     }
 
     for (const row of outbound) {
+        if (row.node_id !== foreman.company_id) continue;
+        if (row.payload?.nodeId !== undefined && row.payload.nodeId !== foreman.company_id) continue;
+
         const body = row.payload?.body?.trim();
         if (!body) continue;
         const ts = row.payload?.releaseAt || new Date(row.due_at).toISOString();
@@ -182,6 +298,8 @@ export async function getDispatcherMessages(c: Context, sql: Sql) {
     const messages: DispatcherMessageItem[] = items.map(({ sortOrder: _sortOrder, ...msg }) => msg);
 
     return c.json({
+        company,
+        companies,
         foreman: toForemanSummary(foreman),
         foremen: foremen.map(toForemanSummary),
         messages,
@@ -190,9 +308,11 @@ export async function getDispatcherMessages(c: Context, sql: Sql) {
 
 /**
  * POST /api/dispatcher/chat
- * Runs an authenticated foreman/manager message directly through the harness (no Twilio).
+ * Runs an authenticated foreman/manager message directly through the harness (no Twilio),
+ * strictly scoped to the user's authorized company.
  */
 export async function postDispatcherChat(c: Context, sql: Sql) {
+    c.header('Cache-Control', 'no-store');
     const user: User = c.get('user');
     let body: { text?: unknown; memberId?: unknown; nodeId?: unknown; clientMessageId?: unknown };
     try {
@@ -208,9 +328,12 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
 
     const requestedMemberId = parseOptionalInt(body.memberId);
     const requestedNodeId = parseOptionalInt(body.nodeId);
-    const foremen = await listAllowedForemen(sql, user, requestedNodeId);
-    const foreman = selectForeman(foremen, requestedMemberId);
+    const resolved = await resolveCompanyAndForeman(sql, user, requestedNodeId, requestedMemberId);
+    if (!resolved.ok) {
+        return c.json({ error: resolved.error }, resolved.status);
+    }
 
+    const { foreman } = resolved;
     if (!foreman) {
         return c.json({ error: 'No active foreman found for this workspace' }, 404);
     }
