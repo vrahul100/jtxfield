@@ -1,351 +1,139 @@
-# Jentyx - Construction Ticket System
+# Jentyx Field — Unified Coordination & Ambient Concierge Harness
 
-A zero-app field worklog system for construction workers and recovery teams. Workers send messages via WhatsApp/SMS, AI extracts structured data, and office managers review and assign work through a web dashboard.
+Zero-app field coordination and worklog platform for construction crews, foremen, and office managers. Crew members and foremen text one WhatsApp/SMS thread; the **Coordination Harness & Ambient Concierge** captures work logs, reconciles project goals, mediates blockers, and batches receipts/digests within quiet hours and messaging caps — backed by a React manager web dashboard.
+
+## Documentation
+
+- [Coordination Harness Design](docs/coordinator_harness_design.md) — Canonical architecture, workflows, and Ambient Concierge processes
+- [Mental Model](docs/harness_mental_model.md) — 5 primitives, 2 loops, and production invariants
+- [Manual Test Plan](docs/coordinator_harness_manual_test.md) — Mode A (no Twilio) and Mode B (live WhatsApp) end-to-end tests
+- [Concierge Mode A Test Cases](docs/concierge_harness_test_cases.md) — Focused Mode A test cases for Smart Replies, `daily_goals`, `timesheet_hygiene`, and `blocker_mediation`
+- [Supabase Setup Guide](SUPABASE_SETUP.md) — Fresh Supabase Postgres, Storage, and Vercel deployment setup
+- [WhatsApp Templates Setup](docs/whatsapp-templates-setup.md) — Meta/Twilio utility templates for Mode B / production
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
 ### Prerequisites
 - Node.js 20+
-- PostgreSQL database
-- Twilio account (for WhatsApp/SMS)
-- Groq API key (for AI extraction)
+- PostgreSQL 14+ (local or [Supabase](SUPABASE_SETUP.md))
+- Groq API key (Whisper voice transcription, vision summaries, EN↔ES translation)
+- Optional: Twilio account for Mode B / live WhatsApp & SMS (not needed for Mode A local testing)
 
-### Installation
+### 1. Install dependencies & select environment
 
 ```bash
-# Install dependencies
 npm install
+npm install --prefix frontend
 
-# Set up environment variables
-cp .env.example .env
-# Edit .env with your credentials
-
-# Run migrations
-npx tsx drizzle/0000_careless_centennial.sql
-npx tsx drizzle/0001_add_inbox_system.ts
-npx tsx drizzle/0002_add_users_table.ts
-npm run db:generate
-npm run db:migrate
-
-# Seed test data
-npx tsx scripts/seed-test-data.ts
+# Copy .env.dev -> .env (sets DISABLE_TWILIO_VALIDATION=true, CRON_SECRET=test-secret)
+npm run env:dev
 ```
 
-### Running the Application
+> **URL encoding note:** If your Postgres password contains `#` or other special URL characters, percent-encode it in `DATABASE_URL` and `HARNESS_DATABASE_URL` (e.g., `#` → `%23`).
+
+### 2. Migrate & seed test data
 
 ```bash
-# Backend API (port 3000)
+# Applies db/migrations/0001..0004 via HARNESS_DATABASE_URL, then runs idempotent scripts/seed-test-data.ts
+npm run db:harness:setup
+```
+
+### 3. Start local servers
+
+```bash
+# Terminal 1 — Backend API & Twilio webhook (http://localhost:3000)
 npm run dev
 
-# Frontend UI (port 5173)
-cd frontend && npm run dev
+# Terminal 2 — Manager Web UI (http://localhost:5173)
+npm run dev --prefix frontend
 ```
 
 ---
 
-## 🛠️ Environment Management & Deployment
+## Environment & Deployment Commands
 
-The application supports separate configuration files for **DEV** (`.env.dev`) and **PROD** (`.env.prod`).
-
-### Environment Commands & Shortcuts
-
-| Command | Action | Description |
-| :--- | :--- | :--- |
-| `npm run start:dev` | **Local Dev Workflow** | Syncs `.env.dev` $\rightarrow$ `.env`, deploys Supabase Edge Function to DEV (`ourvebdzvojdexygcmbl`), and starts the local server. |
-| `npm run deploy:prod` | **Production Deployment** | Syncs `.env.prod` $\rightarrow$ `.env`, builds API + UI, deploys Edge Function to PROD (`gevdamoroboqxpacbdkk`), and deploys to Vercel (`--prod`). |
-| `npm run env:dev` | **Switch to DEV Env** | Copies `.env.dev` to active `.env`. |
-| `npm run env:prod` | **Switch to PROD Env** | Copies `.env.prod` to active `.env`. |
-| `npm run build:prod` | **Build for Production** | Syncs `.env.prod` $\rightarrow$ `.env` and compiles backend API (`dist/`) & frontend UI (`frontend/dist/`). |
-
-### Workflow Summary
-
-* **Local Development**: Run `npm run start:dev` to set your local environment to `.env.dev` and start developing locally.
-* **Production Release**: Run `npm run deploy:prod` to build and deploy to Supabase PROD and Vercel Production.
+| Command | Purpose |
+| :--- | :--- |
+| `npm run env:dev` / `npm run env:prod` | Copy `.env.dev` or `.env.prod` to `.env` |
+| `npm run db:harness:migrate` | Apply canonical SQL migrations in `db/migrations/` (uses `HARNESS_DATABASE_URL`) |
+| `npm run db:seed:test` | Idempotently seed test nodes, users, projects, and crew/foreman phones |
+| `npm run db:harness:setup` | Run migrate + seed in one step |
+| `npm run dev` | Start Hono API server locally (`tsx watch src/index.ts`) |
+| `npm run dev --prefix frontend` | Start React/Vite Manager Web UI on port `5173` |
+| `npm run start:dev` | Sync `.env.dev` → `.env` and start the local API server |
+| `npm run build` | Bundle backend (`dist/index.js`) and build frontend (`frontend/dist/`) |
+| `npm run deploy:prod` | Sync `.env.prod` → `.env`, build API + UI, and deploy to Vercel (`--prod`) |
+| `npm test` | Run Vitest suite |
 
 ---
 
-## 🔐 Test Credentials
+## Seeded Test Credentials (`npm run db:seed:test`)
 
-### Super User (Full Access)
-- **Email:** `admin@jtxfield.com`
-- **Password:** `admin123`
-- **Access:** All nodes, all features
+### Web Dashboard Logins
 
-### Office Manager #1 (Downtown Construction)
-- **Email:** `manager1@downtown.com`
-- **Password:** `manager123`
-- **Access:** Downtown Construction node only
+| Role | Email | Password | Scope |
+| :--- | :--- | :--- | :--- |
+| Super User (SU) | `admin@jtxfield.com` | `buBitsu12#` | All nodes |
+| Office Manager #1 | `manager1@downtown.com` | `jujItsu123$` | Node #1 (`Downtown Construction`) |
+| Office Manager #2 | `manager2@westside.com` | `rurItsu123$` | Node #2 (`Westside Builders`) |
 
-### Office Manager #2 (Westside Builders)
-- **Email:** `manager2@westside.com`
-- **Password:** `manager123`
-- **Access:** Westside Builders node only
+### Harness WhatsApp/SMS Phones (Node #1)
 
-### Test Workers (WhatsApp/SMS)
-- `+15551234567` - Mike Foreman
-- `+15551234568` - Carlos Rodriguez
-- `+15559876543` - David Builder
+| Phone | Name | Role | Language |
+| :--- | :--- | :--- | :--- |
+| `+15550000100` | Sam Foreman | `foreman` | `en` |
+| `+15550000120` | Ana Worker | `worker` | `en` |
+| `+15550000121` | Carlos Rodriguez | `worker` | `es` |
+| `+15550000122` | Mike Lead | `worker` (Lead Carpenter) | `en` |
 
 ---
 
-## 📱 Core Features
-
-### For Field Workers (Zero-App)
-- **WhatsApp/SMS Integration:** Send work updates via text + photos + voice notes
-- **AI Data Extraction (Llama 3.2):** Automatic extraction of work type, hours, materials, and automated consistency checks
-- **Natural Language Ticket Corrections:** Workers can edit past tickets intuitively (e.g., "#122 change hours to 6", "#122 city mall"). AI infers intent and triggers a confirmation flow
-- **Self-Service Onboarding:** Automated workflow for workers texting "JOIN JTX" or "JOIN" 
-- **Orphan/Pending Flow:** Messages from unknown numbers are securely saved in a holding tank and unlock automatically once claimed by a manager
-- **Smart Project Routing:** Fuzzy matching with aliases, falls back to Inbox
-- **Multilingual Context:** Per-message language context. Responds accurately in Spanish or English based on input
-
-### For Office Managers (Web Dashboard)
-- **Tickets (Work Captured):** Filter, sort, and dive into individual tickets (open, closed, completed)
-- **Members Management:** Approve orphan workers, view active workers, and handle assignments
-- **Projects CRUD:** Create, update, delete projects with their aliases
-- **Inbox Workflow:** 
-  - View entries grouped by suspected project tag
-  - Bulk assign tagged items to projects
-  - Auto-learn aliases for frictionless future routing
-- **Transactions Management:** View finalized hours and completed billable work logs
-- **Reports & Analytics:** Dashboard insights into recovered revenue, hours by project, and worker productivity
-
-### For Super Users (Admin)
-- **All OM Features** across all nodes
-- **Nodes Management:** Create/update construction companies
-- **Users Management:** Create Office Managers, assign to nodes
-- **Cross-Node Analytics**
-
----
-
-## 🏗️ Architecture
-
-```
-┌─────────────────┐
-│  Field Workers  │ (WhatsApp/SMS)
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│  Twilio Webhook │
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│  AI Extraction  │ (Groq/Llama 3.2)
-│  - Transcription│
-│  - Vision       │
-│  - Consistency  │
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│ Bucket System   │
-│ - Open → Closed │
-│ - Validation    │
-│ - Inbox Routing │
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│   PostgreSQL    │
-└─────────────────┘
-         ▲
-         │
-┌─────────────────┐
-│ Web Dashboard   │
-│ (React + Vite)  │
-└─────────────────┘
-```
-
----
-
-## 🛠️ Tech Stack
-
-### Backend
-- **Framework:** Hono (fast, lightweight)
-- **Database:** PostgreSQL + Drizzle ORM
-- **Auth:** bcrypt + cookie sessions
-- **AI:** Groq SDK (Llama 3.2)
-- **Messaging:** Twilio API
-- **Runtime:** Node.js 20+
-
-### Frontend
-- **Framework:** React 18 + TypeScript
-- **Build:** Vite
-- **Styling:** Tailwind CSS
-- **Routing:** React Router v6
-- **State:** React Context + Hooks
-
----
-
-## 📁 Project Structure
-
-```
-src/
-├── controllers/      # API route handlers
-│   ├── auth.ts      # Login, logout, session
-│   ├── webhook.ts   # Twilio message handling
-│   ├── worklog.ts   # Bucket filtering/sorting
-│   ├── members.ts   # Worker CRUD + approval
-│   ├── projects.ts  # Project CRUD + aliases
-│   ├── nodes.ts     # Company management (SU)
-│   ├── users.ts     # User management (SU)
-│   └── inbox.ts     # Inbox workflow
-├── services/
-│   ├── auth.ts      # User auth + bcrypt
-│   ├── bucketService.ts # Bucket state machine
-│   ├── extractionService.ts # AI extraction
-│   ├── transcribe.ts # Audio → text
-│   └── twilio.ts    # Send messages
-├── middleware/
-│   └── auth.ts      # RBAC (requireOM, requireSU)
-├── db/
-│   └── schema.ts    # Database schema
-└── app.ts           # App setup
-
-frontend/
-├── src/
-│   ├── components/  # Reusable UI
-│   │   ├── Header.tsx    # Logo + logout
-│   │   ├── Sidebar.tsx   # Navigation
-│   │   └── Layout.tsx    # 2-column structure
-│   ├── pages/       # Route pages
-│   │   ├── Login.tsx
-│   │   ├── Ticket.tsx
-│   │   ├── Members.tsx
-│   │   └── Projects.tsx
-│   └── hooks/
-│       └── useAuth.tsx   # Auth context
-└── vite.config.ts   # API proxy config
-```
-
----
-
-## 🔄 Inbox Project System
-
-**Problem:** Workers sometimes mention vague project names ("the school", "mall project") that don't match existing projects.
-
-**Solution:**
-1. **AI Tagging:** Always extract suspected project name
-2. **Fuzzy Matching:** Try to match against project aliases
-3. **Fallback Chain:** Alias → Last confirmed → Inbox
-4. **OM Workflow:**
-   - View Inbox entries grouped by tag
-   - Bulk assign "East Wing School" → Project "Washington High School"
-   - Auto-learn: Add "East Wing School" as alias
-5. **Future Auto-Routing:** Next message with "East Wing School" → auto-routes!
-
----
-
-## 🚢 AWS Lambda Deployment
-
-This app is designed for serverless deployment:
-
-- **Stateless Architecture:** Each request is independent
-- **Session Store:** Use DynamoDB or ElastiCache (see `docs/AWS_LAMBDA.md`)
-- **Hono Adapter:** Use `@hono/aws-lambda`
-- **Environment:** Node.js 20.x runtime
-
-See [AWS Lambda Migration Guide](docs/AWS_LAMBDA.md) for details.
-
----
-
-## 📝 API Endpoints
-
-### Auth (Public)
-- `POST /api/auth/login` - Login with email/password
-- `POST /api/auth/logout` - Logout
-- `GET /api/auth/session` - Check session
-
-### Ticket (OM & SU)
-- `GET /api/worklog?status=closed&sortBy=created_at&order=desc`
-
-### Members (OM & SU)
-- `GET /api/members?status=pending`
-- `POST /api/members/:id/approve` - Approve orphan worker
-- `POST /api/members` - Manually add worker
-- `PUT /api/members/:id` - Update worker
-
-### Projects (OM & SU)
-- `GET /api/projects`
-- `POST /api/projects` - Create project
-- `PUT /api/projects/:id` - Update (including aliases)
-- `DELETE /api/projects/:id` - Soft delete
-
-### Inbox (OM & SU)
-- `GET /api/inbox/:nodeId` - View tagged entries
-- `POST /api/inbox/bulk-assign` - Move tag → project
-- `POST /api/inbox/add-alias` - Add alias to project
-
-### Nodes (SU only)
-- `GET /api/nodes` - List all companies
-- `POST /api/nodes` - Create company
-- `PUT /api/nodes/:id` - Update company
-
-### Users (SU only)
-- `GET /api/users` - List all users
-- `POST /api/users` - Create OM or SU
-- `PUT /api/users/:id` - Update user
-- `DELETE /api/users/:id` - Soft delete
-
----
-
-## 🧪 Testing
+## Mode A Smoke Test (No Twilio)
 
 ```bash
-# Seed test data
-npx tsx scripts/seed-test-data.ts
+source scripts/concierge-mode-a.sh
 
-# Test login
-curl -X POST http://localhost:3000/api/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"email":"admin@jtxfield.com","password":"admin123"}'
+# Crew labor report (returns silent <Response></Response> and writes ticket + timesheet + evidence)
+hook "$ANA" "3.5 hours framing on Westside" "SM-smoke-001"
 
-# Test webhook (simulate worker message)
-curl -X POST http://localhost:3000/twhook \
-  -d "From=whatsapp:+15551234567" \
-  -d "Body=Installed 20 outlets at the mall. Took 3 hours."
+# Trigger one harness cron tick
+tick
 ```
 
 ---
 
-## 📊 Database Schema
+## Architecture Overview
 
-- **nodes** - Construction companies/entities
-- **users** - Web dashboard users (OM, SU)
-- **members** - Field workers (WhatsApp/SMS)
-- **projects** - Construction projects (with aliases, isInbox)
-- **buckets** - Message accumulation (open → closed)
-- **txns** - Completed work transactions
-- **holdingTank** - Unknown user messages
+Two loops communicating solely through PostgreSQL:
 
----
+1. **Inbound Loop (`POST /twhook`):** Deduplicates Twilio `MessageSid` in `inbound_receipts` → runs deterministic **System 0** guardrails (refuses foreign payroll edits, handles `#id` edits, `UNDO`, snooze) → dispatches to the Construction pack (`CrewCoordinator` or `foremanAgent` + `blocker_mediation`) → commits tickets/timesheets/`evidence_events` atomically → silently reconciles active goals (`daily_goals`) and enqueues `outbound_intents`.
+2. **Heartbeat Loop (`GET/POST /api/internal/harness/tick`, every 5 min via Vercel Cron):** Drains async media/vision jobs (`media_jobs`) → runs `ConciergeProcess` scrubs (`daily_goals`, `timesheet_hygiene` 4:30 PM worker receipt) → claims due `outbound_intents` with `FOR UPDATE SKIP LOCKED` → rechecks policy (quiet hours `18:00–06:29`, stale revisions, satisfied evidence, caps, 24h window) → dispatches via Twilio with signed delivery status callbacks (`POST /api/webhooks/twilio/status`) → emits afternoon portfolio digests.
 
-## 🤝 Contributing
+### Tech Stack
 
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Submit a pull request
+- **Backend:** Hono, TypeScript, Node.js 20+, `postgres` (`postgres.js`), Zod, Groq SDK (Whisper / Vision / EN↔ES translation), Twilio, PDFKit, Vercel Serverless + Vercel Cron
+- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, React Router v6
+- **Database:** PostgreSQL / Supabase (`db/migrations/0001_domain.sql` through `0004_harness_media_jobs.sql`)
 
----
+### Project Layout
 
-## 📄 License
-
-MIT License - see LICENSE file for details
-
----
-
-## 🆘 Support
-
-For issues or questions:
-- Check existing issues on GitHub
-- Create a new issue with detailed description
-- Include error logs and steps to reproduce
-
----
-
-**Built with ❤️ for construction teams**
+```text
+api/                        # Vercel serverless entry point
+db/migrations/              # Canonical fresh-install SQL migrations (0001..0004)
+docs/                       # Design, mental model, manual test plans, Insomnia collections
+frontend/                   # React + Vite Manager Web Dashboard
+scripts/                    # migrate-harness.ts, seed-test-data.ts, concierge-mode-a.sh, deploy.ts
+src/
+├── app.ts                  # Hono routes & middleware
+├── index.ts                # Local dev + Vercel server entry
+├── controllers/            # REST APIs (worklog, projects, members, timesheets, rate cards, CO packets, webhook)
+├── harness/                # Core coordination engine (crew, system0, concierge, policy, delivery, tick, postgres)
+│   └── processes/          # Pluggable ConciergeProcess modules (daily_goals, timesheet_hygiene, blocker_mediation)
+├── services/
+│   ├── foremanAgent/       # Foreman planning, goals, Q&A, snapshot, evaluators
+│   └── ...                 # auth, twilio, transcribe, mediaStorage, fastIntakeService, ticketLifecycle, i18n
+└── types/                  # Shared messaging types
+tests/                      # Vitest unit, harness simulation, and API test suites
+```

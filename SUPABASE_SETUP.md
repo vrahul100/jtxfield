@@ -1,194 +1,151 @@
-# Jentyx - Complete Supabase Setup Guide
+# Jentyx Field — Supabase Setup Guide
 
-This guide covers setting up a fresh Jentyx instance on Supabase from scratch.
+Step-by-step guide to provisioning a fresh Supabase project for Jentyx Field (canonical `db/migrations/` schema — no Edge Functions or legacy `drizzle/` scripts required).
+
+---
 
 ## Prerequisites
 
-- [Supabase CLI](https://supabase.com/docs/guides/cli) installed
-- A Supabase project created at [supabase.com](https://supabase.com)
-- Node.js 18+ installed
-- A Groq API key from [console.groq.com](https://console.groq.com)
+- A [Supabase](https://supabase.com) project (empty/fresh Postgres 14+ database)
+- Node.js 20+
+- A [Groq](https://console.groq.com) API key
+- Optional for Mode B / production: Twilio WhatsApp/SMS credentials and a Vercel project
 
-## 1. Create Supabase Project
+---
 
-1. Go to [supabase.com/dashboard](https://supabase.com/dashboard)
-2. Click **New project**
-3. Note your **Project Reference ID** (e.g., `gevdamoroboqxpacbdkk`)
+## 1. Create Supabase Project & Gather Connection Strings
 
-## 2. Get Connection Details
+1. In the [Supabase Dashboard](https://supabase.com/dashboard), click **New project** and choose your region.
+2. From **Connect / Settings → Database**, copy two Postgres URLs:
+   - **Session pooler or Direct connection (port `5432`)** → used for `HARNESS_DATABASE_URL` (schema migrations).
+   - **Transaction pooler (port `6543`)** or session pooler (`5432`) → used for `DATABASE_URL` (runtime app; `src/index.ts` sets `prepare: false` so transaction pooling works out of the box).
+   > **Important:** If your database password contains `#` or other reserved URL characters, percent-encode it (e.g., `#` → `%23`) so `dotenv` does not truncate it as a comment and `new URL()` parses it cleanly.
+3. From **Settings → API**, copy:
+   - **Project URL** → `SUPABASE_URL`
+   - **Service Role / Secret key** → `SUPABASE_SERVICE_KEY`
 
-From **Settings → Database**:
-```
-DATABASE_URL=postgres://postgres.[PROJECT_REF]:[PASSWORD]@db.[PROJECT_REF].supabase.co:5432/postgres
-```
+---
 
-From **Settings → API**:
-- **Project URL** → `SUPABASE_URL`
-- **service_role key** → `SUPABASE_SERVICE_KEY`
+## 2. Create the Media Storage Bucket
 
-## 3. Configure Environment
+Async media jobs (`src/harness/media.ts`) copy incoming Twilio photos and audio into Supabase Storage:
 
-Create `.env` in project root:
-```bash
+1. Open **Storage** in the Supabase Dashboard.
+2. Click **New bucket**.
+3. Name it `media` (matches `SUPABASE_STORAGE_BUCKET=media`).
+4. Enable **Public bucket** (or configure signed URL access if restricting public reads).
+
+---
+
+## 3. Configure Environment (`.env`)
+
+Copy `.env.dev` (for local/dev) or `.env.prod` (for prod) to `.env`, or create `.env`:
+
+```dotenv
+# Database (Supabase Postgres)
+# Transaction pooler (:6543) or Session pooler (:5432) for runtime:
+DATABASE_URL=postgresql://postgres.<PROJECT_REF>:<URL_ENCODED_PASSWORD>@aws-0-<REGION>.pooler.supabase.com:6543/postgres
+# Session pooler / Direct (:5432) for migrations:
+HARNESS_DATABASE_URL=postgresql://postgres.<PROJECT_REF>:<URL_ENCODED_PASSWORD>@aws-0-<REGION>.pooler.supabase.com:5432/postgres
+
 # App
 PORT=3000
 NODE_ENV=development
-DEPLOY_MODE=remote  # 'local' or 'remote'
+DEPLOY_MODE=remote
 
-# Supabase
-DATABASE_URL=postgres://postgres.[PROJECT_REF]:[PASSWORD]@db.[PROJECT_REF].supabase.co:5432/postgres
-SUPABASE_URL=https://[PROJECT_REF].supabase.co
-SUPABASE_SERVICE_KEY=eyJ...your_service_role_key
-
-# Storage
+# Supabase Storage
+SUPABASE_URL=https://<PROJECT_REF>.supabase.co
+SUPABASE_SERVICE_KEY=<your-service-role-key>
 SUPABASE_STORAGE_BUCKET=media
 
-# Twilio
-TWILIO_ACCOUNT_SID=AC...
-TWILIO_AUTH_TOKEN=your_token
-TWILIO_PHONE_NUMBER=+1...
-
-# AI
+# AI (Groq: Whisper voice transcription, Vision, EN<->ES translation)
 GROQ_API_KEY=gsk_...
+GENERAL_MODEL=openai/gpt-oss-20b
+VISION_MODEL=qwen/qwen3.6-27b
+WHISPER_MODEL=whisper-large-v3
+
+# Coordination Harness
+HARNESS_NODE_IDS=*
+HARNESS_SCHEDULER_ENABLED=false
+HARNESS_TICK_INTERVAL_MS=60000
+HARNESS_TURN_LOG=true
+CRON_SECRET=replace-with-strong-secret
+
+# Twilio (leave TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN unset for offline Mode A testing)
+DISABLE_TWILIO_VALIDATION=false
+PUBLIC_URL=https://<your-vercel-or-ngrok-host>
+TWILIO_ACCOUNT_SID=AC...
+TWILIO_AUTH_TOKEN=...
+TWILIO_FROM_WHATSAPP=whatsapp:+14155238886
+TWILIO_FROM_NUMBER=+14155238886
 ```
 
-## 4. Run Database Migrations
+---
 
-Run ALL migrations in order:
+## 4. Run Canonical Migrations & Seed
+
+All schema changes live in `db/migrations/` and are applied transactionally (with an advisory lock) by `scripts/migrate-harness.ts`:
+
+| Migration | Purpose |
+| :--- | :--- |
+| `db/migrations/0001_domain.sql` | Core domain tables (`nodes`, `users`, `sessions`, `members`, `projects`, `buckets`, `txns`, `holding_tank`, `co_packets`, `rate_cards`, etc.) |
+| `db/migrations/0002_harness.sql` | Canonical harness tables (`inbound_receipts`, `evidence_events`, `coordination_goals`, `coordination_goal_revisions`, `coordination_jobs`, `coordination_deliveries`, `actor_sessions`, `outbound_intents`) |
+| `db/migrations/0003_harness_delivery_and_audit.sql` | Delivery acceptance receipts (`outbound_acceptance_receipts`) and `turn_commitments` audit ledger |
+| `db/migrations/0004_harness_media_jobs.sql` | Async `media_jobs` queue for Twilio → Supabase Storage copy and vision enrichment |
+
+Run:
 
 ```bash
-# Install dependencies
 npm install
 
-# Core schema (nodes, members, buckets, projects, txns, users)
-npx tsx scripts/sync-supabase-schema.ts
+# Apply migrations only (production):
+npm run db:harness:migrate
 
-# Sessions table (for authentication)
-npx tsx scripts/create-sessions.ts
-
-# Seed test data (optional)
-npx tsx scripts/seed-test-data.ts
+# Or apply migrations + idempotent test seed (dev/staging):
+npm run db:harness:setup
 ```
 
-## 5. Create Storage Bucket
+Re-running `npm run db:harness:migrate` or `npm run db:seed:test` is safe and idempotent.
 
-1. Go to **Storage** in Supabase Dashboard
-2. Click **New bucket**
-3. Name: `media`
-4. Toggle **Public bucket** = ON
+---
 
-## 6. Setup Edge Function
+## 5. Verify Locally
 
-### Link to your project:
 ```bash
-supabase link --project-ref [YOUR_PROJECT_REF]
-```
-
-### Set secrets:
-```bash
-supabase secrets set GROQ_API_KEY=gsk_YOUR_ACTUAL_KEY --project-ref [PROJECT_REF]
-```
-
-### Setup the Postgres trigger:
-```bash
-npx tsx scripts/create-bucket-trigger.ts
-```
-
-### Deploy the Edge Function:
-```bash
-supabase functions deploy process-bucket --no-verify-jwt --project-ref [PROJECT_REF]
-```
-
-## 7. Verify Setup
-
-### Test database connection:
-```bash
+# Start backend API on http://localhost:3000
 npm run dev
+
+# Verify tick endpoint
+curl -s -H "Authorization: Bearer ${CRON_SECRET}" http://localhost:3000/api/internal/harness/tick | jq
+
+# Optional: start Manager Web UI on http://localhost:5173
+npm install --prefix frontend && npm run dev --prefix frontend
 ```
 
-### Run webhook tests:
-```bash
-npm run test:webhook:persist
-```
-
-### Debug trigger:
-```bash
-npx tsx scripts/debug-trigger.ts
-```
-
-## 8. Configure Twilio Webhook
-
-Set your Twilio WhatsApp/SMS webhook URL to:
-```
-https://[YOUR_VERCEL_URL]/twhook
-```
+For full Mode A (no Twilio) and Mode B (live WhatsApp) walkthroughs, see [docs/coordinator_harness_manual_test.md](docs/coordinator_harness_manual_test.md) and [docs/concierge_harness_test_cases.md](docs/concierge_harness_test_cases.md).
 
 ---
 
-## Migration Reference
+## 6. Configure Twilio & Vercel (Production)
 
-### Core Migrations (in order)
-| File | Purpose |
-|------|---------|
-| `drizzle/0000_careless_centennial.sql` | Core schema (nodes, members, txns) |
-| `drizzle/0001_lonely_triton.sql` | Users, buckets enhancements |
-| `drizzle/run-migration.ts` | Adds domain, projects, bucket columns |
-| `scripts/create-sessions.ts` | Sessions table for auth |
-
-### Column Migrations
-| File | Purpose |
-|------|---------|
-| `0003_add_pending_node_id.sql` | pending_node_id on members |
-| `0004_add_conversation_history.sql` | conversation_history JSONB on buckets |
-| `0005_simplify_txns.sql` | Simplified txns schema |
-| `0006_add_extracted_data.sql` | extracted_data JSONB on buckets |
-| `0007_add_clarity_score.sql` | clarity_score on buckets |
-| `0008_add_summary.sql` | summary text on buckets |
-
-### Utility Scripts
-| Script | Purpose |
-|--------|---------|
-| `scripts/sync-supabase-schema.ts` | Runs ALL migrations at once |
-| `scripts/seed-test-data.ts` | Creates test users and members |
-| `scripts/create-bucket-trigger.ts` | Sets up pg_net trigger |
-| `scripts/debug-trigger.ts` | Debugs trigger and pg_net |
-| `scripts/reset-db.ts` | ⚠️ Deletes all data |
+1. Set all runtime environment variables (`DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `SUPABASE_STORAGE_BUCKET`, `GROQ_API_KEY`, `CRON_SECRET`, `HARNESS_NODE_IDS`, `PUBLIC_URL`, `TWILIO_*`) in your Vercel project settings.
+   - Keep `HARNESS_SCHEDULER_ENABLED=false` on Vercel — `vercel.json` already schedules `GET /api/internal/harness/tick` every 5 minutes using `CRON_SECRET`.
+   - Keep `DISABLE_TWILIO_VALIDATION=false` in production.
+2. Deploy with `npm run deploy:prod` (or `vercel --prod`).
+3. In Twilio Console, set your WhatsApp/SMS inbound webhook to:
+   ```text
+   https://<your-vercel-host>/twhook
+   ```
+   Outbound status callbacks are automatically attached to `https://<PUBLIC_URL>/api/webhooks/twilio/status`.
 
 ---
 
-## Complete Fresh Setup (One Command)
-
-For a fresh project, run these in order:
-
-```bash
-# 1. Configure .env with Supabase credentials
-
-# 2. Run all migrations
-npx tsx scripts/sync-supabase-schema.ts
-npx tsx scripts/create-sessions.ts
-npx tsx drizzle/run-migration.ts
-
-# 3. Seed data
-npx tsx scripts/seed-test-data.ts
-
-# 4. Setup Edge Function
-supabase link --project-ref [PROJECT_REF]
-supabase secrets set GROQ_API_KEY=gsk_YOUR_KEY --project-ref [PROJECT_REF]
-npx tsx scripts/create-bucket-trigger.ts
-supabase functions deploy process-bucket --no-verify-jwt --project-ref [PROJECT_REF]
-
-# 5. Start dev server
-npm run dev
-```
-
----
-
-## Test Credentials (After Seeding)
+## Seeded Test Credentials (`npm run db:seed:test`)
 
 | Role | Email | Password |
-|------|-------|----------|
-| Super User | admin@jtxfield.com | admin123 |
-| Office Manager #1 | manager1@downtown.com | manager123 |
-| Office Manager #2 | manager2@westside.com | manager123 |
+| :--- | :--- | :--- |
+| Super User | `admin@jtxfield.com` | `buBitsu12#` |
+| Office Manager #1 (Node #1) | `manager1@downtown.com` | `jujItsu123$` |
+| Office Manager #2 (Node #2) | `manager2@westside.com` | `rurItsu123$` |
 
-Test Workers: +15551234567, +15551234568, +15559876543
+Seeded Node #1 phones: `+15550000100` (Sam Foreman), `+15550000120` (Ana Worker, `en`), `+15550000121` (Carlos Rodriguez, `es`), `+15550000122` (Mike Lead).
