@@ -1,32 +1,79 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import { AudioPlayerChip } from '../components/AudioPlayerChip';
 import { api } from '../lib/api';
+import { useConfirm } from '../lib/confirm';
+import { useToast } from '../lib/toast';
 import { MapPin, CheckCircle, AlertTriangle, ArrowLeft } from 'lucide-react';
+
+function mediaUrls(value: unknown): string[] {
+    try {
+        const urls = typeof value === 'string' ? JSON.parse(value) : value;
+        return Array.isArray(urls) ? urls.filter((url): url is string => typeof url === 'string' && !!url) : [];
+    } catch {
+        return [];
+    }
+}
 
 export function TicketDetail() {
     const { id } = useParams();
     const navigate = useNavigate();
     const [bucket, setBucket] = useState<any>(null);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState('');
+    const [refresh, setRefresh] = useState(0);
+    const [saving, setSaving] = useState(false);
+    const { toast } = useToast();
+    const confirm = useConfirm();
 
     useEffect(() => {
-        fetchBucket();
-    }, [id]);
-
-    const fetchBucket = async () => {
-        try {
-            const data = await api<{ bucket?: any }>(`/api/worklog/${id}`);
-            setBucket(data.bucket);
-        } catch (e) {
-            console.error(e);
-        } finally {
-            setLoading(false);
-        }
-    };
+        const controller = new AbortController();
+        setLoading(true);
+        setLoadError('');
+        setBucket(null);
+        api<{ bucket?: any }>(`/api/worklog/${id}`, { signal: controller.signal })
+            .then(data => { if (!controller.signal.aborted) setBucket(data.bucket); })
+            .catch(error => {
+                if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : 'Could not load work log.');
+            })
+            .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+        return () => controller.abort();
+    }, [id, refresh]);
 
     if (loading) return <Layout><div className="p-8 text-center">Loading...</div></Layout>;
+    if (loadError) return <Layout>
+        <div className="space-y-3 p-4">
+            <p role="alert">{loadError}</p>
+            <button type="button" className="btn-secondary btn-md" onClick={() => setRefresh(value => value + 1)}>Retry</button>
+        </div>
+    </Layout>;
     if (!bucket) return <Layout><div className="p-8 text-center">Ticket not found</div></Layout>;
+
+    const canReview = ['open', 'processing', 'pending_review', 'flagged'].includes(bucket.status);
+    const canFlag = !bucket.is_flagged && !['flagged', 'pending_review', 'submitted', 'rejected'].includes(bucket.status);
+    async function review(action: 'approve' | 'reject' | 'flag') {
+        if (action !== 'flag' && !await confirm({
+            title: action === 'approve' ? 'Approve work log' : 'Reject work log',
+            message: action === 'approve' ? 'This will submit the work log for processing.' : 'This will mark the work log as rejected.',
+            confirmLabel: action === 'approve' ? 'Approve' : 'Reject',
+            danger: action === 'reject',
+        })) return;
+        setSaving(true);
+        try {
+            if (action === 'flag') {
+                await api(`/api/worklog/${id}`, { method: 'PUT', body: JSON.stringify({ is_flagged: true }) });
+            } else {
+                await api(`/api/worklog/${id}/${action}`, { method: 'POST' });
+            }
+            toast.success(action === 'flag' ? 'Flagged for review' : action === 'approve' ? 'Work log approved' : 'Work log rejected');
+            setRefresh(value => value + 1);
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Could not update work log.');
+        } finally {
+            setSaving(false);
+        }
+    }
 
     // Calculate labor/billable
     const nodeRate = bucket.node_rate ? parseFloat(bucket.node_rate) : 85;
@@ -39,10 +86,8 @@ export function TicketDetail() {
         messages = bucket.conversation_history ? (typeof bucket.conversation_history === 'string' ? JSON.parse(bucket.conversation_history) : bucket.conversation_history) : [];
     } catch(e) {}
 
-    let images = [];
-    try {
-        images = bucket.image_urls ? JSON.parse(bucket.image_urls) : [];
-    } catch(e) {}
+    const images = mediaUrls(bucket.image_urls);
+    const audio = mediaUrls(bucket.audio_urls);
 
     const getTimeIntegrity = () => {
         if (!bucket.wa_sent_timestamp || !bucket.wa_received_timestamp) {
@@ -62,13 +107,13 @@ export function TicketDetail() {
 
     return (
         <Layout>
-            <div className="mb-6 flex items-center gap-4">
+            <div className="mb-6 flex flex-wrap items-center gap-3 pt-3">
                 <button onClick={() => navigate(-1)} className="btn-secondary btn-sm">
                     <ArrowLeft className="w-4 h-4" /> Back
                 </button>
-                <h1 className="text-3xl font-bold text-gray-900">Work Ticket #{bucket.id}</h1>
+                <h1 className="text-2xl font-bold text-gray-900">Work log #{bucket.id}</h1>
                 <span className="px-3 py-1 rounded-full text-sm font-semibold bg-gray-200 text-gray-800 capitalize">
-                    {bucket.status}
+                    {bucket.status.replace(/_/g, ' ')}
                 </span>
             </div>
 
@@ -122,7 +167,10 @@ export function TicketDetail() {
                                 <img key={i} src={url} alt="Evidence" className="rounded-lg object-cover w-full h-48 border border-gray-200" />
                             ))}
                         </div>
-                        {images.length === 0 && <p className="text-gray-500">No media attached.</p>}
+                        {audio.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
+                            {audio.map((url, i) => <AudioPlayerChip key={i} src={url} label={`Voice note ${i + 1}`} />)}
+                        </div>}
+                        {images.length === 0 && audio.length === 0 && <p className="text-gray-500">No media attached.</p>}
                     </div>
 
                     {/* Conversation Thread */}
@@ -177,14 +225,16 @@ export function TicketDetail() {
                 {/* Sidebar Column */}
                 <div className="w-full lg:w-96 space-y-6">
                     {/* Status & Actions */}
-                    <div className="card p-6">
+                    {(canReview || canFlag) && <div className="card p-6">
                         <h3 className="font-bold text-gray-900 mb-4">Actions</h3>
                         <div className="space-y-2">
-                            <button className="btn-primary w-full">Approve Ticket</button>
-                            <button className="btn-danger-outline w-full">Reject Ticket</button>
-                            <button className="btn-secondary w-full">Flag for Review</button>
+                            {canReview && <>
+                                <button type="button" className="btn-primary min-h-11 w-full" disabled={saving} onClick={() => review('approve')}>Approve work log</button>
+                                <button type="button" className="btn-danger-outline min-h-11 w-full" disabled={saving} onClick={() => review('reject')}>Reject work log</button>
+                            </>}
+                            {canFlag && <button type="button" className="btn-secondary min-h-11 w-full" disabled={saving} onClick={() => review('flag')}>Flag for review</button>}
                         </div>
-                    </div>
+                    </div>}
 
                     {/* Scope & Materials */}
                     <div className="card p-6">
@@ -192,11 +242,11 @@ export function TicketDetail() {
                         <div className="space-y-4">
                             <div>
                                 <label className="block text-xs font-medium text-gray-500 mb-1">Scope</label>
-                                <textarea className="input-field w-full" rows={3} defaultValue={bucket.summary || ''} />
+                                <p className="text-sm text-gray-700">{bucket.summary || 'No scope reported'}</p>
                             </div>
                             <div>
                                 <label className="block text-xs font-medium text-gray-500 mb-1">Materials</label>
-                                <textarea className="input-field w-full" rows={2} defaultValue={bucket.material || 'None reported'} />
+                                <p className="text-sm text-gray-700">{bucket.material || 'None reported'}</p>
                             </div>
                         </div>
                     </div>
@@ -207,7 +257,7 @@ export function TicketDetail() {
                         <div className="space-y-4">
                             <div>
                                 <label className="block text-xs font-medium text-gray-500 mb-1">Hours</label>
-                                <input type="number" step="0.5" className="input-field w-full" defaultValue={bucket.hours || ''} />
+                                <p className="text-sm text-gray-700">{bucket.hours ?? 'Hours unreported'}</p>
                             </div>
                             <div className="flex justify-between items-center pt-2 border-t border-gray-100">
                                 <span className="text-gray-600">Labor Rate</span>

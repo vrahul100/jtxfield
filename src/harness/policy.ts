@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import { collapseAuthoritativeEvidence } from '../services/foremanAgent/evaluators.js';
+import { canReceiveHoursReminder } from '../services/crewActivity.js';
 import {
     isQuietHours,
     timeZoneOffsetMs,
@@ -328,7 +329,7 @@ export function batchWorkerPrompts(intents: OutboundIntent[]): OutboundIntent[] 
             passthrough.push(intent);
             continue;
         }
-        const key = `${intent.nodeId}:${intent.packId}:${intent.recipientId}:${intent.channel}`;
+        const key = `${intent.nodeId}:${intent.packId}:${intent.recipientId}:${intent.channel}:${intent.missingFactField ?? 'other'}`;
         const list = grouped.get(key) ?? [];
         list.push(intent);
         grouped.set(key, list);
@@ -521,14 +522,25 @@ export function createConstructionDispatchPolicy(
             }
         }
 
-        // 7. Channel transport eligibility check
-        if (options.adapters && options.resolveParticipant) {
-            const adapter = options.adapters[intent.channel];
-            if (!adapter) return { kind: 'skip', reason: 'unsupported_channel' };
+        // Older queued hours reminders carry either a known effect key or their goal workflow.
+        const missingHours = intent.purpose === 'missing_fact' && (intent.missingFactField === 'hours'
+            || (intent.missingFactField === undefined && (
+                goal?.workflow.template === 'collect_crew_hours' || intent.effectKey.startsWith('checkin:')
+                || intent.effectKey.endsWith(':missing_hours')
+            )));
+
+        // Recheck activity at dispatch, including queued reminders created while the worker was active.
+        if (options.resolveParticipant && (options.adapters || missingHours)) {
             const recipient = await options.resolveParticipant(intent, intent.recipientId);
             if (!recipient || !recipient.phone?.trim()) {
                 return { kind: 'skip', reason: 'missing_recipient_contact' };
             }
+            if (missingHours && !canReceiveHoursReminder(recipient.lastInboundAt, now)) {
+                return { kind: 'skip', reason: 'worker_dormant' };
+            }
+            if (!options.adapters) return { kind: 'send' };
+            const adapter = options.adapters[intent.channel];
+            if (!adapter) return { kind: 'skip', reason: 'unsupported_channel' };
             const verdict = adapter.evaluateTransportPolicy(recipient, now, {
                 purpose: intent.purpose,
                 body: intent.body,

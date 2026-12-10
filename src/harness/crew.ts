@@ -786,10 +786,12 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
 
     async getMember(nodeId: number, memberId: number): Promise<CrewMemberProfile | null> {
         const rows = await this.sql`
-            SELECT id, company_id, full_name, phone_number, role, member_kind, language_preference,
-                   last_confirmed_project_id, project_confirmed_at
-            FROM members
-            WHERE id = ${memberId} AND company_id = ${nodeId}
+            SELECT m.id, m.company_id, m.full_name, m.phone_number, m.role, m.member_kind, m.language_preference,
+                   m.last_confirmed_project_id, m.project_confirmed_at, p.id AS assigned_project_id
+            FROM members m
+            LEFT JOIN projects p ON p.id = m.assigned_project_id AND p.node_id = m.company_id
+                AND p.is_active IS TRUE AND p.is_inbox IS NOT TRUE
+            WHERE m.id = ${memberId} AND m.company_id = ${nodeId}
             LIMIT 1
         `;
         const row = rows[0];
@@ -801,6 +803,7 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
             role: (row.member_kind as string) || (row.role as string) || 'worker',
             language: langOf(row.language_preference as string | null),
             phone: (row.phone_number as string) || undefined,
+            assignedScopeRefs: row.assigned_project_id != null ? [String(row.assigned_project_id)] : undefined,
             lastConfirmedScopeRef: row.last_confirmed_project_id != null ? String(row.last_confirmed_project_id) : null,
             projectConfirmedAt: row.project_confirmed_at ? new Date(row.project_confirmed_at as string | Date).toISOString() : null,
         };
@@ -813,7 +816,7 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
             UPDATE members
             SET last_confirmed_project_id = ${projectId},
                 project_confirmed_at = ${new Date(confirmedAt)},
-                last_inbound_at = ${new Date(confirmedAt)}
+                last_inbound_at = GREATEST(last_inbound_at, ${new Date(confirmedAt)})
             WHERE id = ${memberId} AND company_id = ${nodeId}
         `;
     }
@@ -1230,12 +1233,11 @@ export class CrewCoordinator {
             ? actor.assignedScopeRefs
             : await this.resolveGoalAssignedScopes(nodeId, actor.id, projects);
 
-        if (assignedRefs.length === 1) {
-            const proj = projects.find((p) => p.scopeRef === assignedRefs[0])
-                ?? { scopeRef: assignedRefs[0], name: assignedRefs[0] };
-            return { resolved: proj, ambiguous: false };
+        const assignedProjects = projects.filter(project => assignedRefs.includes(project.scopeRef));
+        if (assignedProjects.length === 1) {
+            return { resolved: assignedProjects[0], ambiguous: false };
         }
-        if (assignedRefs.length > 1) {
+        if (assignedProjects.length > 1) {
             return { resolved: null, ambiguous: true };
         }
 
@@ -1360,6 +1362,7 @@ export class CrewCoordinator {
                     source: { provider: 'harness', accountId: `node-${input.nodeId}`, eventId: `burst-close-${maybeTicket.id}` },
                     recipientId: maybeTicket.ownerId,
                     purpose: 'missing_fact',
+                    missingFactField: 'hours',
                     channel: 'whatsapp',
                     body: prompt,
                     releaseAt: now.toISOString(),

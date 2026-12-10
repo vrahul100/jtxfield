@@ -824,7 +824,10 @@ describe('M3 Foreman Goals, Planning, Evaluators & Portfolio', () => {
                 return [{ id: 101, name: 'Westside' }, { id: 102, name: 'City Hall' }];
             }
             if (q.includes('FROM members') && q.includes('NOT EXISTS')) {
-                return [{ id: 21, phone_number: '+15550021', language_preference: 'en' }];
+                return [
+                    { id: 21, language_preference: 'en', last_inbound_at: '2026-09-26T18:00:00Z' },
+                    { id: 22, language_preference: 'es', last_inbound_at: '2026-09-19T20:00:00Z' },
+                ];
             }
             if (q.includes('FROM members')) {
                 return [

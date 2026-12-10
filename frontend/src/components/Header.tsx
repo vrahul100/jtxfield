@@ -5,14 +5,16 @@ import { LogOut, Zap, Building, DollarSign, Menu } from 'lucide-react';
 
 interface HeaderProps {
     onToggleMenu?: () => void;
+    menuOpen?: boolean;
+    showBilling?: boolean;
 }
 
-export function Header({ onToggleMenu }: HeaderProps) {
+export function Header({ onToggleMenu, menuOpen, showBilling = true }: HeaderProps) {
     const { user, logout } = useAuth();
     const [weeklyBillable, setWeeklyBillable] = useState<number | null>(null);
 
     useEffect(() => {
-        if (!user) return;
+        if (!user || !showBilling) return;
         let cancelled = false;
         api<{ weeklyBillable?: number }>('/api/reports/header-stats')
             .then(d => {
@@ -24,7 +26,7 @@ export function Header({ onToggleMenu }: HeaderProps) {
         return () => {
             cancelled = true;
         };
-    }, [user]);
+    }, [user, showBilling]);
 
     const handleLogout = async () => {
         try {
@@ -45,6 +47,8 @@ export function Header({ onToggleMenu }: HeaderProps) {
                         onClick={onToggleMenu}
                         className="md:hidden p-2 -ml-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md print:hidden"
                         aria-label="Toggle menu"
+                        aria-controls="app-sidebar"
+                        aria-expanded={menuOpen}
                     >
                         <Menu className="w-5 h-5" />
                     </button>
@@ -61,7 +65,7 @@ export function Header({ onToggleMenu }: HeaderProps) {
                 {user && (
                     <div className="flex items-center gap-2 sm:gap-4 flex-shrink-0">
                         {/* Weekly Billable */}
-                        {weeklyBillable !== null && (
+                        {showBilling && weeklyBillable !== null && (
                             <div className="flex items-center gap-1 px-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded-md text-emerald-700 text-xs font-semibold">
                                 <DollarSign className="w-3.5 h-3.5" />
                                 <span>{weeklyBillable.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>

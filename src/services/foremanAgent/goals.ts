@@ -12,6 +12,7 @@ import {
 import { collapseAuthoritativeEvidence, type ConstructionConfig } from './evaluators.js';
 import type { ForemanActor } from './handle.js';
 import { isQuietHours, zonedDayBounds, zonedHourMinute, zonedPlanningPeriod } from './time.js';
+import { canReceiveHoursReminder } from '../crewActivity.js';
 
 const CHECKIN_TTL_MS = 8 * 60 * 60 * 1000;
 
@@ -508,7 +509,7 @@ async function runCanonicalForemanCheckins(
         }
 
         for (const worker of missingWorkers) {
-            if (reportedInHarness.has(worker.id)) continue;
+            if (reportedInHarness.has(worker.id) || !canReceiveHoursReminder(worker.last_inbound_at, now)) continue;
             const session = await storage.getSession({
                 ...tenant,
                 memberId: worker.id,
@@ -533,6 +534,7 @@ async function runCanonicalForemanCheckins(
                 coordinatorId: boss.id,
                 recipientId: worker.id,
                 purpose: 'missing_fact',
+                missingFactField: 'hours',
                 channel: 'whatsapp',
                 body,
                 releaseAt: nowIso,

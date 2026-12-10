@@ -52,6 +52,7 @@ export function Tickets() {
     const [searchParams, setSearchParams] = useSearchParams();
 
     const statusFilter = searchParams.get('status') || 'all';
+    const nodeId = searchParams.get('nodeId');
     const projectFilter = searchParams.get('project') || 'all';
     const changeFilter = searchParams.get('change') || 'all';
     const sortCombined = searchParams.get('sort') || 'created_at:desc';
@@ -63,6 +64,7 @@ export function Tickets() {
     const [buckets, setBuckets] = useState<Bucket[]>([]);
     const [projects, setProjects] = useState<Project[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState('');
 
     const [editingBucket, setEditingBucket] = useState<Bucket | null>(null);
     const [totalPages, setTotalPages] = useState(1);
@@ -117,23 +119,27 @@ export function Tickets() {
         const controller = new AbortController();
         (async () => {
             try {
-                const data = await api<ProjectsResponse>('/api/projects?limit=100', { signal: controller.signal });
+                const params = new URLSearchParams({ limit: '100' });
+                if (nodeId) params.set('nodeId', nodeId);
+                const data = await api<ProjectsResponse>(`/api/projects?${params}`, { signal: controller.signal });
                 if (data.projects) setProjects(data.projects);
             } catch (error) {
                 if (!isAbortError(error)) console.error('Failed to fetch projects:', error);
             }
         })();
         return () => controller.abort();
-    }, []);
+    }, [nodeId]);
 
     const fetchBuckets = useCallback(async () => {
         listAbortRef.current?.abort();
         const controller = new AbortController();
         listAbortRef.current = controller;
         setRefreshing(true);
+        setLoadError('');
         try {
             const [sortBy, sortOrder] = sortCombined.split(':');
             const params = new URLSearchParams();
+            if (nodeId) params.set('nodeId', nodeId);
             if (statusFilter !== 'all') params.append('status', statusFilter);
             if (projectFilter !== 'all') params.append('projectId', projectFilter);
             if (changeFilter !== 'all') params.append('potentialChange', changeFilter);
@@ -161,13 +167,16 @@ export function Tickets() {
             if (isAbortError(error) || controller.signal.aborted) return;
             console.error('Failed to fetch worklog:', error);
             setBuckets([]);
+            setTotalPages(1);
+            setTotal(0);
+            setLoadError('Could not load work logs. Try refreshing.');
         } finally {
             if (!controller.signal.aborted) {
                 setLoading(false);
                 setRefreshing(false);
             }
         }
-    }, [statusFilter, projectFilter, sortCombined, urlSearch, changeFilter, page]);
+    }, [nodeId, statusFilter, projectFilter, sortCombined, urlSearch, changeFilter, page]);
 
     useEffect(() => {
         fetchBuckets();
@@ -350,7 +359,7 @@ export function Tickets() {
 
     return (
         <Layout>
-            <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+            <div className="flex flex-1 flex-col pt-2 xl:min-h-0 xl:overflow-hidden">
                 
                 {/* 1. Page Header & Actions */}
                 <div className="flex-shrink-0 mb-2">
@@ -402,30 +411,32 @@ export function Tickets() {
                     </div>
                 </div>
 
-                {/* 2. Compact Single-Row Search and Filter Bar */}
+                {/* Search and filters */}
                 <div className="bg-white rounded-lg p-1.5 px-3 mb-2 flex-shrink-0 shadow-xs border border-slate-200">
-                    <div className="flex items-center gap-2 w-full">
+                    <div className="flex w-full flex-col gap-2 xl:flex-row xl:items-center">
                         {/* Search field */}
                         <div className="relative flex-1 min-w-0">
                             <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                             <input
                                 type="text"
+                                aria-label="Search work logs"
                                 placeholder="Search worker, project, notes..."
                                 value={searchInput}
                                 onChange={(e) => setSearchInput(e.target.value)}
-                                className="w-full h-8 pl-8 pr-2.5 text-xs bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500 outline-none transition-all placeholder:text-slate-400"
+                                className="h-11 w-full rounded-md border border-slate-200 bg-slate-50 pl-8 pr-2.5 text-sm outline-none focus:border-sky-500 focus:bg-white focus:ring-1 focus:ring-sky-500 xl:h-8"
                             />
                         </div>
 
-                        {/* Dropdown Filters (Single flex row with explicit compact widths) */}
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="grid shrink-0 grid-cols-2 gap-1.5 sm:grid-cols-4">
                             {/* Status Filter */}
                             <select
+                                aria-label="Work log status"
                                 value={statusFilter}
                                 onChange={(e) => updateListParam('status', e.target.value, 'all')}
-                                className="h-8 px-2 text-xs bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500 outline-none text-slate-700 font-medium cursor-pointer w-28 shrink-0"
+                                className="input-field min-w-0 px-2 text-xs"
                             >
                                 <option value="all">All Statuses</option>
+                                <option value="flagged">Needs Review</option>
                                 <option value="open">Open</option>
                                 <option value="pending_review">Pending Review</option>
                                 <option value="submitted">Submitted</option>
@@ -434,9 +445,10 @@ export function Tickets() {
 
                             {/* Project Filter */}
                             <select
+                                aria-label="Site"
                                 value={projectFilter}
                                 onChange={(e) => updateListParam('project', e.target.value, 'all')}
-                                className="h-8 px-2 text-xs bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500 outline-none text-slate-700 font-medium cursor-pointer w-32 shrink-0 truncate"
+                                className="input-field min-w-0 max-w-48 truncate px-2 text-xs"
                             >
                                 <option value="all">All Projects</option>
                                 {projects.map(p => (
@@ -446,9 +458,10 @@ export function Tickets() {
 
                             {/* Combined Sort Dropdown */}
                             <select
+                                aria-label="Sort work logs"
                                 value={sortCombined}
                                 onChange={(e) => updateListParam('sort', e.target.value, 'created_at:desc')}
-                                className="h-8 px-2 text-xs bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500 outline-none text-slate-700 font-medium cursor-pointer w-36 shrink-0"
+                                className="input-field min-w-0 px-2 text-xs"
                             >
                                 <option value="created_at:desc">Sort: Newest First</option>
                                 <option value="created_at:asc">Sort: Oldest First</option>
@@ -458,19 +471,20 @@ export function Tickets() {
 
                             {/* Potential Change Flag Filter */}
                             <select
+                                aria-label="Extra work flag"
                                 value={changeFilter}
                                 onChange={(e) => updateListParam('change', e.target.value, 'all')}
-                                className="h-8 px-2 text-xs bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500 outline-none text-slate-700 font-medium cursor-pointer w-28 shrink-0"
+                                className="input-field min-w-0 px-2 text-xs"
                             >
                                 <option value="all">All Flags</option>
-                                <option value="true">⚠️ Flagged CO</option>
-                                <option value="false">✓ Verified</option>
+                                <option value="true">Possible extra work</option>
+                                <option value="false">No extra work flag</option>
                             </select>
                         </div>
                     </div>
                 </div>
 
-                {/* 3. Main Body: Compact Table + Slide-over Drawer */}
+                {loadError && <p role="alert" className="mb-2 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-900">{loadError}</p>}
                 <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2.5 items-stretch overflow-hidden">
                     
                     {/* Left Pane: Compact Table */}
@@ -566,7 +580,7 @@ export function Tickets() {
                             </table>
                         </div>
 
-                        {buckets.length === 0 && (
+                        {buckets.length === 0 && !loadError && (
                             <div className="p-8 text-center text-slate-500">
                                 <p className="text-sm font-medium">No work entries found.</p>
                                 <p className="text-xs text-slate-400 mt-1">Try adjusting your filters or search query.</p>

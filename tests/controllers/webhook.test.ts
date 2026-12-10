@@ -18,6 +18,7 @@ function member(overrides: Record<string, unknown> = {}) {
     return {
         id: 1,
         company_id: 10,
+        status: 'active',
         phone_number: '+15102198037',
         full_name: 'Steve',
         language_preference: 'en',

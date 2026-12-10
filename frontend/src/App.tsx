@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './hooks/useAuth';
 import { ToastProvider } from './lib/toast';
 import { ConfirmProvider } from './lib/confirm';
 import { Login } from './pages/Login';
+import { CrewDesk } from './pages/CrewDesk';
 import { Tickets } from './pages/Tickets';
 import { Members } from './pages/Members';
 import { Projects } from './pages/Projects';
@@ -41,7 +42,7 @@ function ProtectedRoute({
     }
 
     if (requiredRole && user.role !== requiredRole) {
-        return <Navigate to="/tickets" replace />;
+        return <Navigate to="/crew" replace />;
     }
 
     return <>{children}</>;
@@ -55,6 +56,7 @@ function App() {
             <BrowserRouter>
                 <Routes>
                     <Route path="/login" element={<Login />} />
+                    <Route path="/crew" element={<ProtectedRoute><CrewDesk /></ProtectedRoute>} />
                     <Route
                         path="/tickets"
                         element={
@@ -152,8 +154,8 @@ function App() {
                             </ProtectedRoute>
                         }
                     />
-                    <Route path="/" element={<Navigate to="/tickets" replace />} />
-                    <Route path="*" element={<Navigate to="/tickets" replace />} />
+                    <Route path="/" element={<Navigate to="/crew" replace />} />
+                    <Route path="*" element={<Navigate to="/crew" replace />} />
                 </Routes>
             </BrowserRouter>
             </ConfirmProvider>

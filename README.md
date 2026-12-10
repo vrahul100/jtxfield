@@ -36,7 +36,7 @@ npm run env:dev
 ### 2. Migrate & seed test data
 
 ```bash
-# Applies db/migrations/0001..0004 via HARNESS_DATABASE_URL, then runs idempotent scripts/seed-test-data.ts
+# Applies db/migrations/ via HARNESS_DATABASE_URL, then runs idempotent scripts/seed-test-data.ts
 npm run db:harness:setup
 ```
 
@@ -89,6 +89,12 @@ npm run dev --prefix frontend
 | `+15550000122` | Mike Lead | `worker` (Lead Carpenter) | `en` |
 
 ---
+
+### Add a worker from WhatsApp
+
+An active foreman can share one WhatsApp contact card or text `Add Juan Perez +12025550123 to Westside`. In Spanish, use `Agrega Juan Pérez +12025550123 a Westside`. When there's more than one possible job, Sidekick asks for `Job: Westside` or `Obra: Westside`. The follow-up expires after 30 minutes.
+
+The worker can text Sidekick as soon as the foreman gets confirmation. The assignment supplies a default job for their work logs. Scheduled missing-hours reminders pause after seven days without an inbound message and resume eligibility when the worker texts again.
 
 ## Mode A Smoke Test (No Twilio)
 

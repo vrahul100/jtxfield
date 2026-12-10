@@ -19,6 +19,7 @@ import {
 } from './qa.js';
 import {
     formatCrewSnapshot,
+    matchesCrewJob,
     matchCrewMember,
     workerQuestion,
     type CrewMemberDay,
@@ -58,6 +59,7 @@ interface MemberRow {
     last_inbound_at: Date | string | null;
     member_kind: string | null;
     foreman_member_id: number | null;
+    assigned_job: string | null;
 }
 
 interface TxnRow {
@@ -310,8 +312,8 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
         return {
             handled: true,
             reply: lang === 'es'
-                ? 'Escríbeme como a un dispatcher.\n• "quién falta"\n• "cómo va la cuadrilla"\n• "pregúntale a Carlos si incluyó la zanja"\n• "cierre"\n\nLas fotos y "4 horas tablaroca" siguen registrando tu propio trabajo.\nNo invento horas ni cambio el tiempo de nadie desde aquí.'
-                : 'Text me like a dispatcher.\n• "who\'s missing hours"\n• "how\'s the crew"\n• "ask Carlos if the trench was included"\n• "wrap up"\n\nPhotos and "4 hours drywall" still log your own work.\nI won\'t invent hours or rewrite someone\'s time from this thread.',
+                ? 'Escríbeme como a un dispatcher.\n• Comparte un contacto o escribe "Agrega Juan Pérez +12025550123 a Westside".\n• "quién falta"\n• "cómo va la cuadrilla"\n• "pregúntale a Carlos si incluyó la zanja"\n• "cierre"\n\nLas fotos y "4 horas tablaroca" siguen registrando tu propio trabajo.\nNo invento horas ni cambio el tiempo de nadie desde aquí.'
+                : 'Text me like a dispatcher.\n• Share a contact or text "Add Juan Perez +12025550123 to Westside".\n• "who\'s missing hours"\n• "how\'s the crew"\n• "ask Carlos if the trench was included"\n• "wrap up"\n\nPhotos and "4 hours drywall" still log your own work.\nI won\'t invent hours or rewrite someone\'s time from this thread.',
         };
     }
 
@@ -473,11 +475,7 @@ async function collectProjectStatus(
     now: Date,
     lang: 'en' | 'es',
 ): Promise<string> {
-    const qProject = intent.projectName.trim().toLowerCase();
-    const matchedMembers = crew.filter((m) =>
-        m.projects.some((p) => p.toLowerCase().includes(qProject)) ||
-        m.missingHoursTasks.some((t) => t.toLowerCase().includes(qProject))
-    );
+    const matchedMembers = crew.filter(member => matchesCrewJob(member, intent.projectName));
 
     if (matchedMembers.length === 0) {
         return lang === 'es'
@@ -605,11 +603,14 @@ export async function loadCrewDay(
     const bounds = zonedDayBounds(timeZone, now);
 
     const people = await sql`
-        SELECT id, full_name, phone_number, language_preference, last_inbound_at, member_kind, foreman_member_id
-        FROM members
-        WHERE company_id = ${foreman.company_id}
-          AND status = 'active'
-          AND id <> ${foreman.id}
+        SELECT m.id, m.full_name, m.phone_number, m.language_preference, m.last_inbound_at, m.member_kind,
+            m.foreman_member_id, p.name AS assigned_job
+        FROM members m
+        LEFT JOIN projects p ON p.id = m.assigned_project_id AND p.node_id = m.company_id
+            AND p.is_active IS TRUE AND p.is_inbox IS NOT TRUE
+        WHERE m.company_id = ${foreman.company_id}
+          AND m.status = 'active'
+          AND m.id <> ${foreman.id}
     ` as MemberRow[];
 
     const assigned = people.filter((p) => p.foreman_member_id === foreman.id && p.member_kind !== 'foreman');
@@ -649,6 +650,7 @@ export async function loadCrewDay(
             hours: mine.reduce((sum, t) => sum + (Number(t.time) || 0), 0),
             ticketCount: mine.length,
             projects,
+            assignedJob: person.assigned_job,
             missingHoursTasks: pending.map((d) => d.summary || d.project_name || '').filter(Boolean),
         };
     });

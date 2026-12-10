@@ -7,6 +7,7 @@ export interface CrewMemberDay {
     hours: number;
     ticketCount: number;
     projects: string[];
+    assignedJob?: string | null;
     missingHoursTasks: string[];
 }
 
@@ -42,11 +43,7 @@ export function formatCrewSnapshot(
 ): string {
     let filtered = crew;
     if (projectName) {
-        const q = projectName.trim().toLowerCase();
-        filtered = crew.filter((m) =>
-            m.projects.some((p) => p.toLowerCase().includes(q)) ||
-            m.missingHoursTasks.some((t) => t.toLowerCase().includes(q))
-        );
+        filtered = crew.filter(member => matchesCrewJob(member, projectName));
         if (filtered.length === 0) {
             return lang === 'es'
                 ? `No hay trabajo registrado en "${projectName}" hoy (${label}).`
@@ -71,6 +68,12 @@ export function formatCrewSnapshot(
         ? `No crew is assigned for today (${label}).`
         : `Crew ${prefix}today (${label}):\n${lines.join('\n')}\n${formatHours(totalHours)}h logged. ${missing.length} still open.`;
     return closing ? `${head}\n${closing}` : head;
+}
+
+export function matchesCrewJob(member: CrewMemberDay, job: string): boolean {
+    const query = job.trim().toLowerCase();
+    return [member.assignedJob ?? '', ...member.projects, ...member.missingHoursTasks]
+        .some(label => label.toLowerCase().includes(query));
 }
 
 function lineFor(m: CrewMemberDay, lang: 'en' | 'es'): string {

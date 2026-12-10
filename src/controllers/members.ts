@@ -9,22 +9,22 @@ import { t, getLang } from '../services/i18n.js';
 /**
  * Send confirmation request message to member
  */
-async function sendConfirmationMessage(phoneNumber: string, memberName?: string, lang?: string): Promise<void> {
+async function sendConfirmationMessage(phoneNumber: string, memberName?: string, lang?: string) {
     const name = memberName ? ` ${memberName}` : '';
     const message = t(lang, 'confirmation_request', { name });
     const logoUrl = process.env.JENTYX_LOGO_URL;
-    await sendTwilioMessage(phoneNumber, message, 'whatsapp', logoUrl);
+    return sendTwilioMessage(phoneNumber, message, 'whatsapp', logoUrl);
 }
 
 /**
  * Send invitation message from an OM to join their node
  */
-async function sendInvitationMessage(phoneNumber: string, memberName?: string, nodeName?: string, lang?: string): Promise<void> {
+async function sendInvitationMessage(phoneNumber: string, memberName?: string, nodeName?: string, lang?: string) {
     const name = memberName ? ` ${memberName}` : '';
     const company = nodeName || 'our team';
     const message = t(lang, 'invitation', { name, company });
     const logoUrl = process.env.JENTYX_LOGO_URL;
-    await sendTwilioMessage(phoneNumber, message, 'whatsapp', logoUrl);
+    return sendTwilioMessage(phoneNumber, message, 'whatsapp', logoUrl);
 }
 
 /**
@@ -106,7 +106,8 @@ export async function getMembers(c: Context, sql: Sql) {
 export async function activateMember(
     sql: Sql,
     memberId: number,
-    targetNodeId?: number
+    targetNodeId?: number | null,
+    confirmedByMessage = false
 ): Promise<{ success: boolean; member?: any; nodeName?: string }> {
     const members = await sql`
         SELECT m.*
@@ -126,7 +127,8 @@ export async function activateMember(
         SET status = 'active',
             company_id = ${finalNodeId || null},
             pending_node_id = NULL,
-            onboarded_at = NOW()
+            onboarded_at = NOW(),
+            last_inbound_at = CASE WHEN ${confirmedByMessage} THEN NOW() ELSE last_inbound_at END
         WHERE id = ${member.id}
     `;
 
@@ -159,8 +161,8 @@ export async function approveMember(c: Context, sql: Sql) {
 
         const member = members[0];
 
-        // OM can only approve for their node
-        if (user.role === 'OM' && member.company_id && member.company_id !== user.nodeId) {
+        const assignedNodeId = member.pending_node_id ?? member.company_id;
+        if (user.role === 'OM' && assignedNodeId && assignedNodeId !== user.nodeId) {
             return c.json({ error: 'Forbidden' }, 403);
         }
 
@@ -189,105 +191,56 @@ export async function approveMember(c: Context, sql: Sql) {
 /**
  * POST /api/members
  * Invite a member to join the OM's node.
- * This does NOT create a new member - it finds an existing pending member and sends them a confirmation message.
- * When the member confirms, their company_id will be set to this node.
+ * Save a pending invitation and ask the worker to confirm in WhatsApp.
  */
 export async function inviteMember(c: Context, sql: Sql) {
     try {
         const user: User = c.get('user');
 
-        // VERCEL ADAPTER FIX: Check if body is pre-parsed
-        // VERCEL ADAPTER FIX: Use helper to handle pre-parsed body
         const body = await getRequestBody(c);
-        const { phoneNumber } = body;
-
-        if (!phoneNumber) {
-            return c.json({ error: 'Phone number is required' }, 400);
+        const phone = typeof body.phoneNumber === 'string' ? normalizePhoneNumber(body.phoneNumber) : '';
+        if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
+            return c.json({ error: 'Enter a valid phone number with the country code.' }, 400);
+        }
+        const targetNodeId = Number(user.role === 'SU' ? body.nodeId ?? user.nodeId : user.nodeId);
+        if (!Number.isSafeInteger(targetNodeId) || targetNodeId < 1) {
+            return c.json({ error: 'Choose a workspace first.' }, 400);
         }
 
-        // Normalize phone number
-        const normalizedPhone = normalizePhoneNumber(phoneNumber);
+        const name = body.fullName || body.name;
+        const fullName = typeof name === 'string' ? name.trim() || null : null;
+        const role = typeof body.role === 'string' ? body.role.trim() || null : null;
+        const language = body.language === 'es' || body.language === 'en' ? body.language : null;
+        const [workspace] = await sql`SELECT name FROM nodes WHERE id = ${targetNodeId}`;
+        if (!workspace) return c.json({ error: 'Workspace unavailable' }, 404);
 
-        // Determine the node ID (OM uses their node, SU can specify)
-        const targetNodeId = user.role === 'SU' && body.nodeId ? body.nodeId : user.nodeId;
-
-        if (!targetNodeId) {
-            return c.json({ error: 'Node ID is required' }, 400);
-        }
-        const fullName = body.fullName || body.name;
-        const role = body.role ? body.role.trim() : 'General Labor';
-
-        // Check if member already exists with this company_id (already in this node)
-        const existingInNode = await sql`
-            SELECT id FROM members 
-            WHERE phone_number = ${normalizedPhone} 
-            AND company_id = ${targetNodeId}
+        const [member] = await sql`
+            INSERT INTO members (phone_number, full_name, role, language_preference, pending_node_id, invited_by, status, domain)
+            VALUES (${phone}, ${fullName}, COALESCE(${role}, 'General Labor'), COALESCE(${language}, 'en'),
+                ${targetNodeId}, ${user.id}, 'pending', 'construction')
+            ON CONFLICT (phone_number) DO UPDATE
+            SET full_name = COALESCE(EXCLUDED.full_name, members.full_name),
+                role = COALESCE(${role}, members.role),
+                language_preference = COALESCE(${language}, members.language_preference, 'en'),
+                pending_node_id = EXCLUDED.pending_node_id,
+                invited_by = EXCLUDED.invited_by,
+                status = 'pending'
+            WHERE members.status IS DISTINCT FROM 'active'
+                AND COALESCE(members.pending_node_id, members.company_id, EXCLUDED.pending_node_id) = EXCLUDED.pending_node_id
+            RETURNING *
         `;
-
-        if (existingInNode.length > 0) {
-            return c.json({
-                error: 'A member with this phone number already exists in this node'
-            }, 409);
+        if (!member) {
+            return c.json({ error: 'This phone number is already active or has an invitation for another workspace.' }, 409);
         }
 
-        // Find existing pending member with this phone number (created when they first messaged)
-        const existingMembers = await sql`
-            SELECT * FROM members 
-            WHERE phone_number = ${normalizedPhone}
-        `;
-
-        let member;
-
-        if (existingMembers.length > 0) {
-            // Member exists - update with pending invitation
-            member = existingMembers[0];
-
-            // Check if already has a company_id (already belongs to another node)
-            if (member.company_id && member.status === 'active') {
-                return c.json({
-                    error: 'This member already belongs to another node'
-                }, 409);
-            }
-
-            // Update member with pending invitation
-            await sql`
-                UPDATE members 
-                SET pending_node_id = ${targetNodeId},
-                    invited_by = ${user.id},
-                    full_name = COALESCE(${fullName || null}, full_name),
-                    role = COALESCE(${role || null}, role),
-                    status = 'pending'
-                WHERE id = ${member.id}
-            `;
-
-            console.log(`[Members] Updated existing member #${member.id} with pending invitation to node ${targetNodeId}`);
-        } else {
-            // No existing member - create a new pending member record
-            const [newMember] = await sql`
-                INSERT INTO members (phone_number, full_name, role, pending_node_id, invited_by, status, domain)
-                VALUES (${normalizedPhone}, ${fullName || null}, ${role}, ${targetNodeId}, ${user.id}, 'pending', 'construction')
-                RETURNING *
-            `;
-            member = newMember;
-            console.log(`[Members] Created new pending member #${member.id} for node ${targetNodeId}`);
-        }
-
-        // Get node name for the message
-        const nodes = await sql`SELECT name FROM nodes WHERE id = ${targetNodeId}`;
-        const nodeName = nodes.length > 0 ? nodes[0].name : 'our team';
-
-        // Send invitation message via WhatsApp
-        try {
-            await sendInvitationMessage(normalizedPhone, fullName, nodeName);
-            console.log(`[Members] Sent invitation to ${normalizedPhone} for node "${nodeName}"`);
-        } catch (err) {
-            console.error('[Members] Failed to send invitation message:', err);
-            // Don't fail the request
-        }
-
+        const delivery = await sendInvitationMessage(phone, member.full_name, workspace.name, getLang(member));
+        const reply = getLang(member) === 'es' ? 'SÍ' : 'YES';
         return c.json({
             member,
-            message: `Invitation sent to ${normalizedPhone}. They will be added to your node when they confirm.`
+            sent: delivery.success,
+            message: delivery.success
+                ? `WhatsApp accepted the invitation. The worker joins when they reply ${reply}.`
+                : `Invitation saved. WhatsApp could not send it. Ask the worker to message ${reply} to Jentyx, or retry from the crew directory.`,
         });
     } catch (error: any) {
         console.error('[Members] Invite error:', error);
@@ -433,13 +386,16 @@ export async function resendConfirmation(c: Context, sql: Sql) {
 
         // Send confirmation message
         try {
+            const lang = getLang(member);
+            let delivery;
             if (member.pending_node_id) {
                 const nodes = await sql`SELECT name FROM nodes WHERE id = ${member.pending_node_id}`;
                 const nodeName = nodes.length > 0 ? nodes[0].name : 'our team';
-                await sendInvitationMessage(member.phone_number, member.full_name, nodeName);
+                delivery = await sendInvitationMessage(member.phone_number, member.full_name, nodeName, lang);
             } else {
-                await sendConfirmationMessage(member.phone_number, member.full_name);
+                delivery = await sendConfirmationMessage(member.phone_number, member.full_name, lang);
             }
+            if (!delivery.success) return c.json({ error: 'WhatsApp could not send the confirmation. Please try again.' }, 502);
             console.log(`[Members] Resent confirmation/invitation to ${member.phone_number}`);
         } catch (err) {
             console.error('[Members] Failed to resend confirmation/invitation:', err);
@@ -472,6 +428,6 @@ export async function confirmMemberByPhone(sql: Sql, phoneNumber: string): Promi
         return { success: false };
     }
 
-    return await activateMember(sql, members[0].id);
+    return await activateMember(sql, members[0].id, undefined, true);
 }
 

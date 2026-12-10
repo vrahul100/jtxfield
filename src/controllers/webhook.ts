@@ -19,6 +19,7 @@ import { t, getLang } from '../services/i18n.js'
 interface Member {
   id: number;
   company_id: number;
+  status: string;
   phone_number: string;
   full_name: string | null;
   domain: string | null;
@@ -29,6 +30,8 @@ interface Member {
 }
 import { handleJoinRequest } from './joinHandler.js'
 import { confirmMemberByPhone } from './members.js'
+import { applyCrewOnboarding, parseCrewOnboarding } from '../services/foremanAgent/crewOnboarding.js';
+import { readTwilioContactCard } from '../services/vcard.js';
 import {
   handleForemanTurn,
   maybeForwardWorkerRelay,
@@ -57,13 +60,12 @@ function isValidTwilioSignature(c: Context, body: any): boolean {
   const signature = c.req.header('X-Twilio-Signature');
 
   if (!authToken) {
-    console.warn('⚠️ Skipping Twilio validation: TWILIO_AUTH_TOKEN is missing in env');
-    return true;
+    console.warn('[Webhook] Cannot validate Twilio request without an auth token');
+    return false;
   }
 
   if (!signature) {
-    console.warn('⚠️ Skipping Twilio validation: X-Twilio-Signature header is missing');
-    return true;
+    return false;
   }
 
   const candidateUrls: string[] = [];
@@ -148,17 +150,14 @@ export const handleTwilioWebhook = async (c: Context, sql: Sql) => {
       const team = confirmResult.nodeName ? ` (${confirmResult.nodeName})` : '';
       const welcomeMsg = t(lang, 'welcome', { name, team });
       const logoUrl = process.env.JENTYX_LOGO_URL;
-      const mediaXml = logoUrl ? `<Media>${logoUrl}</Media>` : '';
+      const mediaXml = logoUrl ? `<Media>${escapeXml(logoUrl)}</Media>` : '';
 
-      return c.text(`<Response><Message><Body>${welcomeMsg}</Body>${mediaXml}</Message></Response>`, 200, { 'Content-Type': 'text/xml' });
+      return c.text(`<Response><Message><Body>${escapeXml(welcomeMsg)}</Body>${mediaXml}</Message></Response>`, 200, { 'Content-Type': 'text/xml' });
     }
     // If not a pending member, continue with normal flow
   }
 
-  // 3. CHECK FOR JOIN REQUEST (before authentication)
-  if (messageText.toUpperCase() === 'JOIN JTX' || messageText.toUpperCase() === 'JOIN') {
-    return await handleJoinRequest(c, sql, normalized, body);
-  }
+  const joinRequest = messageText === 'JOIN JTX' || messageText === 'JOIN';
 
   // 4. QUICK VALIDATION (fast response to Twilio)
   const quickCheck = validator.quickValidate(body);
@@ -171,6 +170,7 @@ export const handleTwilioWebhook = async (c: Context, sql: Sql) => {
   const members = await sql`SELECT * FROM members WHERE phone_number = ${normalized.sender}`
 
   if (members.length === 0) {
+    if (joinRequest) return handleJoinRequest(c, sql, normalized, body);
     console.log("❌ Unknown user → holding tank");
     await handleUnknownUser(sql, normalized, body);
     return c.text('<Response><Message>👋 Hi! You\'re not registered. Please contact your admin.</Message></Response>', 200, { 'Content-Type': 'text/xml' });
@@ -180,13 +180,55 @@ export const handleTwilioWebhook = async (c: Context, sql: Sql) => {
   console.log(`[MEMBER] ${member.full_name} (ID: ${member.id}, Co: ${member.company_id})`);
 
   // 5b. CHECK IF MEMBER IS ASSIGNED TO A COMPANY
-  if (!member.company_id) {
+  if (!member.company_id || member.status !== 'active') {
+    if (joinRequest) return handleJoinRequest(c, sql, normalized, body);
     console.log(`[MEMBER] Pending assignment (no company_id) -> holding tank`);
     await handleUnknownUser(sql, normalized, body);
     const pendingMsg = `⏳ You are registered but waiting for team assignment.
     
 Your message has been saved. An admin will add you to your project soon!`;
     return c.text(`<Response><Message>${pendingMsg}</Message></Response>`, 200, { 'Content-Type': 'text/xml' });
+  }
+
+  const command = normalized.source === 'whatsapp' ? parseCrewOnboarding(normalized.text, normalized.media) : null;
+  const { imageUrls, audioUrls } = extractMediaUrls(normalized);
+  const messageSid = normalized.messageId || null;
+  const hasMedia = imageUrls.length > 0 || audioUrls.length > 0;
+  const replyToProviderId: string | null = body.OriginalRepliedMessageSid || null;
+  let turnAt = new Date().toISOString();
+  const tenant = { nodeId: member.company_id, packId: 'construction' as const };
+  const source = {
+    provider: 'twilio' as const,
+    accountId: body.AccountSid || `node-${member.company_id}`,
+    eventId: messageSid || `ephemeral-${member.id}-${turnAt}`,
+  };
+  const storage = new PostgresHarnessStorage(sql);
+  const reply = (message: string) => c.text(
+    message ? `<Response><Message>${escapeXml(message)}</Message></Response>` : '<Response></Response>',
+    200, { 'Content-Type': 'text/xml' },
+  );
+  async function completeAndReply(message: string) {
+    if (messageSid) await storage.completeReceipt(tenant, source, message);
+    return reply(message);
+  }
+
+  // Provider retries keep the first receipt time, so they do not reawaken a dormant worker.
+  if (messageSid) {
+    const stored = await storage.recordReceipt({
+      ...tenant, version: 1, source, actorId: member.id, receivedAt: turnAt,
+      text: command ? '[crew onboarding]' : normalized.text.trim(),
+      mediaRefs: command ? [] : [...imageUrls, ...audioUrls],
+      ...(replyToProviderId ? { replyToProviderId } : {}),
+    });
+    if (stored.state === 'processed') return reply(stored.acknowledgement ?? '');
+    turnAt = stored.receipt.receivedAt;
+  }
+  await sql`UPDATE members SET last_inbound_at = GREATEST(last_inbound_at, ${turnAt}::timestamptz)
+    WHERE id = ${member.id} AND company_id = ${member.company_id} AND status = 'active'`;
+
+  if (joinRequest) {
+    if (messageSid) await storage.completeReceipt(tenant, source, '');
+    return handleJoinRequest(c, sql, normalized, body);
   }
 
   // 5c. CHECK FOR TOTAL KEYWORDS
@@ -205,48 +247,32 @@ Your message has been saved. An admin will add you to your project soon!`;
         ? `⏱️ Has registrado *${hours} horas* ${tWeek}.`
         : `⏱️ You have logged *${hours} hours* ${tWeek}.`;
     
-    return c.text(`<Response><Message>${msg}</Message></Response>`, 200, { 'Content-Type': 'text/xml' });
+    return completeAndReply(msg);
   }
 
   if (!isHarnessNodeEnabled(member.company_id)) {
     const message = getLang(member) === 'es'
       ? 'La coordinación por mensajes está pausada para tu equipo.'
       : 'Coordination by message is paused for your team.';
-    return c.text(`<Response><Message>${message}</Message></Response>`, 200, { 'Content-Type': 'text/xml' });
+    return completeAndReply(message);
   }
 
-  // 6. EXTRACT MEDIA URLS (worker copies to storage async)
-  const { imageUrls, audioUrls, messageSid } = extractMediaUrls(normalized, body);
-  const hasMedia = imageUrls.length > 0 || audioUrls.length > 0;
-  const replyToProviderId: string | null = body.OriginalRepliedMessageSid || null;
-  const turnAt = new Date().toISOString();
-  const tenant = { nodeId: member.company_id, packId: 'construction' as const };
-  const source = {
-    provider: 'twilio' as const,
-    accountId: body.AccountSid || `node-${member.company_id}`,
-    eventId: messageSid || `ephemeral-${member.id}-${turnAt}`,
-  };
-  const storage = new PostgresHarnessStorage(sql);
-
-  // Record the durable inbound receipt BEFORE running slow media transcription
-  // so Twilio retries on completed messages short-circuit without re-transcribing.
-  if (messageSid) {
-    const preReceipt: InboundReceipt = {
-      ...tenant,
-      version: 1,
-      source,
-      actorId: member.id,
-      receivedAt: turnAt,
-      text: normalized.text.trim(),
-      mediaRefs: [...imageUrls, ...audioUrls],
-      ...(replyToProviderId ? { replyToProviderId } : {}),
-    };
-    const stored = await storage.recordReceipt(preReceipt);
-    if (stored.state === 'processed') {
-      const ack = stored.acknowledgement ?? '';
-      const msg = ack ? `<Message>${escapeXml(ack)}</Message>` : '';
-      return c.text(`<Response>${msg}</Response>`, 200, { 'Content-Type': 'text/xml' });
+  if (command) {
+    if (!isForemanMember(member)) {
+      return completeAndReply(getLang(member) === 'es'
+        ? 'Solo un capataz activo puede agregar trabajadores.' : 'Only an active foreman can add workers.');
     }
+    if (!messageSid) {
+      return reply(getLang(member) === 'es' ? 'No pude verificar el mensaje. Inténtalo otra vez.'
+        : 'I couldn’t verify this message. Please send it again.');
+    }
+    const card = command.kind === 'contact'
+      ? await readTwilioContactCard(command.mediaUrl, source.accountId, messageSid).catch(() => null)
+      : null;
+    const processed = await storage.processReceipt(tenant, source, (_receipt, _storage, tx) =>
+      applyCrewOnboarding(tx, member, command, card));
+    if (!processed) throw new Error('Missing inbound receipt for crew onboarding');
+    return reply(processed.acknowledgement ?? '');
   }
 
   // 6a. Transcribe a standalone voice note up front so its content can be interpreted
@@ -274,8 +300,9 @@ Your message has been saved. An admin will add you to your project soon!`;
         full_name: string | null;
         member_kind: string | null;
         language_preference: string | null;
+        assigned_project_id: number | null;
       }[]>`
-        SELECT id, full_name, member_kind, language_preference
+        SELECT id, full_name, member_kind, language_preference, assigned_project_id
         FROM members
         WHERE company_id = ${member.company_id} AND status = 'active'
       `,
@@ -311,7 +338,7 @@ Your message has been saved. An admin will add you to your project soon!`;
       name: row.full_name || `Member #${row.id}`,
       role: rosterRole(row.member_kind),
       language: row.language_preference === 'es' ? 'es' : 'en',
-      scopeRefs: [],
+      scopeRefs: projectRows.some(project => project.id === row.assigned_project_id) ? [String(row.assigned_project_id)] : [],
     }));
     const openTickets: OpenTicket[] = bucketRows.map(row => ({
       id: row.id,
@@ -363,7 +390,6 @@ Your message has been saved. An admin will add you to your project soon!`;
       if (messageSid) {
         await storage.completeReceipt(tenant, source, system0.reply);
       }
-      await sql`UPDATE members SET last_inbound_at = NOW() WHERE id = ${member.id}`;
       return c.text(
         `<Response><Message>${escapeXml(system0.reply)}</Message></Response>`,
         200,
@@ -416,7 +442,6 @@ Your message has been saved. An admin will add you to your project soon!`;
           if (messageSid) {
             await storage.completeReceipt(tenant, source, terminalReply);
           }
-          await sql`UPDATE members SET last_inbound_at = NOW() WHERE id = ${member.id}`;
           return c.text(
             `<Response><Message>${escapeXml(terminalReply)}</Message></Response>`,
             200,
@@ -448,7 +473,6 @@ Your message has been saved. An admin will add you to your project soon!`;
       if (messageSid) {
         await storage.completeReceipt(tenant, source, foremanTurn.reply);
       }
-      await sql`UPDATE members SET last_inbound_at = NOW() WHERE id = ${member.id}`;
       return c.text(
         `<Response><Message>${escapeXml(foremanTurn.reply)}</Message></Response>`,
         200,
@@ -462,6 +486,7 @@ Your message has been saved. An admin will add you to your project soon!`;
     sql, member, text: intentText, imageUrls, audioUrls, messageSid,
     accountId: source.accountId,
     source: normalized.source,
+    now: new Date(turnAt),
     replyToProviderId: replyToProviderId ?? undefined,
     workLogVerified: jevWorkLogVerified,
     tryRelayReply: (tx, receipt) => maybeForwardWorkerRelay({
@@ -470,14 +495,11 @@ Your message has been saved. An admin will add you to your project soon!`;
     }),
   });
   if (crewTurn.handled) {
-    await sql`UPDATE members SET last_inbound_at = NOW() WHERE id = ${member.id}`;
     const message = crewTurn.reply ? `<Message>${escapeXml(crewTurn.reply)}</Message>` : '';
     return c.text(`<Response>${message}</Response>`, 200, { 'Content-Type': 'text/xml' });
   }
 
-  // Filler ("ok", "thanks", "👍") stays silent to avoid unnecessary outbound messaging cost,
-  // while still refreshing the 24h inbound window. Actual greetings get a short prompt.
-  await sql`UPDATE members SET last_inbound_at = NOW() WHERE id = ${member.id}`;
+  // Filler ("ok", "thanks", "👍") stays silent. Actual greetings get a short prompt.
   if (isSilentFillerMessage(intentText)) {
     if (messageSid) {
       await storage.completeReceipt(tenant, source, '');
@@ -504,10 +526,9 @@ function greetingReply(text: string): string {
 /**
  * Extract raw Twilio media URLs (no copy, worker handles that async)
  */
-function extractMediaUrls(normalized: any, body: any): {
+function extractMediaUrls(normalized: ReturnType<typeof normalizeTwilioPayload>): {
   imageUrls: string[];
   audioUrls: string[];
-  messageSid: string | null;
 } {
   const imageUrls: string[] = [];
   const audioUrls: string[] = [];
@@ -523,7 +544,6 @@ function extractMediaUrls(normalized: any, body: any): {
   return {
     imageUrls,
     audioUrls,
-    messageSid: body.MessageSid || null,
   };
 }
 

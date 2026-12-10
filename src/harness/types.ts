@@ -93,6 +93,7 @@ export interface OutboundIntent extends Scope {
     correlationKey?: string;
     recipientId: number;
     purpose: 'clarification' | 'receipt' | 'missing_fact' | 'blocker' | 'digest' | 'relay' | 'relay_reply' | 'planning';
+    missingFactField?: 'hours' | 'readiness';
     channel: 'whatsapp' | 'sms';
     body: string;
     releaseAt: string;

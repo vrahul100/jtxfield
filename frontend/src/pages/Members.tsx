@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
@@ -27,7 +28,10 @@ export function Members() {
     const confirm = useConfirm();
     const [members, setMembers] = useState<Member[]>([]);
     const [loading, setLoading] = useState(true);
-    const [filter, setFilter] = useState('all');
+    const [params, setParams] = useSearchParams();
+    const status = params.get('status');
+    const filter = status === 'active' || status === 'pending' || status === 'inactive' ? status : 'all';
+    const nodeId = user?.role === 'SU' ? params.get('nodeId') : null;
     const [sortBy, setSortBy] = useState('name');
     const [showAddForm, setShowAddForm] = useState(false);
     const [editingMember, setEditingMember] = useState<Member | null>(null);
@@ -42,17 +46,18 @@ export function Members() {
 
     useEffect(() => {
         setPage(1);
-    }, [filter, search]);
+    }, [filter, search, nodeId]);
 
     useEffect(() => {
         fetchMembers();
-    }, [filter, search, page]);
+    }, [filter, search, page, nodeId]);
 
     const fetchMembers = async () => {
         setRefreshing(true);
         try {
             const params = new URLSearchParams();
             if (filter !== 'all') params.append('status', filter);
+            if (nodeId) params.set('nodeId', nodeId);
             if (search.trim()) params.append('search', search.trim());
             params.append('page', page.toString());
             params.append('limit', '10');
@@ -129,20 +134,23 @@ export function Members() {
         setFormError('');
 
         try {
-            const data = await api<{ message?: string }>('/api/members', {
+            const data = await api<{ message: string; sent: boolean }>('/api/members', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     phoneNumber: formData.phone,
                     fullName: formData.name,
                     role: formData.role,
+                    language: formData.language,
+                    nodeId,
                 }),
             });
 
             setFormData({ name: '', phone: '', language: 'en', domain: 'construction', role: 'General Labor' });
             setShowAddForm(false);
             fetchMembers();
-            toast.success(data?.message || 'Member added successfully!');
+            if (data.sent) toast.success(data.message);
+            else toast.info(data.message);
         } catch (error) {
             console.error('Failed to add member:', error);
             setFormError(error instanceof Error ? error.message : 'An error occurred while adding the member');
@@ -242,7 +250,7 @@ export function Members() {
             <div className="relative">
                 <div className="sticky top-0 z-10 bg-slate-100 pt-2 pb-3 mb-4">
                     <div className="flex justify-between items-center">
-                        <h1 className="text-3xl font-bold text-gray-900">Members</h1>
+                        <h1 className="text-3xl font-bold text-gray-900">Crew directory</h1>
                         <div className="flex gap-2">
                             <button
                                 onClick={() => fetchMembers()}
@@ -262,7 +270,7 @@ export function Members() {
                                 onClick={() => setShowAddForm(!showAddForm)}
                                 className="btn-primary btn-sm"
                             >
-                                {showAddForm ? 'Cancel' : '+ Invite Member'}
+                                {showAddForm ? 'Cancel' : '+ Invite worker'}
                             </button>
                         </div>
                     </div>
@@ -273,7 +281,7 @@ export function Members() {
                     <div className="card p-6 mb-6">
                         <div className="flex justify-between items-center mb-4">
                             <h2 className="text-xl font-semibold">
-                                {editingMember ? 'Edit Member' : 'Invite Member'}
+                                {editingMember ? 'Edit crew member' : 'Invite worker'}
                             </h2>
                             <button
                                 onClick={() => {
@@ -328,21 +336,19 @@ export function Members() {
                                     </p>
                                 )}
                             </div>
+                            <label className="block text-sm font-medium text-gray-700">
+                                Language preference
+                                <select
+                                    value={formData.language}
+                                    onChange={(e) => setFormData({ ...formData, language: e.target.value })}
+                                    className="input-field mt-1"
+                                >
+                                    <option value="en">English</option>
+                                    <option value="es">Español</option>
+                                </select>
+                            </label>
                             {editingMember && (
                                 <>
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                                            Language Preference
-                                        </label>
-                                        <select
-                                            value={formData.language}
-                                            onChange={(e) => setFormData({ ...formData, language: e.target.value })}
-                                            className="input-field"
-                                        >
-                                            <option value="en">English</option>
-                                            <option value="es">Spanish</option>
-                                        </select>
-                                    </div>
                                     <div>
                                         <label className="block text-sm font-medium text-gray-700 mb-1">
                                             Domain
@@ -423,7 +429,12 @@ export function Members() {
                             </label>
                             <select
                                 value={filter}
-                                onChange={(e) => setFilter(e.target.value)}
+                                onChange={(event) => {
+                                    const next = new URLSearchParams(params);
+                                    if (event.target.value === 'all') next.delete('status');
+                                    else next.set('status', event.target.value);
+                                    setParams(next, { replace: true });
+                                }}
                                 className="input-field"
                             >
                                 <option value="all">All</option>
