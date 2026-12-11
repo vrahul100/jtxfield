@@ -19,6 +19,8 @@
     "test:cleanup": "tsx tests/cleanup-test-buckets.ts",
     "db:harness:migrate": "tsx scripts/migrate-harness.ts",
     "db:seed:test": "tsx scripts/seed-test-data.ts",
+    "db:seed:nuke-dev": "tsx scripts/nuke-dev-db.ts --yes",
+    "db:seed:reset-dev": "npm run env:dev && tsx scripts/nuke-dev-db.ts --yes && npm run db:harness:migrate && npm run db:seed:test",
     "db:harness:setup": "npm run db:harness:migrate && npm run db:seed:test"
   },
   "devDependencies": {
