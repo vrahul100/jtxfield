@@ -68,6 +68,34 @@ describe('classifyForemanMessage', () => {
             projectName: 'Downtown',
             question: 'if inspection passed',
         });
+
+        // Worker relays mentioning a ticket ID, @mentions, and team broadcasts
+        expect(classifyForemanMessage('tell rv to update #12 & add more details', false)).toEqual({
+            kind: 'ask_worker',
+            workerName: 'rv',
+            question: 'update #12 & add more details',
+        });
+        expect(classifyForemanMessage('@rv add more details to #12', false)).toEqual({
+            kind: 'ask_worker',
+            workerName: 'rv',
+            question: 'add more details to #12',
+        });
+        expect(classifyForemanMessage('rv: add more details to #12', false)).toEqual({
+            kind: 'ask_worker',
+            workerName: 'rv',
+            question: 'add more details to #12',
+        });
+        expect(classifyForemanMessage('let the team know inspection is at 2pm', false)).toEqual({
+            kind: 'collect_project_status',
+            projectName: 'all',
+            question: 'inspection is at 2pm',
+        });
+        expect(classifyForemanMessage('tell everyone to log hours before 5pm', false)).toEqual({
+            kind: 'collect_project_status',
+            projectName: 'all',
+            question: 'log hours before 5pm',
+        });
+        expect(classifyForemanMessage('tell me who is missing hours', false).kind).toBe('crew_status');
     });
 });
 
@@ -408,8 +436,11 @@ describe('isEligibleForForemanQA', () => {
         expect(isEligibleForForemanQA('who is all my crew ?', false)).toBe(true);
         expect(isEligibleForForemanQA('what projects do we have', false)).toBe(true);
         expect(isEligibleForForemanQA('did Carlos log 4 hours?', false)).toBe(true);
+        expect(isEligibleForForemanQA('rv add more details to #12', false)).toBe(true);
+        expect(isEligibleForForemanQA('what is ticket #12?', false)).toBe(true);
         expect(isEligibleForForemanQA('4 hours drywall', false)).toBe(false);
         expect(isEligibleForForemanQA('#11 change to 5 hours', false)).toBe(false);
+        expect(isEligibleForForemanQA('change ticket 11 to 6 hours', false)).toBe(false);
         expect(isEligibleForForemanQA('1', false)).toBe(false);
         expect(isEligibleForForemanQA('UNDO', false)).toBe(false);
         expect(isEligibleForForemanQA('who is all my crew?', true)).toBe(false);

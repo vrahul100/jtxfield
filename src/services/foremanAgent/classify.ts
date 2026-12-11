@@ -8,15 +8,33 @@ export type ForemanIntent =
     | { kind: 'refuse_payroll_edit' }
     | { kind: 'fall_through' };
 
+const RESERVED_COLON_PREFIXES = new Set([
+    'today',
+    'week',
+    'weekly',
+    'plan',
+    'goal',
+    'goals',
+    'status',
+    'note',
+    'update',
+    'hoy',
+    'semana',
+    'meta',
+    'metas',
+]);
+
+function stripLeadingConnector(text: string): string {
+    return text.replace(/^(?:to|that|about|que)\s+/i, '').trim() || text.trim();
+}
+
 /**
- * High-confidence crew commands only. Photos, ticket ids, and the foreman's own
- * labor ("4 hours drywall") fall through to the worker logger.
+ * High-confidence crew commands only. Photos, direct ticket edits, and the
+ * foreman's own labor ("4 hours drywall") fall through to the worker logger.
  */
 export function classifyForemanMessage(text: string, hasMedia: boolean): ForemanIntent {
     const raw = text.trim();
     if (hasMedia || !raw) return { kind: 'fall_through' };
-    if (/#\d+\b|\bticket\s*#?\s*\d+/i.test(raw)) return { kind: 'fall_through' };
-    if (looksLikeOwnWorkLog(raw)) return { kind: 'fall_through' };
 
     if (/^(?:hi|hey|hello|hola|buenos d[ií]as|buenas tardes|buenas noches|good morning|good afternoon)[!.?\s]*$/i.test(raw)) {
         return { kind: 'greeting' };
@@ -25,14 +43,40 @@ export function classifyForemanMessage(text: string, hasMedia: boolean): Foreman
         return { kind: 'help' };
     }
 
-    // Project-level collection: "ask the Downtown crew for an update" or "check on Downtown crew"
+    // Team-wide broadcast: "let the team know ...", "tell everyone ...", "notify the crew ..."
+    const letTeamKnow = raw.match(
+        /^(?:please\s+)?let\s+(?:the\s+)?(?:team|crew|everyone|all(?:\s+crew)?)\s+know(?:\s+that)?\s+([\s\S]+)$/i,
+    );
+    if (letTeamKnow) {
+        const msg = letTeamKnow[1].trim();
+        if (msg) return { kind: 'collect_project_status', projectName: 'all', question: msg.slice(0, 500) };
+    }
+
+    const broadcastTeam = raw.match(
+        /^(?:please\s+)?(?:ask|tell|text|message|ping|notify|remind|av[ií]sa(?:le|les)?(?:\s+a)?|diles(?:\s+a)?|m[aá]ndales(?:\s+a)?)\s+(?:the\s+team|the\s+crew|everyone|all\s+crew|la\s+cuadrilla|el\s+equipo|todos)\s+([\s\S]+)$/i,
+    );
+    if (broadcastTeam) {
+        const msg = stripLeadingConnector(broadcastTeam[1]);
+        if (msg) return { kind: 'collect_project_status', projectName: 'all', question: msg.slice(0, 500) };
+    }
+
+    // Project-level collection/notice: "ask the Downtown crew for an update", "let the Westside crew know ..."
+    const letProjectKnow = raw.match(
+        /^(?:please\s+)?let\s+(?:the\s+)?([A-Za-z0-9À-ÿ'.-]+(?:\s+[A-Za-z0-9À-ÿ'.-]+)?)\s+crew\s+know(?:\s+that)?\s+([\s\S]+)$/i,
+    );
+    if (letProjectKnow) {
+        const projectName = letProjectKnow[1].trim();
+        const msg = letProjectKnow[2].trim();
+        if (msg) return { kind: 'collect_project_status', projectName, question: msg.slice(0, 500) };
+    }
+
     const askProjectCrew = raw.match(
-        /^(?:please\s+)?(?:ask|check with|ping|text)\s+(?:the\s+)?([A-Za-z0-9À-ÿ'.-]+(?:\s+[A-Za-z0-9À-ÿ'.-]+)?)\s+crew(?:\s+(?:for|about|to|on)\s+([\s\S]+)|\s+([\s\S]+))?$/i,
+        /^(?:please\s+)?(?:ask|check with|ping|text|tell|message|notify|remind)\s+(?:the\s+)?([A-Za-z0-9À-ÿ'.-]+(?:\s+[A-Za-z0-9À-ÿ'.-]+)?)\s+crew(?:\s+(?:for|about|to|on|that)\s+([\s\S]+)|\s+([\s\S]+))?$/i,
     );
     if (askProjectCrew) {
         const projectName = askProjectCrew[1].trim();
         const rawQ = askProjectCrew[2] || askProjectCrew[3] || 'for a status update';
-        return { kind: 'collect_project_status', projectName, question: rawQ.trim() };
+        return { kind: 'collect_project_status', projectName, question: rawQ.trim().slice(0, 500) };
     }
 
     const collectProject = raw.match(
@@ -42,14 +86,45 @@ export function classifyForemanMessage(text: string, hasMedia: boolean): Foreman
         return { kind: 'collect_project_status', projectName: collectProject[1].trim(), question: 'for a status update' };
     }
 
-    // Individual worker query: "ask Carlos if the trench was included"
+    // Individual worker notice/query:
+    // - "let Carlos know ..."
+    // - "@rv add more details to #12" or "rv: add more details to #12"
+    // - "ask Carlos if the trench was included" / "tell rv to update #12 & add more details"
+    const letWorkerKnow = raw.match(
+        /^(?:please\s+)?let\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'.-]{0,40})\s+know(?:\s+that)?\s+([\s\S]+)$/i,
+    );
+    if (letWorkerKnow && !/^(?:me|us|the)$/i.test(letWorkerKnow[1])) {
+        const msg = letWorkerKnow[2].trim();
+        if (msg) return { kind: 'ask_worker', workerName: letWorkerKnow[1], question: msg.slice(0, 500) };
+    }
+
+    const directMention = raw.match(
+        /^(?:@([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'.-]{0,40})|([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'.-]{0,40}):)\s+([\s\S]+)$/,
+    );
+    if (directMention) {
+        const candidate = (directMention[1] || directMention[2] || '').trim();
+        const msg = directMention[3].trim();
+        if (candidate && msg && !RESERVED_COLON_PREFIXES.has(candidate.toLowerCase())) {
+            return { kind: 'ask_worker', workerName: candidate, question: msg.slice(0, 500) };
+        }
+    }
+
     const ask = raw.match(
-        /^(?:please\s+)?(?:ask|text|tell|message|ping|pregunta(?:le)?(?:\s+a)?|dile(?:\s+a)?|m[aá]ndale(?:\s+a)?|escr[ií]bele(?:\s+a)?)\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'.-]{0,40})\s+([\s\S]+)$/i,
+        /^(?:please\s+)?(ask|text|tell|message|ping|remind|notify|have|pregunta(?:le)?(?:\s+a)?|dile(?:\s+a)?|m[aá]ndale(?:\s+a)?|escr[ií]bele(?:\s+a)?|av[ií]sale(?:\s+a)?|recu[eé]rdale(?:\s+a)?)\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'.-]{0,40})\s+([\s\S]+)$/i,
     );
     if (ask) {
-        const question = ask[2].trim();
-        if (question) return { kind: 'ask_worker', workerName: ask[1], question: question.slice(0, 500) };
+        const verb = ask[1].toLowerCase();
+        const workerName = ask[2];
+        if (!/^(?:me|us|the)$/i.test(workerName)) {
+            const rawQuestion = ask[3].trim();
+            const shouldStripConnector = /^(?:tell|remind|notify|have|dile|av[ií]sale|recu[eé]rdale)/.test(verb);
+            const question = shouldStripConnector ? stripLeadingConnector(rawQuestion) : rawQuestion;
+            if (question) return { kind: 'ask_worker', workerName, question: question.slice(0, 500) };
+        }
     }
+
+    if (/#\d+\b|\bticket\s*#?\s*\d+/i.test(raw)) return { kind: 'fall_through' };
+    if (looksLikeOwnWorkLog(raw)) return { kind: 'fall_through' };
 
     if (/\b(?:change|set|update|correct|cambia|pon)\b/i.test(raw) && /\b(?:hours|horas|hrs|hr)\b/i.test(raw)) {
         return { kind: 'refuse_payroll_edit' };

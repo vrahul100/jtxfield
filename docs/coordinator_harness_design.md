@@ -2,9 +2,12 @@
 
 **Status:** Canonical design for the coordination harness. Use this document for
 architecture and workflow behavior.\
-**Mental Model:** [Coordination Harness Mental Model](./harness_mental_model.md)\
+**Mental Model:**
+[Coordination Harness Mental Model](./harness_mental_model.md)\
 **Initial Vertical:** Construction (`foreman` + `crew` — **AI Dispatcher**)\
-**Next Adjacent Verticals:** Restoration & Insurance Cleanup (`restoration`), Property Maintenance & Commercial Facilities (`property_maintenance`), Solar / Roofing / HVAC Field Installers
+**Next Adjacent Verticals:** Restoration & Insurance Cleanup (`restoration`),
+Property Maintenance & Commercial Facilities (`property_maintenance`), Solar /
+Roofing / HVAC Field Installers
 
 ---
 
@@ -27,12 +30,12 @@ monitors incoming evidence, follows up on outstanding facts under the configured
 workflow and escalates decisions to the manager.
 
 **Correlating unsolicited updates.** A quote or ticket reference supplies its
-bound scope after authorization. An explicit project or property in the report can
-identify the scope directly. Otherwise use the sender’s applicable assignments
-at the time of the work. If two scopes fit, retain the report and ask one
-question before posting it. Once resolved, write one source report and let each
-relevant goal evaluate it independently. A crew member can submit a normal
-project report even when the manager has no active goal for that project.
+bound scope after authorization. An explicit project or property in the report
+can identify the scope directly. Otherwise use the sender’s applicable
+assignments at the time of the work. If two scopes fit, retain the report and
+ask one question before posting it. Once resolved, write one source report and
+let each relevant goal evaluate it independently. A crew member can submit a
+normal project report even when the manager has no active goal for that project.
 
 **1. Complete the crew member’s report.** A field worker can log work, hours,
 and photo/voice evidence across construction, restoration, or property
@@ -53,10 +56,10 @@ result and queue its delivery to the manager. At the deadline, apply the job’s
 timeout policy and retain exactly what is outstanding. Track delivery of the
 result separately so a retry cannot reopen a settled question.
 
-| Manager request                                     | Existing evidence                                                        | Next action and completion condition                                                                                                                                                                                          |
-| --------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| “Get today’s hours for the Westside crew.”          | Two of three assigned workers have completed logs.                       | Ask the third worker for the missing hours. If they complete their log independently before dispatch, suppress the ping. Return the scoped totals when all three have reported, or identify the outstanding worker at expiry. |
-| “Westside framing ready for inspection by Thu noon.” | Crew logged hours and reported `"waiting on brackets"`.                 | Escalate the blocker to the foreman, relay authorization back to the crew, and close the goal once the authorized site lead confirms readiness.                                                                              |
+| Manager request                                      | Existing evidence                                       | Next action and completion condition                                                                                                                                                                                          |
+| ---------------------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| “Get today’s hours for the Westside crew.”           | Two of three assigned workers have completed logs.      | Ask the third worker for the missing hours. If they complete their log independently before dispatch, suppress the ping. Return the scoped totals when all three have reported, or identify the outstanding worker at expiry. |
+| “Westside framing ready for inspection by Thu noon.” | Crew logged hours and reported `"waiting on brackets"`. | Escalate the blocker to the foreman, relay authorization back to the crew, and close the goal once the authorized site lead confirms readiness.                                                                               |
 
 Both workflows share a thread. A single explicit crew report can complete a
 ticket and supply evidence for a manager job. A quoted answer to a manager
@@ -130,8 +133,8 @@ announcements.
 
 Users are never forced onto either WhatsApp or the web app—each person uses the
 surface that is easiest in the moment. Foremen and managers working in **Jentyx
-Work** can interact with the **AI Dispatcher** through a collapsible side chat bar
-without switching to WhatsApp.
+Work** can interact with the **AI Dispatcher** through a collapsible side chat
+bar without switching to WhatsApp.
 
 - **Same harness, zero Twilio routing:** Messages sent from the side chat bar
   hit an authenticated app endpoint (e.g., `POST /api/dispatcher/chat` and
@@ -627,8 +630,8 @@ increasing baseline messaging volume.
 ## 6. Durable data model
 
 The following domain tables unify coordinator state and crew session state
-alongside existing domain SoR tables (`buckets`, `txns`, `co_packets`, `projects`
-for Construction and adjacent field-ops packs):
+alongside existing domain SoR tables (`buckets`, `txns`, `co_packets`,
+`projects` for Construction and adjacent field-ops packs):
 
 ### Canonical pack-agnostic goals and child jobs
 
@@ -845,9 +848,9 @@ Two distinct timing classes keep latency tight without abusing cron:
      configured), and route 4h-unresolved `PENDING_PROJECT` buckets to node
      Inbox.
    - **Evaluate Pack Schedules:** Using `nodes.timezone` per tenant:
-     - Construction & adjacent field packs: `08:00` local planning check, `09:30`
-       local missing-hours alert, `16:00` foreman portfolio digest, and `16:30`
-       local single worker daily receipt.
+     - Construction & adjacent field packs: `08:00` local planning check,
+       `09:30` local missing-hours alert, `16:00` foreman portfolio digest, and
+       `16:30` local single worker daily receipt.
 
 ---
 
@@ -878,10 +881,16 @@ Two distinct timing classes keep latency tight without abusing cron:
 
 ### Pack 2+: Adjacent Field-Crew Verticals (`restoration`, `property_maintenance`)
 
-- **Shared spine:** Same `Company → Sites/Properties → Supervisor/Foreman → Bilingual Crew` hierarchy, same quiet-hours policy, same WhatsApp transport, and zero core schema changes.
+- **Shared spine:** Same
+  `Company → Sites/Properties → Supervisor/Foreman → Bilingual Crew` hierarchy,
+  same quiet-hours policy, same WhatsApp transport, and zero core schema
+  changes.
 - **Vertical differences live purely in registered `ConciergeProcess` plugins:**
-  - **`restoration`:** Required before/during/after photo proof & moisture log checks for insurance billing, equipment/material blocker mediation, scope-change capture.
-  - **`property_maintenance`:** Multi-property work-order hours per property, proof-of-completion photos, owner/PM extra-repair approvals.
+  - **`restoration`:** Required before/during/after photo proof & moisture log
+    checks for insurance billing, equipment/material blocker mediation,
+    scope-change capture.
+  - **`property_maintenance`:** Multi-property work-order hours per property,
+    proof-of-completion photos, owner/PM extra-repair approvals.
 
 ---
 
@@ -893,8 +902,8 @@ Every external dependency (`clock`, `channelAdapter`, `jevClient`, `translator`,
 - **Deterministic Timeline Tests (`vitest`):** Script full multi-party days
   (7:00 AM crew photo burst → 1:00 PM foreman fan-out → bilingual dual-purpose
   worker reply → 4:30 PM worker daily receipt → 8:30 PM quiet-hours hold →
-  expiry at 4:30 AM with an 8h TTL; a separate 11:00 PM hold releases at 6:30 AM;
-  plus 2-way blocker mediation) in milliseconds.
+  expiry at 4:30 AM with an 8h TTL; a separate 11:00 PM hold releases at 6:30
+  AM; plus 2-way blocker mediation) in milliseconds.
 - **Jev Calibration Benchmarks:** Replay real anonymized WhatsApp & Whisper
   voice transcripts against live `@typesafe-ai/sdk` to tune confidence
   thresholds (`auto-execute` vs `clarify` vs `System 2 escalate`) and measure
@@ -904,13 +913,13 @@ Every external dependency (`clock`, `channelAdapter`, `jevClient`, `translator`,
 
 ### Acceptance and rollout decisions
 
-| Replay or experiment                                                              | Acceptance observation                                                                                                     |
-| --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Known project, stated hours, one complete crew report                             | One project-linked work entry appears on the worker’s local-date timesheet. Redelivery and restart preserve that outcome.  |
+| Replay or experiment                                                              | Acceptance observation                                                                                                        |
+| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Known project, stated hours, one complete crew report                             | One project-linked work entry appears on the worker’s local-date timesheet. Redelivery and restart preserve that outcome.     |
 | Two open tickets, “3.5 on the trench,” followed by “the second one” when needed   | A single eligible ticket receives the hours. An ambiguous first turn has zero writes. Resolving it reuses the original value. |
-| Weekly goal crosses midnight and a reminder races an independent report           | The same goal survives the session boundary. A satisfied requirement at the pre-send check suppresses dispatch.            |
-| Goal owner changes or a foreman loses project scope while a prompt is outstanding | Revalidation prevents a stale confirmation or reminder from acting under the previous assignment.                          |
-| Jev unavailable                                                                   | Closed questions, explicit updates, timers and goal completion continue. Unresolved reports remain recoverable.            |
+| Weekly goal crosses midnight and a reminder races an independent report           | The same goal survives the session boundary. A satisfied requirement at the pre-send check suppresses dispatch.               |
+| Goal owner changes or a foreman loses project scope while a prompt is outstanding | Revalidation prevents a stale confirmation or reminder from acting under the previous assignment.                             |
+| Jev unavailable                                                                   | Closed questions, explicit updates, timers and goal completion continue. Unresolved reports remain recoverable.               |
 
 Baseline with the current handlers. Replay ambiguous turns with the candidate
 set as it existed at receipt time, then shadow Jev without dispatch or writes.
@@ -947,8 +956,8 @@ Preserve live `/twhook` behavior, `workerConversation.ts`, and
    available during outages. Add translation, dual-purpose confirmations,
    fan-out and schedules incrementally.
 5. **Ship the foreman sidekick across two projects.** Enable planning prompts,
-   durable goals, project-update reconciliation, 2-way blocker mediation, 4:30 PM
-   crew receipts, and a portfolio digest. Replay the weekly example across a
+   durable goals, project-update reconciliation, 2-way blocker mediation, 4:30
+   PM crew receipts, and a portfolio digest. Replay the weekly example across a
    restart. Verify the Wednesday timesheet, the blocked milestone, suppression
    of obsolete reminders and a final status for each project.
 6. **Expand via adjacent field-crew packs & accounting integrations.** Add
@@ -1048,3 +1057,5 @@ Approvals → Payroll/Billing):
 | 1    | Restoration & Insurance Cleanup (water/fire/mold — Servpro-style & independents)                     | Identical bilingual crews + project leads; heavy WhatsApp photo bursts, daily labor logs, equipment/material blockers, scope changes.                                 | Highest urgency & willingness to pay: insurance adjusters literally refuse payment without timestamped before/during/after photos and labor proof. |
 | 2    | Property Management / Commercial Maintenance & Landscaping (HOA, multifamily, commercial facilities) | One supervisor runs roving bilingual crews across 15–40 properties/week; work-order hours per property, proof-of-completion photos, owner approvals on extra repairs. | Highest recurring predictability: year-round multi-property contracts (no boom/bust project gaps).                                                 |
 | 3    | Solar / Roofing / HVAC / EV Field Installers                                                         | Site lead + install crew, inspection-readiness milestones (already built!), permit/material blockers, install proof photos, hours per address.                        | High ticket value and near-identical milestone/inspection vocabulary to Construction.                                                              |
+
+## Tools

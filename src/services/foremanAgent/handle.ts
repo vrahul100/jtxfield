@@ -312,8 +312,8 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
         return {
             handled: true,
             reply: lang === 'es'
-                ? 'Escríbeme como a un dispatcher.\n• Comparte un contacto o escribe "Agrega Juan Pérez +12025550123 a Westside".\n• "quién falta"\n• "cómo va la cuadrilla"\n• "pregúntale a Carlos si incluyó la zanja"\n• "cierre"\n\nLas fotos y "4 horas tablaroca" siguen registrando tu propio trabajo.\nNo invento horas ni cambio el tiempo de nadie desde aquí.'
-                : 'Text me like a dispatcher.\n• Share a contact or text "Add Juan Perez +12025550123 to Westside".\n• "who\'s missing hours"\n• "how\'s the crew"\n• "ask Carlos if the trench was included"\n• "wrap up"\n\nPhotos and "4 hours drywall" still log your own work.\nI won\'t invent hours or rewrite someone\'s time from this thread.',
+                ? 'Escríbeme como a un dispatcher.\n• "quién falta" / "cómo va la cuadrilla"\n• "dile a Carlos que agregue fotos a #12" o "@Carlos revisa #12"\n• "avisa a la cuadrilla que la inspección es a las 2"\n• "Hoy: terminar framing en Westside"\n• "cierre"\n\nLas fotos y "4 horas tablaroca" siguen registrando tu propio trabajo.\nNo invento horas ni cambio el tiempo de nadie desde aquí.'
+                : 'Text me like a dispatcher.\n• "who\'s missing hours" / "how\'s the crew"\n• "tell Carlos to add photos to #12" or "@Carlos check #12"\n• "let the team know inspection is at 2pm" or "ask the Westside crew for an update"\n• "Today: finish Westside framing"\n• "wrap up"\n\nPhotos and "4 hours drywall" still log your own work.\nI won\'t invent hours or rewrite someone\'s time from this thread.',
         };
     }
 
@@ -475,9 +475,22 @@ async function collectProjectStatus(
     now: Date,
     lang: 'en' | 'es',
 ): Promise<string> {
-    const matchedMembers = crew.filter(member => matchesCrewJob(member, intent.projectName));
+    const isAllCrew = /^(?:all|everyone|team|crew|the team|the crew|all crew|todos|equipo|cuadrilla)$/i.test(
+        intent.projectName.trim(),
+    );
+    const matchedMembers = isAllCrew
+        ? crew
+        : crew.filter(member => matchesCrewJob(member, intent.projectName));
+    const targetLabel = isAllCrew
+        ? (lang === 'es' ? 'la cuadrilla' : 'the team')
+        : intent.projectName;
 
     if (matchedMembers.length === 0) {
+        if (isAllCrew) {
+            return lang === 'es'
+                ? 'No tengo miembros activos en la cuadrilla para enviar este mensaje.'
+                : 'No active crew members found to message.';
+        }
         return lang === 'es'
             ? `No encuentro a nadie trabajando en "${intent.projectName}" hoy.`
             : `No one is currently logged on "${intent.projectName}" today.`;
@@ -492,7 +505,7 @@ async function collectProjectStatus(
     for (const worker of matchedMembers) {
         const body = workerQuestion(worker, input.foreman.full_name || 'Your foreman', question);
         const status = await dispatchWorkerRelay(
-            input, worker, question, body, timeZone, now, 'fan_out', intent.projectName,
+            input, worker, question, body, timeZone, now, 'fan_out', isAllCrew ? undefined : intent.projectName,
         );
         if (status === 'sent') sentNames.push(worker.fullName);
         else if (status === 'held') heldNames.push(worker.fullName);
@@ -503,14 +516,14 @@ async function collectProjectStatus(
     if (sentNames.length === 0 && heldNames.length === 0 && queuedNames.length === 0) {
         const skippedList = skippedNames.join(', ');
         return lang === 'es'
-            ? `No pude enviar preguntas a la cuadrilla de ${intent.projectName}. Todos están fuera de la ventana de 24h o ya fueron consultados hoy (${skippedList}).`
-            : `Could not text the ${intent.projectName} crew. All workers are outside the 24h window or were already pinged today (${skippedList}).`;
+            ? `No pude enviar el mensaje a ${targetLabel}. Todos están fuera de la ventana de 24h o ya fueron consultados hoy (${skippedList}).`
+            : `Could not text ${targetLabel}. All workers are outside the 24h window or were already pinged today (${skippedList}).`;
     }
 
     if (heldNames.length > 0 && sentNames.length === 0 && queuedNames.length === 0) {
         return lang === 'es'
-            ? `Horas tranquilas para ${intent.projectName}. Dejé en cola la pregunta para ${heldNames.join(' y ')} hasta las 6:30 AM.`
-            : `Quiet hours for ${intent.projectName}. Queued the question for ${heldNames.join(' & ')} until 6:30 AM.`;
+            ? `Horas tranquilas para ${targetLabel}. Dejé el mensaje en cola para ${heldNames.join(' y ')} hasta las 6:30 AM.`
+            : `Quiet hours for ${targetLabel}. Queued the message for ${heldNames.join(' & ')} until 6:30 AM.`;
     }
 
     const skippedNote = skippedNames.length > 0
@@ -522,8 +535,12 @@ async function collectProjectStatus(
 
     const sentNote = sentNames.length > 0
         ? (lang === 'es'
-            ? `Le pregunté a ${sentNames.join(' y ')} en ${intent.projectName}: "${question}".`
-            : `Asked ${sentNames.join(' & ')} on ${intent.projectName}: "${question}".`)
+            ? (isAllCrew
+                ? `Le escribí al equipo (${sentNames.join(' y ')}): "${question}".`
+                : `Le pregunté a ${sentNames.join(' y ')} en ${targetLabel}: "${question}".`)
+            : (isAllCrew
+                ? `Texted the team (${sentNames.join(' & ')}): "${question}".`
+                : `Asked ${sentNames.join(' & ')} on ${targetLabel}: "${question}".`))
         : '';
     const queuedNote = queuedNames.length > 0
         ? (lang === 'es' ? ` En cola para ${queuedNames.join(', ')}.` : ` Queued for ${queuedNames.join(', ')}.`)

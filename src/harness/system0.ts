@@ -501,12 +501,20 @@ export function makeScopeWorkCandidate(
     };
 }
 
+function isRelayDirective(text: string): boolean {
+    return /^(?:please\s+)?(?:ask|tell|ping|text|message|remind|notify|have|let\s+(?:the\s+)?(?:team|crew|everyone|\S+)\s+know|pregunta(?:le|les)?|dile|diles|m[aá]nda(?:le|les)?|escr[ií]be(?:le|les)?|av[ií]sa(?:le|les)?|recu[eé]rda(?:le|les)?)\b/i.test(
+        text.trim(),
+    );
+}
+
 function detectOtherWorkerPayrollAttempt(
     text: string,
     actor: RosterMember,
     roster: RosterMember[],
     openTickets: OpenTicket[],
 ): { refused: true; ownerName: string; ticketId: number | null } | null {
+    if (isRelayDirective(text)) return null;
+
     const ticketIds = extractTicketIds(text);
     const mentionsHoursEdit =
         /\b(?:change|set|update|correct|put|log|make|cambia|pon|actualiza|corrige)\b/i.test(text)
@@ -981,25 +989,32 @@ export function resolveDeterministicRoute(
 
         const ticket = openTickets.find(t => t.id === namedId);
         if (ticket && ticket.ownerId !== context.actor.id) {
-            const owner = roster.find(m => m.id === ticket.ownerId);
-            const ownerName = owner?.name.split(/\s+/)[0] ?? 'the owner';
-            return baseOutcome(receipt, {
-                handled: true,
-                status: 'refused',
-                command: 'refused',
-                proposal: makeProposal(receipt, { kind: 'unresolved' }),
-                preservedPendingTurn: conflictsWithPending,
-                nextPendingTurn: preservedTurn,
-                refusal: {
-                    reasonCode: 'FORBIDDEN_PAYROLL_WRITE',
-                    message: lang === 'es'
-                        ? `Solo ${ownerName} puede editar #${ticket.id}.`
-                        : `Only ${ownerName} can change hours on #${ticket.id}.`,
-                },
-            });
+            const attemptsDirectWrite =
+                receipt.mediaRefs.length > 0
+                || isMediaAnnouncement(text)
+                || trailingHours(text) != null
+                || extractHoursFromText(text) != null;
+            if (attemptsDirectWrite && !isRelayDirective(text)) {
+                const owner = roster.find(m => m.id === ticket.ownerId);
+                const ownerName = owner?.name.split(/\s+/)[0] ?? 'the owner';
+                return baseOutcome(receipt, {
+                    handled: true,
+                    status: 'refused',
+                    command: 'refused',
+                    proposal: makeProposal(receipt, { kind: 'unresolved' }),
+                    preservedPendingTurn: conflictsWithPending,
+                    nextPendingTurn: preservedTurn,
+                    refusal: {
+                        reasonCode: 'FORBIDDEN_PAYROLL_WRITE',
+                        message: lang === 'es'
+                            ? `Solo ${ownerName} puede editar #${ticket.id}.`
+                            : `Only ${ownerName} can change hours on #${ticket.id}.`,
+                    },
+                });
+            }
         }
 
-        if (ticket) {
+        if (ticket && ticket.ownerId === context.actor.id) {
             if (!isEditable(ticket.lifecycleState)) {
                 return baseOutcome(receipt, {
                     handled: true,

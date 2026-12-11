@@ -92,10 +92,23 @@ export function looksLikeQuestion(text: string): boolean {
 export function isEligibleForForemanQA(text: string, hasMedia: boolean): boolean {
     const trimmed = text.trim();
     if (hasMedia || !trimmed) return false;
-    if (/#\d+\b|\bticket\s*#?\s*\d+/i.test(trimmed)) return false;
     if (SHORT_CONTROL_RE.test(trimmed)) return false;
 
     const hasHours = /\d+(?:[.,]\d+)?\s*(?:h|hr|hrs|hour|hours|horas)\b/i.test(trimmed);
+    const hasTicketRef = /#\d+\b|\bticket\s*#?\s*\d+/i.test(trimmed);
+    if (hasTicketRef) {
+        // Direct own-ticket edits ("#11 change to 5 hours", "#11 4h", "change ticket 11 to 6")
+        // stay on the deterministic crew logger, while foreman questions or worker relays
+        // referencing a ticket ("rv add more details to #12", "what is #12?") go to QA/dispatch.
+        const isDirectTicketEdit =
+            hasHours
+            || /^#\d+\b/i.test(trimmed)
+            || /^(?:change|set|update|correct|edit|cambia|pon|actualiza)\s+(?:ticket\s*)?#?\d+/i.test(trimmed);
+        if (isDirectTicketEdit && !looksLikeQuestion(trimmed)) {
+            return false;
+        }
+    }
+
     if (hasHours && !looksLikeQuestion(trimmed)) return false;
 
     return true;
@@ -172,12 +185,12 @@ export const FOREMAN_QA_TOOLS: ChatCompletionTool[] = [
         type: 'function',
         function: {
             name: 'relay_to_worker',
-            description: 'Send a policy-gated question or check-in to a specific crew member (enforces quiet hours, 1-relay-per-shift cap, and 24h WhatsApp window).',
+            description: 'Send a policy-gated message, instruction, or question to a specific crew member (including asking them to update or add details to their own ticket like #12). Enforces quiet hours, 1-relay-per-shift cap, and 24h WhatsApp window.',
             parameters: {
                 type: 'object',
                 properties: {
                     worker_name: { type: 'string', description: 'First name or full name of the crew member.' },
-                    question: { type: 'string', description: 'The question or message to relay to the worker.' },
+                    question: { type: 'string', description: 'The question, note, or instruction to relay to the worker.' },
                 },
                 required: ['worker_name', 'question'],
                 additionalProperties: false,
@@ -188,12 +201,12 @@ export const FOREMAN_QA_TOOLS: ChatCompletionTool[] = [
         type: 'function',
         function: {
             name: 'relay_to_project_crew',
-            description: 'Send a policy-gated status question to all crew members logged on a specific project today.',
+            description: 'Send a policy-gated message or status question to crew members on a specific project, or pass project_name="all" to notify the entire active team.',
             parameters: {
                 type: 'object',
                 properties: {
-                    project_name: { type: 'string', description: 'Project name to fan out to.' },
-                    question: { type: 'string', description: 'The status question to ask the project crew.' },
+                    project_name: { type: 'string', description: 'Project name to fan out to, or "all" for the entire team.' },
+                    question: { type: 'string', description: 'The message or status question to send to the crew.' },
                 },
                 required: ['project_name', 'question'],
                 additionalProperties: false,
@@ -247,9 +260,9 @@ function buildSystemPrompt(foremanName: string, lang: 'en' | 'es', todayLabel: s
         'Strict rules:',
         '1. Use the provided read tools to look up real crew, hours, tickets, projects, and goals. NEVER invent names, hours, projects, or statuses.',
         '2. Use recent conversation context to resolve follow-ups (e.g., "what about Westside?" or "ask him if framing is done").',
-        '3. If the foreman wants to message/check with a worker, fan out to a project crew, or set a goal, call the policy-gated action tool (relay_to_worker, relay_to_project_crew, or create_goal).',
+        '3. If the foreman wants to message, instruct, or check with a worker (including addressing them by name like "rv add more details to #12"), notify a project crew or the entire team (project_name="all"), or set a goal, call the policy-gated action tool (relay_to_worker, relay_to_project_crew, or create_goal). If unsure whether the first word is a crew member, call list_crew first.',
         '4. If the foreman is reporting their own work to log (not asking a question or dispatching crew), call handoff_to_work_log immediately.',
-        '5. You CANNOT edit payroll or change anyone’s hours. If asked to change someone’s hours, refuse and say the worker must text the correction or edit it in the office app.',
+        '5. You CANNOT edit payroll or change anyone’s hours directly. If asked to change someone’s hours directly, refuse and say the worker must text the correction or edit it in the office app — however, relaying a request for the worker to update their own ticket is allowed via relay_to_worker.',
         '6. Keep replies short, scannable, and accurate (use simple "•" bullets for lists).',
     ].join('\n');
 }

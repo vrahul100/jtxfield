@@ -90,6 +90,37 @@ describe('System 0 production entry (system0.ts)', () => {
         }
     });
 
+    it('gateSystem0 allows foreman relays and Q&A referencing another worker’s #ticket', () => {
+        const ctx = {
+            actor: sam,
+            roster: [sam, mike],
+            openTickets: [{
+                id: 19,
+                ownerId: mike.id,
+                scopeKind: 'project' as const,
+                scopeRef: '101',
+                summary: 'Framing',
+                hours: 3.5,
+                lifecycleState: 'ACTIVE_TODAY' as const,
+                revision: 1,
+                updatedAt: '2026-09-26T19:00:00.000Z',
+            }],
+        };
+
+        const relay = gateSystem0(receipt('tell Mike to update #19 & add more details'), ctx);
+        expect(relay.kind).toBe('continue');
+        expect(relay.outcome.command).toBe('foreman_ask_worker');
+        expect(relay.outcome.resolvedRecipientId).toBe(mike.id);
+
+        const addressed = gateSystem0(receipt('Mike add more details to #19'), ctx);
+        expect(addressed.kind).toBe('continue');
+        expect(addressed.outcome.status).not.toBe('refused');
+
+        const question = gateSystem0(receipt('what is on #19?'), ctx);
+        expect(question.kind).toBe('continue');
+        expect(question.outcome.status).not.toBe('refused');
+    });
+
     it('keeps system0 standalone from routing.ts and vercel.json on a single harness scheduler', async () => {
         const fs = await import('node:fs');
         const system0Src = fs.readFileSync(new URL('../../src/harness/system0.ts', import.meta.url), 'utf8');
