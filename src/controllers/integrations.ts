@@ -6,15 +6,23 @@ import { getRequestBody } from '../utils/request.js';
 export async function submitIntegrationInterest(c: Context, sql: Sql) {
     try {
         const user: User = c.get('user');
-        const { integrationName } = await getRequestBody(c);
+        const body = await getRequestBody(c);
+        const integrationName = typeof body.integrationName === 'string' ? body.integrationName.trim() : '';
+        const notes = typeof body.notes === 'string' ? body.notes.trim() || null : null;
 
         if (!integrationName) {
             return c.json({ error: 'Integration name is required' }, 400);
         }
 
+        let companyName: string | null = typeof body.companyName === 'string' ? body.companyName.trim() || null : null;
+        if (!companyName && user.nodeId) {
+            const [node] = await sql`SELECT name FROM nodes WHERE id = ${user.nodeId}`;
+            companyName = node?.name ?? null;
+        }
+
         const [interest] = await sql`
-            INSERT INTO integration_interest (node_id, integration_name, status)
-            VALUES (${user.nodeId}, ${integrationName}, 'PENDING')
+            INSERT INTO integration_interest (company_name, user_email, integration_name, notes)
+            VALUES (${companyName}, ${user.email}, ${integrationName}, ${notes})
             RETURNING *
         `;
 

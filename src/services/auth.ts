@@ -43,7 +43,7 @@ export async function createUser(
 ): Promise<User> {
     const passwordHash = await hashPassword(data.password);
 
-    const [user] = await sql`
+    const [dbUser] = await sql`
         INSERT INTO users (email, password_hash, role, node_id, full_name, is_active)
         VALUES (
             ${data.email},
@@ -56,7 +56,17 @@ export async function createUser(
         RETURNING *
     `;
 
-    return user as User;
+    return {
+        id: dbUser.id,
+        email: dbUser.email,
+        passwordHash: dbUser.password_hash,
+        role: dbUser.role,
+        nodeId: dbUser.node_id,
+        fullName: dbUser.full_name,
+        isActive: dbUser.is_active,
+        createdAt: dbUser.created_at,
+        updatedAt: dbUser.updated_at,
+    } as User;
 }
 
 /**
@@ -155,7 +165,7 @@ export async function updateUser(
     const nodeId = data.nodeId ?? null;
     const isActive = data.isActive ?? null;
 
-    const [user] = await sql`
+    const [dbUser] = await sql`
         UPDATE users SET
             email = COALESCE(${email}, email),
             full_name = COALESCE(${fullName}, full_name),
@@ -166,7 +176,21 @@ export async function updateUser(
         RETURNING *
     `;
 
-    return user as User;
+    if (!dbUser) {
+        return dbUser as User;
+    }
+
+    return {
+        id: dbUser.id,
+        email: dbUser.email,
+        passwordHash: dbUser.password_hash,
+        role: dbUser.role,
+        nodeId: dbUser.node_id,
+        fullName: dbUser.full_name,
+        isActive: dbUser.is_active,
+        createdAt: dbUser.created_at,
+        updatedAt: dbUser.updated_at,
+    } as User;
 }
 
 /**

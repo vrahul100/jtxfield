@@ -276,7 +276,7 @@ export async function updateMember(c: Context, sql: Sql) {
                 status = COALESCE(${status}, status),
                 language_preference = COALESCE(${languagePreference}, language_preference)
             WHERE id = ${memberId}
-            ${user.role === 'OM' ? sql`AND company_id = ${user.nodeId}` : sql``}
+            ${user.role === 'OM' ? sql`AND COALESCE(company_id, pending_node_id) = ${user.nodeId}` : sql``}
             RETURNING *
         `;
 
@@ -335,8 +335,9 @@ export async function deleteMember(c: Context, sql: Sql) {
 
         const member = members[0];
 
-        // OM can only delete members from their node
-        if (user.role === 'OM' && member.company_id !== user.nodeId) {
+        // OM can only delete members from their node (active or pending invitation)
+        const memberNodeId = member.company_id ?? member.pending_node_id;
+        if (user.role === 'OM' && memberNodeId !== user.nodeId) {
             return c.json({ error: 'Forbidden' }, 403);
         }
 

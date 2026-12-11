@@ -46,17 +46,15 @@ export async function getTimesheetDetails(c: Context, sql: Sql) {
 
         if (!memberId || !weekStart) return c.json({ error: 'Missing parameters' }, 400);
 
-        let conditions = [`b.member_id = ${memberId}`];
-        conditions.push(`DATE_TRUNC('week', b.created_at) = DATE_TRUNC('week', CAST('${weekStart}' AS timestamp))`);
-        if (user.role === 'OM') conditions.push(`b.node_id = ${user.nodeId}`);
-
-        const tickets = await sql.unsafe(`
-            SELECT b.*, p.name as project_name 
+        const tickets = await sql`
+            SELECT b.*, p.name as project_name
             FROM buckets b
             LEFT JOIN projects p ON b.project_id = p.id
-            WHERE ${conditions.join(' AND ')}
+            WHERE b.member_id = ${memberId}
+              AND DATE_TRUNC('week', b.created_at) = DATE_TRUNC('week', CAST(${weekStart} AS timestamp))
+              ${user.role === 'OM' ? sql`AND b.node_id = ${user.nodeId}` : sql``}
             ORDER BY b.created_at ASC
-        `);
+        `;
 
         return c.json({ tickets });
     } catch (error: any) {
@@ -82,11 +80,24 @@ export async function approveTimesheet(c: Context, sql: Sql) {
             return c.json({ error: 'Timesheet is already approved.' }, 400);
         }
 
+        let targetNodeId: number | null = user.role === 'OM'
+            ? user.nodeId
+            : (body.nodeId ? Number(body.nodeId) : user.nodeId);
+
+        if (!targetNodeId) {
+            const [memberRow] = await sql`SELECT company_id FROM members WHERE id = ${memberId}`;
+            targetNodeId = memberRow?.company_id ?? null;
+        }
+
+        if (!targetNodeId) {
+            return c.json({ error: 'Unable to determine company for timesheet' }, 400);
+        }
+
         const [timesheet] = await sql`
             INSERT INTO weekly_timesheets (
                 member_id, node_id, week_start_date, total_hours, billable_hours, non_scope_hours, status, approved_by
             ) VALUES (
-                ${memberId}, ${user.nodeId}, CAST(${weekStart} AS timestamp), ${totalHours || '0'}, ${billableHours || '0'}, ${nonScopeHours || '0'}, 'approved', ${user.id}
+                ${memberId}, ${targetNodeId}, CAST(${weekStart} AS timestamp), ${totalHours || '0'}, ${billableHours || '0'}, ${nonScopeHours || '0'}, 'approved', ${user.id}
             ) RETURNING *
         `;
 

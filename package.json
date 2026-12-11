@@ -12,6 +12,7 @@
     "deploy:prod": "tsx scripts/deploy.ts prod",
     "dev": "tsx watch src/index.ts",
     "test": "vitest run",
+    "test:crud": "vitest run tests/api-crud.test.ts",
     "test:watch": "vitest",
     "test:webhook": "tsx tests/run-webhook-tests.ts",
     "test:webhook:persist": "tsx tests/run-webhook-tests.ts --persist",

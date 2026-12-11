@@ -113,6 +113,9 @@ export async function updateUserInfo(c: Context, sql: Sql) {
         // Get updated user
         const users = await sql`SELECT * FROM users WHERE id = ${userId}`;
         const user = users[0];
+        if (!user) {
+            return c.json({ error: 'User not found' }, 404);
+        }
 
         return c.json({
             user: {

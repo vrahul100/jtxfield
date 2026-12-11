@@ -118,7 +118,8 @@ export async function deleteNode(c: Context, sql: Sql) {
             }, 400);
         }
 
-        // Delete the inbox project first
+        // Clean up inbox project and rate cards for an otherwise empty node
+        await sql`DELETE FROM rate_cards WHERE company_id = ${nodeId}`;
         await sql`DELETE FROM projects WHERE node_id = ${nodeId} AND is_inbox = true`;
 
         // Delete the node

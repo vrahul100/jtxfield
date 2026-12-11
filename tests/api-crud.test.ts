@@ -1,0 +1,779 @@
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import postgres, { type Sql } from 'postgres';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+// Never hit live Twilio / Groq / OpenRouter during CRUD tests.
+vi.mock('../src/services/twilio.js', () => ({
+    sendTwilioMessage: vi.fn(async () => ({ success: true, sid: 'SM_TEST_MOCK' })),
+}));
+
+vi.mock('../src/services/transactionService.js', () => ({
+    extractTransactionFromBucket: vi.fn(async () => {}),
+}));
+
+import { createApp } from '../src/app.js';
+import { createUser } from '../src/services/auth.js';
+
+interface TestDbHandle {
+    sql: Sql;
+    cleanup: () => Promise<void>;
+}
+
+function findPostgresBinDir(): string | null {
+    const candidates = [
+        '/opt/homebrew/opt/postgresql@17/bin',
+        '/opt/homebrew/opt/postgresql@16/bin',
+        '/opt/homebrew/opt/postgresql@15/bin',
+        '/opt/homebrew/opt/postgresql@14/bin',
+        '/usr/local/opt/postgresql@17/bin',
+        '/usr/local/opt/postgresql@16/bin',
+        '/usr/local/opt/postgresql@15/bin',
+        '/usr/local/opt/postgresql@14/bin',
+        '/opt/homebrew/bin',
+        '/usr/local/bin',
+        '/usr/bin',
+    ];
+    for (const dir of candidates) {
+        if (fs.existsSync(path.join(dir, 'initdb')) && fs.existsSync(path.join(dir, 'postgres'))) {
+            return dir;
+        }
+    }
+    return null;
+}
+
+async function applyAllMigrations(sql: Sql): Promise<void> {
+    const migrationsDir = new URL('../db/migrations/', import.meta.url);
+    const files = (await readdir(migrationsDir)).filter(f => f.endsWith('.sql')).sort();
+    if (!files.length) throw new Error('No SQL migration files found in db/migrations/');
+    for (const file of files) {
+        const body = await readFile(new URL(file, migrationsDir), 'utf8');
+        await sql.unsafe(body).simple();
+    }
+}
+
+async function startTestPostgres(): Promise<TestDbHandle | null> {
+    if (process.env.HARNESS_TEST_DATABASE_URL) {
+        const sql = postgres(process.env.HARNESS_TEST_DATABASE_URL, { max: 5, prepare: false, onnotice: () => {} });
+        await sql.unsafe('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+        await applyAllMigrations(sql);
+        return {
+            sql,
+            cleanup: async () => {
+                await sql.end();
+            },
+        };
+    }
+
+    const pgBin = findPostgresBinDir();
+    if (!pgBin) return null;
+
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'jtx-api-crud-pg-'));
+    const dataDir = path.join(tmpRoot, 'data');
+    const sockDir = path.join(tmpRoot, 'sock');
+    fs.mkdirSync(sockDir);
+
+    let pgProc: ChildProcess | null = null;
+    try {
+        execFileSync(
+            path.join(pgBin, 'initdb'),
+            ['-D', dataDir, '-U', 'postgres', '--auth=trust', '--no-locale', '-E', 'UTF8'],
+            { stdio: 'pipe' },
+        );
+
+        pgProc = spawn(
+            path.join(pgBin, 'postgres'),
+            ['-D', dataDir, '-k', sockDir, '-h', '', '-c', 'listen_addresses=', '-c', 'fsync=off'],
+            { stdio: 'pipe' },
+        );
+
+        await new Promise<void>((resolve, reject) => {
+            let stderr = '';
+            const timer = setTimeout(() => reject(new Error(`Postgres startup timeout:\n${stderr}`)), 15_000);
+            pgProc!.stderr?.on('data', chunk => {
+                stderr += String(chunk);
+                if (stderr.includes('ready to accept connections')) {
+                    clearTimeout(timer);
+                    resolve();
+                }
+            });
+            pgProc!.once('exit', code => {
+                clearTimeout(timer);
+                reject(new Error(`Postgres exited early (${code}):\n${stderr}`));
+            });
+        });
+
+        const sql = postgres({
+            host: sockDir,
+            port: 5432,
+            database: 'postgres',
+            username: 'postgres',
+            max: 5,
+            prepare: false,
+            onnotice: () => {},
+        });
+
+        await applyAllMigrations(sql);
+
+        return {
+            sql,
+            cleanup: async () => {
+                await sql.end({ timeout: 5 });
+                if (pgProc && !pgProc.killed) {
+                    pgProc.kill('SIGTERM');
+                    await new Promise<void>(resolve => {
+                        const t = setTimeout(resolve, 5000);
+                        pgProc!.once('exit', () => {
+                            clearTimeout(t);
+                            resolve();
+                        });
+                    });
+                }
+                fs.rmSync(tmpRoot, { recursive: true, force: true });
+            },
+        };
+    } catch (err) {
+        if (pgProc && !pgProc.killed) pgProc.kill('SIGKILL');
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+        throw err;
+    }
+}
+
+function extractSessionCookie(res: Response): string {
+    const raw = res.headers.get('set-cookie') || '';
+    const match = raw.match(/sessionId=([^;]+)/);
+    if (!match) throw new Error(`Missing sessionId cookie in response: ${raw}`);
+    return `sessionId=${match[1]}`;
+}
+
+describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
+    let db: TestDbHandle | null = null;
+    let sql: Sql;
+    let app: ReturnType<typeof createApp>;
+
+    let suCookie = '';
+    let omCookie = '';
+    let otherOmCookie = '';
+
+    let nodeId = 0;
+    let otherNodeId = 0;
+    let suUserId = 0;
+    let omUserId = 0;
+
+    const generatedPdfFiles: string[] = [];
+
+    const prevGroqKey = process.env.GROQ_API_KEY;
+    const prevOpenRouterKey = process.env.OPENROUTER_API_KEY;
+    const prevHarnessEnabled = process.env.HARNESS_ENABLED;
+
+    async function req(
+        method: string,
+        urlPath: string,
+        opts: { cookie?: string; body?: unknown } = {},
+    ): Promise<{ status: number; json: any; text: string; res: Response }> {
+        const headers: Record<string, string> = {};
+        if (opts.cookie) headers['cookie'] = opts.cookie;
+        let body: string | undefined;
+        if (opts.body !== undefined) {
+            headers['content-type'] = 'application/json';
+            body = JSON.stringify(opts.body);
+        }
+        const res = await app.request(urlPath, { method, headers, body });
+        const text = await res.text();
+        let json: any = null;
+        try {
+            json = text ? JSON.parse(text) : null;
+        } catch {
+            json = null;
+        }
+        return { status: res.status, json, text, res };
+    }
+
+    beforeAll(async () => {
+        process.env.GROQ_API_KEY = '';
+        process.env.OPENROUTER_API_KEY = '';
+        process.env.HARNESS_ENABLED = 'true';
+
+        db = await startTestPostgres();
+        if (!db) {
+            throw new Error(
+                'No local PostgreSQL binary or HARNESS_TEST_DATABASE_URL found. Install PostgreSQL or set HARNESS_TEST_DATABASE_URL.',
+            );
+        }
+        sql = db.sql;
+        app = createApp(sql);
+
+        // Bootstrap SU + primary & secondary companies + OMs
+        const su = await createUser(sql, {
+            email: 'su@jentyx.test',
+            password: 'SuPassword123!',
+            role: 'SU',
+            fullName: 'Super Tester',
+        });
+        suUserId = su.id;
+
+        const loginSu = await req('POST', '/api/auth/login', {
+            body: { email: 'su@jentyx.test', password: 'SuPassword123!' },
+        });
+        expect(loginSu.status).toBe(200);
+        suCookie = extractSessionCookie(loginSu.res);
+
+        // Create primary company via API
+        const createdNode = await req('POST', '/api/nodes', {
+            cookie: suCookie,
+            body: { name: 'Apex Builders', defaultHourlyRate: '90.00' },
+        });
+        expect(createdNode.status).toBe(200);
+        nodeId = createdNode.json.node.id;
+
+        const createdOtherNode = await req('POST', '/api/nodes', {
+            cookie: suCookie,
+            body: { name: 'Rival Corp', defaultHourlyRate: '80.00' },
+        });
+        expect(createdOtherNode.status).toBe(200);
+        otherNodeId = createdOtherNode.json.node.id;
+
+        // Create OMs via Users API
+        const createdOm = await req('POST', '/api/users', {
+            cookie: suCookie,
+            body: {
+                email: 'om@apex.test',
+                password: 'OmPassword123!',
+                role: 'OM',
+                nodeId,
+                fullName: 'Apex Manager',
+            },
+        });
+        expect(createdOm.status).toBe(200);
+        expect(createdOm.json.user.nodeId).toBe(nodeId);
+        expect(createdOm.json.user.fullName).toBe('Apex Manager');
+        expect(createdOm.json.user.isActive).toBe(true);
+        omUserId = createdOm.json.user.id;
+
+        const createdOtherOm = await req('POST', '/api/users', {
+            cookie: suCookie,
+            body: {
+                email: 'om@rival.test',
+                password: 'OmPassword123!',
+                role: 'OM',
+                nodeId: otherNodeId,
+                fullName: 'Rival Manager',
+            },
+        });
+        expect(createdOtherOm.status).toBe(200);
+
+        const loginOm = await req('POST', '/api/auth/login', {
+            body: { email: 'om@apex.test', password: 'OmPassword123!' },
+        });
+        expect(loginOm.status).toBe(200);
+        omCookie = extractSessionCookie(loginOm.res);
+
+        const loginOtherOm = await req('POST', '/api/auth/login', {
+            body: { email: 'om@rival.test', password: 'OmPassword123!' },
+        });
+        expect(loginOtherOm.status).toBe(200);
+        otherOmCookie = extractSessionCookie(loginOtherOm.res);
+    }, 30_000);
+
+    afterAll(async () => {
+        for (const pdf of generatedPdfFiles) {
+            try {
+                fs.unlinkSync(pdf);
+            } catch {
+                // ignore
+            }
+        }
+        process.env.GROQ_API_KEY = prevGroqKey;
+        process.env.OPENROUTER_API_KEY = prevOpenRouterKey;
+        process.env.HARNESS_ENABLED = prevHarnessEnabled;
+        if (db) await db.cleanup();
+    });
+
+    it('Health, Auth session lifecycle, and RBAC guards', async () => {
+        const health = await req('GET', '/api/health');
+        expect(health.status).toBe(200);
+        expect(health.json.status).toBe('ok');
+
+        // Unauthenticated requests rejected
+        expect((await req('GET', '/api/projects')).status).toBe(401);
+        expect((await req('GET', '/api/rate-cards')).status).toBe(401);
+        expect((await req('GET', '/api/nodes')).status).toBe(401);
+
+        // OM cannot hit SU-only routes
+        expect((await req('GET', '/api/nodes', { cookie: omCookie })).status).toBe(403);
+        expect((await req('GET', '/api/users', { cookie: omCookie })).status).toBe(403);
+
+        // Session check works
+        const sess = await req('GET', '/api/auth/session', { cookie: omCookie });
+        expect(sess.status).toBe(200);
+        expect(sess.json.user.email).toBe('om@apex.test');
+
+        // Login -> Logout invalidates session
+        const tempLogin = await req('POST', '/api/auth/login', {
+            body: { email: 'om@apex.test', password: 'OmPassword123!' },
+        });
+        const tempCookie = extractSessionCookie(tempLogin.res);
+        expect((await req('POST', '/api/auth/logout', { cookie: tempCookie })).status).toBe(200);
+        expect((await req('GET', '/api/auth/session', { cookie: tempCookie })).status).toBe(401);
+    });
+
+    it('Nodes CRUD (SU): create, list, update, guarded delete, clean delete', async () => {
+        const create = await req('POST', '/api/nodes', {
+            cookie: suCookie,
+            body: { name: 'Temp Co', defaultHourlyRate: '75.00' },
+        });
+        expect(create.status).toBe(200);
+        const tempNodeId = create.json.node.id;
+
+        const list = await req('GET', '/api/nodes', { cookie: suCookie });
+        expect(list.status).toBe(200);
+        expect(list.json.nodes.some((n: any) => n.id === tempNodeId)).toBe(true);
+
+        const update = await req('PUT', `/api/nodes/${tempNodeId}`, {
+            cookie: suCookie,
+            body: { name: 'Temp Co Renamed', defaultHourlyRate: '88.50' },
+        });
+        expect(update.status).toBe(200);
+        expect(update.json.node.name).toBe('Temp Co Renamed');
+        expect(Number(update.json.node.default_hourly_rate)).toBe(88.5);
+
+        // Add a rate card on temp node so deleteNode exercises rate_cards cleanup too
+        const rc = await req('POST', '/api/rate-cards', {
+            cookie: suCookie,
+            body: { nodeId: tempNodeId, role: 'Helper', hourlyRate: 60 },
+        });
+        expect(rc.status).toBe(200);
+
+        // Guarded delete: primary node has OM user so delete must return 400
+        const blocked = await req('DELETE', `/api/nodes/${nodeId}`, { cookie: suCookie });
+        expect(blocked.status).toBe(400);
+
+        // Clean delete on empty node succeeds
+        const del = await req('DELETE', `/api/nodes/${tempNodeId}`, { cookie: suCookie });
+        expect(del.status).toBe(200);
+        expect(del.json.success).toBe(true);
+    });
+
+    it('Users CRUD (SU): create, list, update + password rotate, 404 on unknown, soft delete', async () => {
+        const created = await req('POST', '/api/users', {
+            cookie: suCookie,
+            body: {
+                email: 'temp-om@apex.test',
+                password: 'InitPassword123!',
+                role: 'OM',
+                nodeId,
+                fullName: 'Temp Manager',
+            },
+        });
+        expect(created.status).toBe(200);
+        const tempUserId = created.json.user.id;
+        expect(created.json.user).toMatchObject({
+            email: 'temp-om@apex.test',
+            role: 'OM',
+            nodeId,
+            fullName: 'Temp Manager',
+            isActive: true,
+        });
+
+        const list = await req('GET', '/api/users', { cookie: suCookie });
+        expect(list.status).toBe(200);
+        expect(list.json.users.some((u: any) => u.id === tempUserId)).toBe(true);
+
+        const updated = await req('PUT', `/api/users/${tempUserId}`, {
+            cookie: suCookie,
+            body: { fullName: 'Temp Manager Updated', password: 'NewPassword456!' },
+        });
+        expect(updated.status).toBe(200);
+        expect(updated.json.user.fullName).toBe('Temp Manager Updated');
+
+        // New password works
+        const loginNew = await req('POST', '/api/auth/login', {
+            body: { email: 'temp-om@apex.test', password: 'NewPassword456!' },
+        });
+        expect(loginNew.status).toBe(200);
+
+        // Non-existent user returns 404 (not 500)
+        expect((await req('PUT', '/api/users/999999', { cookie: suCookie, body: { fullName: 'Ghost' } })).status).toBe(404);
+
+        // Soft delete blocks login
+        const deleted = await req('DELETE', `/api/users/${tempUserId}`, { cookie: suCookie });
+        expect(deleted.status).toBe(200);
+        const loginAfter = await req('POST', '/api/auth/login', {
+            body: { email: 'temp-om@apex.test', password: 'NewPassword456!' },
+        });
+        expect(loginAfter.status).toBe(401);
+    });
+
+    it('Rate Cards CRUD (OM & SU): list, create, upsert update, case-insensitive upsert, base rate, delete', async () => {
+        const initial = await req('GET', '/api/rate-cards', { cookie: omCookie });
+        expect(initial.status).toBe(200);
+        expect(initial.json.baseRate).toBe(90);
+        expect(initial.json.rateCards).toEqual([]);
+
+        // Create
+        const created = await req('POST', '/api/rate-cards', {
+            cookie: omCookie,
+            body: { role: 'Electrician', hourlyRate: 115.5 },
+        });
+        expect(created.status).toBe(200);
+        const cardId = created.json.rateCard.id;
+        expect(created.json.rateCard.role).toBe('Electrician');
+        expect(created.json.rateCard.hourlyRate).toBe(115.5);
+
+        // Upsert update same role
+        const updated = await req('POST', '/api/rate-cards', {
+            cookie: omCookie,
+            body: { role: 'Electrician', hourlyRate: 125 },
+        });
+        expect(updated.status).toBe(200);
+        expect(updated.json.rateCard.id).toBe(cardId);
+        expect(updated.json.rateCard.hourlyRate).toBe(125);
+
+        // Case-insensitive upsert updates same row rather than creating duplicate
+        const updatedCI = await req('POST', '/api/rate-cards', {
+            cookie: suCookie,
+            body: { nodeId, role: 'electrician', hourlyRate: 130 },
+        });
+        expect(updatedCI.status).toBe(200);
+        expect(updatedCI.json.rateCard.id).toBe(cardId);
+        expect(updatedCI.json.rateCard.hourlyRate).toBe(130);
+
+        // Update base rate
+        const baseUpdate = await req('PUT', '/api/rate-cards/base-rate', {
+            cookie: omCookie,
+            body: { baseRate: 95 },
+        });
+        expect(baseUpdate.status).toBe(200);
+        expect(baseUpdate.json.baseRate).toBe(95);
+
+        // Cross-tenant delete denied (404)
+        expect((await req('DELETE', `/api/rate-cards/${cardId}`, { cookie: otherOmCookie })).status).toBe(404);
+
+        // Owner OM deletes rate card
+        const deleted = await req('DELETE', `/api/rate-cards/${cardId}`, { cookie: omCookie });
+        expect(deleted.status).toBe(200);
+
+        const afterDel = await req('GET', '/api/rate-cards', { cookie: omCookie });
+        expect(afterDel.status).toBe(200);
+        expect(afterDel.json.baseRate).toBe(95);
+        expect(afterDel.json.rateCards).toEqual([]);
+    });
+
+    it('Projects CRUD + summary, timeline, coordination, daily-summary', async () => {
+        const create = await req('POST', '/api/projects', {
+            cookie: omCookie,
+            body: { name: 'Westside Tower', radius: '250' },
+        });
+        expect(create.status).toBe(200);
+        const projectId = create.json.project.id;
+
+        const list = await req('GET', '/api/projects?search=Westside', { cookie: omCookie });
+        expect(list.status).toBe(200);
+        expect(list.json.projects.some((p: any) => p.id === projectId)).toBe(true);
+
+        const update = await req('PUT', `/api/projects/${projectId}`, {
+            cookie: omCookie,
+            body: { name: 'Westside Plaza', aliases: 'Westside,Plaza', radius: 300, isActive: true },
+        });
+        expect(update.status).toBe(200);
+        expect(update.json.project.name).toBe('Westside Plaza');
+        expect(update.json.project.radius).toBe(300);
+
+        // Analytics & coordination endpoints on empty project
+        expect((await req('GET', `/api/projects/${projectId}/summary`, { cookie: omCookie })).status).toBe(200);
+        expect((await req('GET', `/api/projects/${projectId}/timeline`, { cookie: omCookie })).status).toBe(200);
+        expect((await req('GET', `/api/projects/${projectId}/coordination`, { cookie: omCookie })).status).toBe(200);
+        const rollup = await req('POST', `/api/projects/${projectId}/daily-summary`, {
+            cookie: omCookie,
+            body: { date: '2026-12-11' },
+        });
+        expect(rollup.status).toBe(200);
+        expect(rollup.json.totalHours).toBe(0);
+
+        // Cross-tenant OM cannot view or delete
+        expect((await req('GET', `/api/projects/${projectId}/summary`, { cookie: otherOmCookie })).status).toBe(404);
+        expect((await req('DELETE', `/api/projects/${projectId}`, { cookie: otherOmCookie })).status).toBe(404);
+
+        // Delete succeeds on empty project
+        const del = await req('DELETE', `/api/projects/${projectId}`, { cookie: omCookie });
+        expect(del.status).toBe(200);
+        expect(del.json.success).toBe(true);
+    });
+
+    it('Members CRUD: invite, list, update pending, resend, approve, promote foreman, delete active & pending', async () => {
+        // Invite pending worker #1
+        const inv1 = await req('POST', '/api/members', {
+            cookie: omCookie,
+            body: { phoneNumber: '+15551110001', fullName: 'Sam Reyes', role: 'Foreman', language: 'en' },
+        });
+        expect(inv1.status).toBe(200);
+        const foremanId = inv1.json.member.id;
+        expect(inv1.json.member.status).toBe('pending');
+
+        // Invite pending worker #2 (will test deleting a pending OM-invited member)
+        const inv2 = await req('POST', '/api/members', {
+            cookie: omCookie,
+            body: { phoneNumber: '+15551110002', fullName: 'Pending Worker', role: 'Electrician' },
+        });
+        expect(inv2.status).toBe(200);
+        const pendingId = inv2.json.member.id;
+
+        // Resend confirmation to pending member
+        expect((await req('POST', `/api/members/${foremanId}/resend-confirmation`, { cookie: omCookie })).status).toBe(200);
+
+        // Update pending member as OM (uses COALESCE(company_id, pending_node_id))
+        const updPending = await req('PUT', `/api/members/${pendingId}`, {
+            cookie: omCookie,
+            body: { role: 'Plumber' },
+        });
+        expect(updPending.status).toBe(200);
+        expect(updPending.json.member.role).toBe('Plumber');
+
+        // Delete pending member as OM (previously 403 when company_id was null!)
+        const delPending = await req('DELETE', `/api/members/${pendingId}`, { cookie: omCookie });
+        expect(delPending.status).toBe(200);
+
+        // Approve Sam and promote to foreman
+        expect((await req('POST', `/api/members/${foremanId}/approve`, { cookie: omCookie })).status).toBe(200);
+        const promote = await req('PUT', `/api/members/${foremanId}`, {
+            cookie: omCookie,
+            body: { memberKind: 'foreman', language: 'en' },
+        });
+        expect(promote.status).toBe(200);
+        expect(promote.json.member.member_kind).toBe('foreman');
+
+        // Invite & approve active crew worker rv assigned to Sam
+        const inv3 = await req('POST', '/api/members', {
+            cookie: omCookie,
+            body: { phoneNumber: '+15551110003', fullName: 'rv', role: 'Carpenter' },
+        });
+        expect(inv3.status).toBe(200);
+        const rvId = inv3.json.member.id;
+        expect((await req('POST', `/api/members/${rvId}/approve`, { cookie: omCookie })).status).toBe(200);
+        const assignForeman = await req('PUT', `/api/members/${rvId}`, {
+            cookie: omCookie,
+            body: { foremanMemberId: foremanId },
+        });
+        expect(assignForeman.status).toBe(200);
+        expect(assignForeman.json.member.foreman_member_id).toBe(foremanId);
+
+        // List + search
+        const listed = await req('GET', '/api/members?search=Sam&status=active', { cookie: omCookie });
+        expect(listed.status).toBe(200);
+        expect(listed.json.members.some((m: any) => m.id === foremanId)).toBe(true);
+
+        // Soft delete active member (create a throwaway one so Sam & rv stay active for downstream tests)
+        const inv4 = await req('POST', '/api/members', {
+            cookie: omCookie,
+            body: { phoneNumber: '+15551110004', fullName: 'Temp Crew' },
+        });
+        const tempCrewId = inv4.json.member.id;
+        expect((await req('POST', `/api/members/${tempCrewId}/approve`, { cookie: omCookie })).status).toBe(200);
+        expect((await req('DELETE', `/api/members/${tempCrewId}`, { cookie: omCookie })).status).toBe(200);
+    });
+
+    it('Worklog, Transactions, Timesheets, CO Packets, Reports, Integrations, and Dispatcher Chat end-to-end', async () => {
+        // Create active project + lookup active crew member rv & foreman Sam
+        const proj = await req('POST', '/api/projects', {
+            cookie: omCookie,
+            body: { name: 'Downtown Hub', radius: '150' },
+        });
+        expect(proj.status).toBe(200);
+        const projectId = proj.json.project.id;
+
+        const [rv] = await sql`SELECT id, phone_number FROM members WHERE company_id = ${nodeId} AND full_name = 'rv'`;
+        const [sam] = await sql`SELECT id FROM members WHERE company_id = ${nodeId} AND member_kind = 'foreman'`;
+        expect(rv).toBeTruthy();
+        expect(sam).toBeTruthy();
+
+        // Mark rv as recently active so WhatsApp 24h relay window is open for dispatcher chat test
+        await sql`UPDATE members SET last_inbound_at = NOW() WHERE id = ${rv.id}`;
+
+        // Seed 2 tickets (buckets) + 1 transaction
+        const [bucket1] = await sql`
+            INSERT INTO buckets (
+                member_id, node_id, project_id, source, from_phone, raw_text, summary,
+                hours, status, lifecycle_state, potential_change, is_flagged, flag_type, flag_reason
+            ) VALUES (
+                ${rv.id}, ${nodeId}, ${projectId}, 'whatsapp', ${rv.phone_number},
+                '4 hours framing on Downtown Hub', 'Framing partition walls',
+                4.0, 'pending_review', 'ACTIVE_TODAY', true, true, 'change_order', 'Extra wall added'
+            ) RETURNING *
+        `;
+        const [bucket2] = await sql`
+            INSERT INTO buckets (
+                member_id, node_id, project_id, source, from_phone, raw_text, summary,
+                hours, status, lifecycle_state
+            ) VALUES (
+                ${rv.id}, ${nodeId}, ${projectId}, 'whatsapp', ${rv.phone_number},
+                '2 hours cleanup on Downtown Hub', 'Site cleanup',
+                2.0, 'submitted', 'ACTIVE_TODAY'
+            ) RETURNING *
+        `;
+        const [txn1] = await sql`
+            INSERT INTO txns (
+                bucket_id, company_id, user_id, project_id, job, scope_description,
+                time, labor, material, potential_change, status
+            ) VALUES (
+                ${bucket1.id}, ${nodeId}, ${rv.id}, ${projectId}, 'Framing', 'Partition walls',
+                4.0, 'Framing crew', '2x4 studs', true, 'PENDING'
+            ) RETURNING *
+        `;
+
+        // --- WORKLOG CRUD ---
+        const wlList = await req('GET', `/api/worklog?projectId=${projectId}&potentialChange=true&search=Framing`, {
+            cookie: omCookie,
+        });
+        expect(wlList.status).toBe(200);
+        expect(wlList.json.buckets.some((b: any) => b.id === bucket1.id)).toBe(true);
+
+        const wlOne = await req('GET', `/api/worklog/${bucket1.id}`, { cookie: omCookie });
+        expect(wlOne.status).toBe(200);
+        expect(wlOne.json.bucket.id).toBe(bucket1.id);
+
+        // Cross-tenant OM cannot view or edit
+        expect((await req('GET', `/api/worklog/${bucket1.id}`, { cookie: otherOmCookie })).status).toBe(404);
+        expect((await req('PUT', `/api/worklog/${bucket1.id}`, { cookie: otherOmCookie, body: { hours: 1 } })).status).toBe(403);
+
+        const wlUpdate = await req('PUT', `/api/worklog/${bucket1.id}`, {
+            cookie: omCookie,
+            body: { summary: 'Framing partition walls (updated)', hours: 4.5, is_flagged: false },
+        });
+        expect(wlUpdate.status).toBe(200);
+
+        expect((await req('POST', `/api/worklog/${bucket1.id}/approve`, { cookie: omCookie })).status).toBe(200);
+        expect((await req('POST', `/api/worklog/${bucket2.id}/reject`, { cookie: omCookie })).status).toBe(200);
+
+        // Project with tickets cannot be deleted
+        expect((await req('DELETE', `/api/projects/${projectId}`, { cookie: omCookie })).status).toBe(400);
+
+        // Project analytics with real tickets & JSON.parseSafe path
+        const projSummary = await req('GET', `/api/projects/${projectId}/summary`, { cookie: omCookie });
+        expect(projSummary.status).toBe(200);
+        expect(projSummary.json.stats.totalTickets).toBe(2);
+        const projTimeline = await req('GET', `/api/projects/${projectId}/timeline`, { cookie: omCookie });
+        expect(projTimeline.status).toBe(200);
+        expect(projTimeline.json.totalEntries).toBe(2);
+
+        // --- TRANSACTIONS CRUD ---
+        const txList = await req('GET', `/api/transactions?projectId=${projectId}&search=Framing`, {
+            cookie: omCookie,
+        });
+        expect(txList.status).toBe(200);
+        expect(txList.json.transactions.some((t: any) => t.id === txn1.id)).toBe(true);
+
+        const txUpdate = await req('PUT', `/api/transactions/${txn1.id}`, {
+            cookie: omCookie,
+            body: { labor: '2 carpenters', material: '2x4 studs + drywall', time: 4.5 },
+        });
+        expect(txUpdate.status).toBe(200);
+        expect(txUpdate.json.transaction.labor).toBe('2 carpenters');
+        expect(Number(txUpdate.json.transaction.time)).toBe(4.5);
+
+        // --- TIMESHEETS CRUD (OM & SU) ---
+        const tsList = await req('GET', '/api/timesheets', { cookie: omCookie });
+        expect(tsList.status).toBe(200);
+        expect(tsList.json.timesheets.length).toBeGreaterThan(0);
+        const weekStart = tsList.json.timesheets[0].week_start;
+
+        const tsDetails = await req(
+            'GET',
+            `/api/timesheets/${rv.id}/details?weekStart=${encodeURIComponent(weekStart)}`,
+            { cookie: omCookie },
+        );
+        expect(tsDetails.status).toBe(200);
+        expect(tsDetails.json.tickets.length).toBeGreaterThan(0);
+
+        // Approve as SU (verifies nodeId fallback when user.nodeId is null!)
+        const tsApprove = await req('POST', '/api/timesheets/approve', {
+            cookie: suCookie,
+            body: { memberId: rv.id, weekStart, totalHours: 4.5, billableHours: 4.5, nonScopeHours: 0 },
+        });
+        expect(tsApprove.status).toBe(200);
+        expect(tsApprove.json.timesheet.node_id).toBe(nodeId);
+
+        // Duplicate approve returns 400
+        const tsDup = await req('POST', '/api/timesheets/approve', {
+            cookie: omCookie,
+            body: { memberId: rv.id, weekStart, totalHours: 4.5 },
+        });
+        expect(tsDup.status).toBe(400);
+
+        const tsCsv = await req('GET', '/api/timesheets/export/csv', { cookie: omCookie });
+        expect(tsCsv.status).toBe(200);
+        expect(tsCsv.text).toContain('Worker,Week Start,Total Hours');
+        expect(tsCsv.text).toContain('"rv"');
+
+        // --- CO PACKETS CRUD (OM & SU) ---
+        const coCreateSu = await req('POST', '/api/copackets', {
+            cookie: suCookie,
+            body: {
+                title: 'CO #1 Extra Framing',
+                gcContact: 'gc@client.test',
+                coverNote: 'Added partition wall per RFI',
+                markup: 15,
+                bucketIds: [bucket1.id],
+            },
+        });
+        expect(coCreateSu.status).toBe(200);
+        const packetId = coCreateSu.json.packet.id;
+        expect(coCreateSu.json.packet.node_id).toBe(nodeId);
+
+        const coList = await req('GET', '/api/copackets', { cookie: omCookie });
+        expect(coList.status).toBe(200);
+        expect(coList.json.packets.some((p: any) => p.id === packetId)).toBe(true);
+
+        const coGen = await req('POST', `/api/copackets/${packetId}/generate`, { cookie: omCookie });
+        expect(coGen.status).toBe(200);
+        expect(coGen.json.packet.status).toBe('submitted');
+        expect(coGen.json.packet.pdf_url).toMatch(/^\/pdfs\/co_packet_/);
+        generatedPdfFiles.push(path.join(process.cwd(), 'frontend', 'public', coGen.json.packet.pdf_url));
+
+        // --- REPORTS, CREW OVERVIEW & INTEGRATIONS ---
+        const repSummary = await req('GET', '/api/reports/summary', { cookie: omCookie });
+        expect(repSummary.status).toBe(200);
+        expect(repSummary.json.summary.totalHours).toBeGreaterThanOrEqual(4.5);
+
+        const repHeader = await req('GET', '/api/reports/header-stats', { cookie: omCookie });
+        expect(repHeader.status).toBe(200);
+        expect(typeof repHeader.json.weeklyBillable).toBe('number');
+
+        const crewOverview = await req('GET', '/api/crew/overview', { cookie: omCookie });
+        expect(crewOverview.status).toBe(200);
+        expect(crewOverview.json.workspace.id).toBe(nodeId);
+
+        const integration = await req('POST', '/api/integrations/interest', {
+            cookie: omCookie,
+            body: { integrationName: 'QuickBooks Online', notes: 'Need weekly sync' },
+        });
+        expect(integration.status).toBe(200);
+        expect(integration.json.interest.integration_name).toBe('QuickBooks Online');
+        expect(integration.json.interest.user_email).toBe('om@apex.test');
+        expect(integration.json.interest.company_name).toBe('Apex Builders');
+
+        // --- DISPATCHER CHAT (Foreman status + relay referencing #ticket) ---
+        const dispMsgs = await req('GET', '/api/dispatcher/messages', { cookie: omCookie });
+        expect(dispMsgs.status).toBe(200);
+        expect(dispMsgs.json.foreman.id).toBe(sam.id);
+
+        const chatStatus = await req('POST', '/api/dispatcher/chat', {
+            cookie: omCookie,
+            body: { text: 'status' },
+        });
+        expect(chatStatus.status).toBe(200);
+        expect(chatStatus.json.ok).toBe(true);
+        expect(chatStatus.json.reply).toContain('rv');
+
+        // Relay mentioning rv's ticket #bucket1.id must NOT be blocked with "Only rv can change hours"
+        const chatRelay = await req('POST', '/api/dispatcher/chat', {
+            cookie: omCookie,
+            body: { text: `tell rv to update #${bucket1.id} & add more details` },
+        });
+        expect(chatRelay.status).toBe(200);
+        expect(chatRelay.json.ok).toBe(true);
+        expect(chatRelay.json.reply).not.toContain('can change hours');
+    });
+});

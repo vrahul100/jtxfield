@@ -13,16 +13,11 @@ export async function getCOPackets(c: Context, sql: Sql) {
     try {
         const user: User = c.get('user');
         
-        let conditions = '';
-        if (user.role === 'OM') {
-            conditions = `WHERE node_id = ${user.nodeId}`;
-        }
-        
-        const packets = await sql.unsafe(`
+        const packets = await sql`
             SELECT * FROM co_packets
-            ${conditions}
+            ${user.role === 'OM' ? sql`WHERE node_id = ${user.nodeId}` : sql``}
             ORDER BY created_at DESC
-        `);
+        `;
         
         return c.json({ packets });
     } catch (error: any) {
@@ -44,9 +39,24 @@ export async function createCOPacket(c: Context, sql: Sql) {
             return c.json({ error: 'Title and bucketIds are required' }, 400);
         }
         
+        let targetNodeId: number | null = user.role === 'OM'
+            ? user.nodeId
+            : (body.nodeId ? Number(body.nodeId) : user.nodeId);
+
+        if (!targetNodeId) {
+            const [bucket] = await sql`
+                SELECT node_id FROM buckets WHERE id IN ${sql(bucketIds)} LIMIT 1
+            `;
+            targetNodeId = bucket?.node_id ?? null;
+        }
+
+        if (!targetNodeId) {
+            return c.json({ error: 'Unable to determine company for CO packet' }, 400);
+        }
+
         const [packet] = await sql`
             INSERT INTO co_packets (node_id, title, gc_contact, status, cover_note, markup)
-            VALUES (${user.nodeId}, ${title}, ${gcContact || null}, 'draft', ${coverNote || null}, ${markup || null})
+            VALUES (${targetNodeId}, ${title}, ${gcContact || null}, 'draft', ${coverNote || null}, ${markup || null})
             RETURNING *
         `;
         

@@ -36,7 +36,7 @@ export async function getRateCards(c: Context, sql: Sql) {
         }
 
         const rateCards = await sql`
-            SELECT id, company_id as node_id, position_name as role, hourly_rate, created_at, updated_at
+            SELECT id, company_id as node_id, position_name as role, hourly_rate, created_at
             FROM rate_cards
             WHERE company_id = ${nodeId}
             ORDER BY position_name ASC
@@ -60,7 +60,6 @@ export async function getRateCards(c: Context, sql: Sql) {
                 role: rc.role,
                 hourlyRate: parseFloat(rc.hourly_rate),
                 createdAt: rc.created_at,
-                updatedAt: rc.updated_at,
             })),
             suggestedRoles: memberRoles.map(r => r.role),
         });
@@ -99,13 +98,35 @@ export async function upsertRateCard(c: Context, sql: Sql) {
             return c.json({ error: 'Valid hourly rate greater than 0 is required' }, 400);
         }
 
-        const [rateCard] = await sql`
-            INSERT INTO rate_cards (company_id, position_name, hourly_rate, updated_at)
-            VALUES (${nodeId}, ${role}, ${hourlyRate}, NOW())
-            ON CONFLICT (company_id, position_name)
-            DO UPDATE SET hourly_rate = EXCLUDED.hourly_rate, updated_at = NOW()
-            RETURNING id, company_id as node_id, position_name as role, hourly_rate, created_at, updated_at
-        `;
+        const rateCard = await sql.begin(async (tx) => {
+            const [existing] = await tx`
+                SELECT id
+                FROM rate_cards
+                WHERE company_id = ${nodeId}
+                  AND LOWER(position_name) = LOWER(${role})
+                ORDER BY id DESC
+                LIMIT 1
+                FOR UPDATE
+            `;
+
+            if (existing) {
+                const [updated] = await tx`
+                    UPDATE rate_cards
+                    SET position_name = ${role},
+                        hourly_rate = ${hourlyRate}
+                    WHERE id = ${existing.id}
+                    RETURNING id, company_id as node_id, position_name as role, hourly_rate, created_at
+                `;
+                return updated;
+            }
+
+            const [inserted] = await tx`
+                INSERT INTO rate_cards (company_id, position_name, hourly_rate)
+                VALUES (${nodeId}, ${role}, ${hourlyRate})
+                RETURNING id, company_id as node_id, position_name as role, hourly_rate, created_at
+            `;
+            return inserted;
+        });
 
         return c.json({
             message: `Rate for "${role}" saved successfully`,
@@ -115,7 +136,6 @@ export async function upsertRateCard(c: Context, sql: Sql) {
                 role: rateCard.role,
                 hourlyRate: parseFloat(rateCard.hourly_rate),
                 createdAt: rateCard.created_at,
-                updatedAt: rateCard.updated_at,
             }
         });
     } catch (error: any) {
