@@ -839,7 +839,7 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
             await recordUsageEvent({
                 category: 'vision',
                 provider: 'groq',
-                modelOrChannel: 'meta-llama/llama-4-scout-17b-16e-instruct',
+                modelOrChannel: 'qwen/qwen3.6-27b',
                 providerRef: 'chatcmpl-test-vision-1',
                 inputUnits: 1500,
                 outputUnits: 300,

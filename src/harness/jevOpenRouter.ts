@@ -69,19 +69,19 @@ function parseYesNo(raw: OpenRouterDecisionAnswer | undefined): { kind: 'yes_no'
  * Create a JevClient backed by OpenRouter's Decisions API (`typesafe/jev-latest`).
  */
 export function createOpenRouterJevClient(options: OpenRouterJevOptions = {}): JevClient {
-    const apiKey = (options.apiKey ?? process.env.OPENROUTER_API_KEY ?? '').trim();
-    const defaultModel = options.model ?? process.env.OPENROUTER_JEV_MODEL ?? DEFAULT_OPENROUTER_JEV_MODEL;
-    const endpointUrl = options.endpointUrl ?? process.env.OPENROUTER_DECISIONS_URL ?? DEFAULT_OPENROUTER_DECISIONS_URL;
-    const referer = options.referer ?? process.env.PUBLIC_URL;
     const title = options.title ?? 'jtxfield';
     const fetchFn = options.fetchImpl ?? fetch;
 
     return {
         async evaluate(request: JevEvaluationRequest, evalOptions?: { timeoutMs?: number }): Promise<JevEvaluationResponse> {
+            const apiKey = (options.apiKey ?? process.env.OPENROUTER_API_KEY ?? '').trim();
             if (!apiKey) {
                 throw new Error('Missing OPENROUTER_API_KEY');
             }
 
+            const defaultModel = options.model ?? process.env.OPENROUTER_JEV_MODEL ?? DEFAULT_OPENROUTER_JEV_MODEL;
+            const endpointUrl = options.endpointUrl ?? process.env.OPENROUTER_DECISIONS_URL ?? DEFAULT_OPENROUTER_DECISIONS_URL;
+            const referer = options.referer ?? process.env.PUBLIC_URL;
             const model = request.modelRevision || defaultModel;
             const questions: Record<string, unknown> = {
                 targetCandidate: {

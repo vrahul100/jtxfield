@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS provider_rate_cards (
     id serial PRIMARY KEY,
     provider text NOT NULL,
     model_or_channel text NOT NULL,
-    unit_type text NOT NULL CHECK (unit_type IN ('per_1m_tokens', 'per_hour', 'per_message', 'per_segment')),
+    unit_type text NOT NULL CHECK (unit_type IN ('per_1m_tokens', 'per_1m_chars', 'per_hour', 'per_message', 'per_segment')),
     input_rate_usd numeric(12, 6) NOT NULL DEFAULT 0,
     output_rate_usd numeric(12, 6) NOT NULL DEFAULT 0,
     flat_rate_usd numeric(12, 6) NOT NULL DEFAULT 0,
@@ -24,14 +24,11 @@ VALUES
     ('twilio', 'whatsapp_template', 'per_message', 0, 0, 0.014000, 'Twilio fee + US Meta utility template estimate'),
     ('twilio', 'sms_inbound', 'per_segment', 0.007900, 0, 0, 'US SMS inbound per segment estimate'),
     ('twilio', 'sms_segment', 'per_segment', 0.007900, 0, 0, 'US SMS outbound per segment estimate'),
-    ('groq', 'openai/gpt-oss-20b', 'per_1m_tokens', 0.100000, 0.500000, 0, 'Groq gpt-oss-20b token rates per 1M'),
-    ('groq', 'llama-3.3-70b-versatile', 'per_1m_tokens', 0.590000, 0.790000, 0, 'Groq Llama 3.3 70B token rates per 1M'),
-    ('groq', 'llama-3.1-8b-instant', 'per_1m_tokens', 0.050000, 0.080000, 0, 'Groq Llama 3.1 8B token rates per 1M'),
-    ('groq', 'meta-llama/llama-4-scout-17b-16e-instruct', 'per_1m_tokens', 0.110000, 0.340000, 0, 'Groq Llama 4 Scout vision token rates per 1M'),
-    ('groq', 'qwen/qwen3.6-27b', 'per_1m_tokens', 0.200000, 0.600000, 0, 'Groq Qwen vision token rates per 1M'),
-    ('groq', 'whisper-large-v3', 'per_hour', 0.111000, 0, 0, 'Groq Whisper Large v3 per audio hour'),
-    ('groq', 'whisper-large-v3-turbo', 'per_hour', 0.040000, 0, 0, 'Groq Whisper Large v3 Turbo per audio hour'),
-    ('openrouter', 'typesafe/jev-latest', 'per_message', 0, 0, 0.000500, 'Fallback estimate when OpenRouter omits usage.cost')
+    ('groq', 'openai/gpt-oss-20b', 'per_1m_tokens', 0.100000, 0.500000, 0, 'GENERAL_MODEL token rates per 1M'),
+    ('groq', 'qwen/qwen3.6-27b', 'per_1m_tokens', 0.200000, 0.600000, 0, 'VISION_MODEL token rates per 1M'),
+    ('groq', 'whisper-large-v3', 'per_hour', 0.111000, 0, 0, 'WHISPER_MODEL per audio hour'),
+    ('groq', 'canopylabs/orpheus-v1-english', 'per_1m_chars', 22.000000, 0, 0, 'TTS_MODEL per 1M characters'),
+    ('openrouter', 'typesafe/jev-latest', 'per_message', 0, 0, 0.000500, 'Jev fallback estimate when OpenRouter omits usage.cost')
 ON CONFLICT (provider, model_or_channel) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS usage_events (

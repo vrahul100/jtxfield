@@ -8,11 +8,12 @@ export type CostCategory =
     | 'llm_qa'
     | 'vision'
     | 'transcription'
+    | 'tts'
     | 'translation'
     | 'jev_routing'
     | 'rollup';
 export type CostProvider = 'twilio' | 'groq' | 'openrouter';
-export type CostUnitType = 'per_1m_tokens' | 'per_hour' | 'per_message' | 'per_segment';
+export type CostUnitType = 'per_1m_tokens' | 'per_1m_chars' | 'per_hour' | 'per_message' | 'per_segment';
 
 export interface CostContext {
     sql: Sql;
@@ -61,12 +62,9 @@ const DEFAULT_RATES: ProviderRate[] = [
     { provider: 'twilio', modelOrChannel: 'sms_inbound', unitType: 'per_segment', inputRateUsd: 0.0079, outputRateUsd: 0, flatRateUsd: 0 },
     { provider: 'twilio', modelOrChannel: 'sms_segment', unitType: 'per_segment', inputRateUsd: 0.0079, outputRateUsd: 0, flatRateUsd: 0 },
     { provider: 'groq', modelOrChannel: 'openai/gpt-oss-20b', unitType: 'per_1m_tokens', inputRateUsd: 0.1, outputRateUsd: 0.5, flatRateUsd: 0 },
-    { provider: 'groq', modelOrChannel: 'llama-3.3-70b-versatile', unitType: 'per_1m_tokens', inputRateUsd: 0.59, outputRateUsd: 0.79, flatRateUsd: 0 },
-    { provider: 'groq', modelOrChannel: 'llama-3.1-8b-instant', unitType: 'per_1m_tokens', inputRateUsd: 0.05, outputRateUsd: 0.08, flatRateUsd: 0 },
-    { provider: 'groq', modelOrChannel: 'meta-llama/llama-4-scout-17b-16e-instruct', unitType: 'per_1m_tokens', inputRateUsd: 0.11, outputRateUsd: 0.34, flatRateUsd: 0 },
     { provider: 'groq', modelOrChannel: 'qwen/qwen3.6-27b', unitType: 'per_1m_tokens', inputRateUsd: 0.2, outputRateUsd: 0.6, flatRateUsd: 0 },
     { provider: 'groq', modelOrChannel: 'whisper-large-v3', unitType: 'per_hour', inputRateUsd: 0.111, outputRateUsd: 0, flatRateUsd: 0 },
-    { provider: 'groq', modelOrChannel: 'whisper-large-v3-turbo', unitType: 'per_hour', inputRateUsd: 0.04, outputRateUsd: 0, flatRateUsd: 0 },
+    { provider: 'groq', modelOrChannel: 'canopylabs/orpheus-v1-english', unitType: 'per_1m_chars', inputRateUsd: 22.0, outputRateUsd: 0, flatRateUsd: 0 },
     { provider: 'openrouter', modelOrChannel: 'typesafe/jev-latest', unitType: 'per_message', inputRateUsd: 0, outputRateUsd: 0, flatRateUsd: 0.0005 },
 ];
 
@@ -137,6 +135,9 @@ export function computeEstimatedCostUsd(
         case 'per_1m_tokens':
             cost = (inVal / 1_000_000) * rate.inputRateUsd + (outVal / 1_000_000) * rate.outputRateUsd;
             break;
+        case 'per_1m_chars':
+            cost = (inVal / 1_000_000) * rate.inputRateUsd;
+            break;
         case 'per_hour':
             cost = (inVal / 3600) * rate.inputRateUsd;
             break;
@@ -197,10 +198,17 @@ function resolveFallbackRate(map: Map<string, ProviderRate>, provider: CostProvi
     const exact = map.get(rateKey(provider, modelOrChannel));
     if (exact) return exact;
     if (provider === 'groq') {
-        if (modelOrChannel.toLowerCase().includes('whisper')) {
-            return map.get(rateKey('groq', 'whisper-large-v3'));
+        const lower = modelOrChannel.toLowerCase();
+        if (lower.includes('whisper')) {
+            return map.get(rateKey('groq', process.env.WHISPER_MODEL || 'whisper-large-v3'));
         }
-        return map.get(rateKey('groq', 'openai/gpt-oss-20b'));
+        if (lower.includes('orpheus')) {
+            return map.get(rateKey('groq', process.env.TTS_MODEL || 'canopylabs/orpheus-v1-english'));
+        }
+        if (lower.includes('qwen')) {
+            return map.get(rateKey('groq', process.env.VISION_MODEL || 'qwen/qwen3.6-27b'));
+        }
+        return map.get(rateKey('groq', process.env.GENERAL_MODEL || 'openai/gpt-oss-20b'));
     }
     if (provider === 'openrouter') {
         return map.get(rateKey('openrouter', 'typesafe/jev-latest'));

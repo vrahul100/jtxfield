@@ -134,6 +134,7 @@ const CATEGORY_LABELS: Record<string, string> = {
     llm_qa: 'Foreman AI Q&A',
     vision: 'Vision Extraction',
     transcription: 'Voice Transcription',
+    tts: 'Text-to-Speech',
     translation: 'Auto-Translation',
     jev_routing: 'Jev Routing',
     rollup: 'Daily Rollup AI',

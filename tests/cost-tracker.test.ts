@@ -39,6 +39,14 @@ describe('costTracker unit calculations & context', () => {
 
         expect(
             computeEstimatedCostUsd(
+                { provider: 'groq', modelOrChannel: 'canopylabs/orpheus-v1-english', unitType: 'per_1m_chars', inputRateUsd: 22.0, outputRateUsd: 0, flatRateUsd: 0 },
+                500,
+                0,
+            ),
+        ).toBe(0.011);
+
+        expect(
+            computeEstimatedCostUsd(
                 { provider: 'twilio', modelOrChannel: 'whatsapp_session', unitType: 'per_message', inputRateUsd: 0, outputRateUsd: 0, flatRateUsd: 0.005 },
                 1,
                 0,
