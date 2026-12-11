@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+    isGenericSummary,
     processDueMediaJobs,
     type MediaJob,
     type MediaJobClaim,
@@ -232,5 +233,58 @@ describe('Async media copy and vision interpretation (media.ts)', () => {
 
         // Exhausted job is no longer claimed
         expect(await processDueMediaJobs(fixture.westside, failingDeps, { maxAttempts: 2 })).toEqual([]);
+    });
+
+    it('treats "Site photo" and bare hours as generic summaries so Vision enriches them into extracted work', async () => {
+        expect(isGenericSummary('Site photo')).toBe(true);
+        expect(isGenericSummary('3.5 hours')).toBe(true);
+        expect(isGenericSummary('Field work')).toBe(true);
+        expect(isGenericSummary('Electrical — Panel installation')).toBe(false);
+
+        const fixture = twoProjects();
+        const queue = new FakeMediaJobQueue();
+        const storage = new FakeHarnessStorage();
+        await storage.appendEvidence({
+            ...fixture.westside,
+            version: 1,
+            source: { provider: 'twilio', accountId: 'AC1', eventId: 'SM-site-photo' },
+            actorId: 20,
+            record: { kind: 'bucket', id: 25, revision: 1 },
+            occurredAt: '2026-11-25T20:00:00.000Z',
+            effectiveDate: '2026-11-25',
+            summary: 'Site photo',
+            hours: 4,
+            blocker: null,
+            readiness: null,
+            retracted: false,
+        });
+
+        await queue.enqueue({
+            ...fixture.westside,
+            source: { provider: 'twilio', accountId: 'AC1', eventId: 'SM-site-photo' },
+            bucketId: 25,
+            actorId: 20,
+            rawText: '4 hours on Westside',
+            imageUrls: ['https://api.twilio.com/media/25'],
+            audioUrls: [],
+        });
+
+        await processDueMediaJobs(fixture.westside, {
+            queue,
+            storage,
+            clock: () => new Date('2026-11-25T20:00:05.000Z'),
+            copyMedia: async () => ({ imageUrls: ['https://supabase.example/media/25.jpg'], audioUrls: [] }),
+            interpretImage: async () => ({
+                theme: 'Electrical — Panel installation',
+                isMismatch: false,
+                mismatchReason: null,
+            }),
+            updateTicketMedia: async () => {},
+        });
+
+        const evidence = await storage.listEvidence(fixture.westside);
+        expect(evidence).toHaveLength(2);
+        expect(evidence[1].summary).toBe('Electrical — Panel installation');
+        expect(evidence[1].hours).toBe(4);
     });
 });

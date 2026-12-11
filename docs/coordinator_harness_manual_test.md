@@ -393,13 +393,13 @@ curl -s -X POST localhost:3000/twhook \
 
 | # | Scenario | Input | Expected | Status |
 |---|----------|-------|----------|--------|
-| 4.1 | Complete labor report | Above | 200 silent TwiML (`<Response></Response>`) — smart reply saves outbound cost; `txns`, `evidence_events`, `inbound_receipts` all committed | ⬜ |
-| 4.2 | Duplicate webhook retry | Re-send exact same SID `SM-001` | Byte-identical `<Response></Response>`; no new rows anywhere | ⬜ |
+| 4.1 | Complete labor report | Above | 200 TwiML confirmation containing "3.5" and ticket `#id`; `txns`, `evidence_events`, `inbound_receipts` all committed | ⬜ |
+| 4.2 | Duplicate webhook retry | Re-send exact same SID `SM-001` | Byte-identical TwiML confirmation; no new rows anywhere | ⬜ |
 | 4.3 | One labor entry | `SELECT time FROM txns ORDER BY id DESC LIMIT 1;` | Single row `3.50` for the right member/project | ⬜ |
 | 4.4 | One evidence event | `SELECT payload->>'hours', payload->>'effectiveDate' FROM evidence_events ORDER BY occurred_at DESC LIMIT 1;` | 3.5, today's local date | ⬜ |
-| 4.5 | Durable receipt | `SELECT state, acknowledgement FROM inbound_receipts;` | 1 row, `processed`, `acknowledgement = ''` (silent ack) | ⬜ |
-| 4.6 | Progress-only report | New SID, `Body=Frame checked at noon` | Silent `<Response></Response>`; **zero** new `txns` rows; evidence `hours = null` | ⬜ |
-| 4.7 | Photo burst + hours | Photo (`NumMedia=1` + `MediaUrl0`) ×2, then `Body=3.5 hours` | Silent per photo; one ticket, both photos, 3.5 hours once | ⬜ |
+| 4.5 | Durable receipt | `SELECT state, acknowledgement FROM inbound_receipts;` | 1 row, `processed`, confirmation ack saved | ⬜ |
+| 4.6 | Progress-only report | New SID, `Body=Frame checked at noon` | Confirmation reply recorded; **zero** new `txns` rows; evidence `hours = null` | ⬜ |
+| 4.7 | Photo burst + hours | Photo (`NumMedia=1` + `MediaUrl0`) ×2, then `Body=3.5 hours` | Draft confirmation per photo; immediate async Vision extraction replaces `"Site photo"` with extracted trade/scope; one ticket, both photos, 3.5 hours once | ⬜ |
 | 4.8 | UNDO | New SID, `Body=UNDO` right after 4.1 | "Undone …" reply (explicit UNDO still confirms); evidence retracted; timesheet zeroed | ⬜ |
 | 4.9 | Unknown sender | `From=whatsapp:+19999999999` | Holding-tank flow, no receipt row | ⬜ |
 | 4.10 | Auto-reconcile after evidence | With an active Westside goal, send a report that includes a blocker (`… still waiting on brackets`) | Goal → `blocked` **without** calling reconcile by hand; blocker intent queued for tick | ⬜ |
@@ -430,7 +430,7 @@ hook "$FOREMAN" "ask Carlos if the trench was included" "SM-ask-1"
 | 5.5b | Morning release — phone | B | Worker receives message (or template / skip if outside 24h); delivery → `SENT` | ⬜ |
 | 5.6 | Outside 24h window | A/B | Skipped / clear user message; no freeform send | ⬜ |
 | 5.7 | Project fan-out | A/B | One job, delivery, and intent per matched worker | ⬜ |
-| 5.8 | Worker reply forward | A (curl) / B (phones) | Worker gets silent `<Response></Response>` (no wasted ack). Delivery is `ANSWERED` and job is `COMPLETED`. The next dispatch tick sends the foreman reply. | ⬜ |
+| 5.8 | Worker reply forward | A (curl) / B (phones) | Worker gets a queue confirmation ("Got it — I queued your reply for …"). Delivery is `ANSWERED` and job is `COMPLETED`. The next dispatch tick sends the foreman reply. | ⬜ |
 
 ---
 

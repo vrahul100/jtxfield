@@ -234,19 +234,33 @@ export async function fastIntakeValidation(params: {
         }
 
         if (imageUrl) {
+            let visionUrl = imageUrl;
             try {
-                const headResp = await fetch(imageUrl, { method: 'HEAD', redirect: 'follow' });
-                const resolvedUrl = headResp.url || imageUrl;
-                userContent.push({
-                    type: 'image_url',
-                    image_url: { url: resolvedUrl },
-                });
+                const isTwilioUrl = imageUrl.includes('twilio.com');
+                const sid = process.env.TWILIO_ACCOUNT_SID;
+                const token = process.env.TWILIO_AUTH_TOKEN;
+                if (isTwilioUrl && sid && token) {
+                    // Inline protected Twilio media as a data URI so Vision can read it even in local mode.
+                    const resp = await fetch(imageUrl, {
+                        redirect: 'follow',
+                        headers: { Authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64') },
+                    });
+                    if (resp.ok) {
+                        const contentType = resp.headers.get('content-type') || 'image/jpeg';
+                        const base64 = Buffer.from(await resp.arrayBuffer()).toString('base64');
+                        visionUrl = `data:${contentType};base64,${base64}`;
+                    }
+                } else {
+                    const headResp = await fetch(imageUrl, { method: 'HEAD', redirect: 'follow' });
+                    visionUrl = headResp.url || imageUrl;
+                }
             } catch {
-                userContent.push({
-                    type: 'image_url',
-                    image_url: { url: imageUrl },
-                });
+                visionUrl = imageUrl;
             }
+            userContent.push({
+                type: 'image_url',
+                image_url: { url: visionUrl },
+            });
         }
 
         const model = imageUrl

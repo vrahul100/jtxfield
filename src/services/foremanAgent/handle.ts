@@ -706,8 +706,11 @@ export async function maybeForwardWorkerRelay(input: WorkerRelayInput): Promise<
             body: note, releaseAt: now.toISOString(), expiresAt: new Date(now.getTime() + 8 * 60 * 60 * 1000).toISOString(),
         });
 
-        // Smart reply: forward to foreman without spending an extra ack message back to the worker.
-        return { reply: '', effectKey };
+        const boss = (target.foreman_name || 'your foreman').split(' ')[0];
+        const reply = langOf(input.worker.language_preference) === 'es'
+            ? `Listo — dejé tu respuesta en cola para ${boss}.`
+            : `Got it — I queued your reply for ${boss}.`;
+        return { reply, effectKey };
     });
 }
 

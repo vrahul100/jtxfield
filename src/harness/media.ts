@@ -74,11 +74,25 @@ export type MediaJobOutcome =
     | { eventId: string; bucketId: number; status: 'completed'; copiedImages: number; copiedAudio: number; visionSummary: string | null; flagged: boolean }
     | { eventId: string; bucketId: number; status: 'retry_scheduled' | 'failed'; error: string };
 
-const GENERIC_SUMMARIES = new Set(['', 'field photo', 'field work', 'photo', 'work update', 'work logged']);
+const GENERIC_SUMMARIES = new Set([
+    '',
+    'work',
+    'site photo',
+    'field photo',
+    'field work',
+    'photo',
+    'work update',
+    'work logged',
+    'site inspection & labor',
+]);
 
 export function isGenericSummary(summary: string | null | undefined): boolean {
     if (!summary) return true;
-    return GENERIC_SUMMARIES.has(summary.trim().toLowerCase());
+    const normalized = summary.trim().toLowerCase();
+    if (GENERIC_SUMMARIES.has(normalized)) return true;
+    // Bare hours like "3.5 hours" or "4h" are not a work description.
+    if (/^\d+(?:\.\d+)?\s*(?:and a half\s+)?(?:hrs?|hours?|horas?|h)?$/i.test(normalized)) return true;
+    return false;
 }
 
 function parseJsonStringArray(value: unknown): string[] {
@@ -159,13 +173,13 @@ export async function processDueMediaJobs(
             let isMismatch = false;
             let mismatchReason: string | null = null;
 
-            if (copied.imageUrls.length > 0) {
+            if (copied.imageUrls.length > 0 || job.rawText.trim().length > 0) {
                 const projectCtx = deps.loadProjectContext
                     ? await deps.loadProjectContext(job)
                     : { projectName: job.scopeRef, availableProjects: [] };
                 const interpreted = await interpretImage({
                     rawText: job.rawText,
-                    imageUrl: copied.imageUrls[0],
+                    imageUrl: copied.imageUrls[0] ?? '',
                     projectName: projectCtx.projectName,
                     ticketId: job.bucketId,
                     availableProjects: projectCtx.availableProjects,
@@ -413,8 +427,8 @@ export async function processDueMediaJobsFromSql(
                 };
             },
             updateTicketMedia: async (update) => {
-                const [bucket] = await sql<{ summary: string | null; image_urls: string | null; audio_urls: string | null }[]>`
-                    SELECT summary, image_urls, audio_urls FROM buckets
+                const [bucket] = await sql<{ summary: string | null; hours: string | number | null; image_urls: string | null; audio_urls: string | null }[]>`
+                    SELECT summary, hours, image_urls, audio_urls FROM buckets
                     WHERE id = ${update.bucketId} AND node_id = ${update.nodeId}
                 `;
                 if (!bucket) return;
@@ -436,11 +450,35 @@ export async function processDueMediaJobsFromSql(
                     SET image_urls = ${JSON.stringify(mergedImages)},
                         audio_urls = ${JSON.stringify(mergedAudio)},
                         summary = ${nextSummary},
+                        is_flagged = ${update.isMismatch ? true : sql`is_flagged`},
                         potential_change = ${update.isMismatch ? true : sql`potential_change`},
                         flag_reason = ${update.isMismatch && update.mismatchReason ? update.mismatchReason : sql`flag_reason`},
                         updated_at = NOW()
                     WHERE id = ${update.bucketId} AND node_id = ${update.nodeId}
                 `;
+
+                // Keep linked timesheet row in sync with the extracted work summary and durable media URLs.
+                const summaryText = (nextSummary || '').trim();
+                const hoursNum = bucket.hours != null ? Number(bucket.hours) : null;
+                if (summaryText && hoursNum !== null && Number.isFinite(hoursNum) && hoursNum > 0) {
+                    const jobTitle = `${summaryText} - ${hoursNum}h`;
+                    const laborText = `${summaryText} for ${hoursNum}h`;
+                    await sql`
+                        UPDATE txns
+                        SET job = ${jobTitle},
+                            scope_description = ${summaryText},
+                            labor = ${laborText},
+                            evidence = ${JSON.stringify(mergedImages)},
+                            potential_change = ${update.isMismatch ? true : sql`potential_change`}
+                        WHERE bucket_id = ${update.bucketId} AND company_id = ${update.nodeId}
+                    `;
+                } else if (mergedImages.length > 0) {
+                    await sql`
+                        UPDATE txns
+                        SET evidence = ${JSON.stringify(mergedImages)}
+                        WHERE bucket_id = ${update.bucketId} AND company_id = ${update.nodeId}
+                    `;
+                }
             },
         },
         { limit: options.limit, leaseMs: options.leaseMs, maxAttempts: options.maxAttempts },

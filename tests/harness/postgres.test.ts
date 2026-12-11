@@ -347,7 +347,7 @@ describe.skipIf(!url)('PostgreSQL harness baseline and persistence', () => {
                 }),
             });
             const bareAck = await (await bare()).text();
-            expect(bareAck).toBe('<Response></Response>');
+            expect(bareAck).toContain('queued your reply for Sam');
             expect(await (await bare()).text()).toBe(bareAck);
 
             const night = '2026-11-26T23:00:00Z';
@@ -370,7 +370,7 @@ describe.skipIf(!url)('PostgreSQL harness baseline and persistence', () => {
             });
             const acknowledgements = await Promise.all([quote(), quote()]);
             const [first, replay] = await Promise.all(acknowledgements.map(response => response.text()));
-            expect(first).toBe('<Response></Response>');
+            expect(first).toContain('queued your reply for Sam');
             expect(replay).toBe(first);
             expect(await sql`SELECT status FROM coordination_deliveries
                 WHERE node_id = 4 AND provider_message_id = 'SM-held'`).toEqual([{ status: 'ANSWERED' }]);

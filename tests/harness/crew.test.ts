@@ -122,7 +122,7 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         expect(p1.handled).toBe(true);
         expect(p1.ticketId).toBe(11);
         expect(p1.lifecycleState).toBe('DRAFTING');
-        expect(p1.reply).toBe('');
+        expect(p1.reply).toContain('#11');
 
         // 2. Photo #2 arrives in burst (+20s)
         const p2 = await coordinator.processTurn({
@@ -135,7 +135,7 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         expect(p2.handled).toBe(true);
         expect(p2.ticketId).toBe(11);
         expect(p2.lifecycleState).toBe('DRAFTING');
-        expect(p2.reply).toBe('');
+        expect(p2.reply).toContain('#11');
 
         // 2b. Webhook retry of photo #2's SID resolves to existing receipt with zero duplicate mutations
         const p2Retry = await coordinator.processTurn({
@@ -147,7 +147,7 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         });
         expect(p2Retry.handled).toBe(true);
         expect(p2Retry.duplicate).toBe(true);
-        expect(p2Retry.reply).toBe('');
+        expect(p2Retry.reply).toBe(p2.reply);
 
         // 3. Photo #3 arrives in burst (+45s)
         const p3 = await coordinator.processTurn({
@@ -159,7 +159,7 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         });
         expect(p3.handled).toBe(true);
         expect(p3.ticketId).toBe(11);
-        expect(p3.reply).toBe('');
+        expect(p3.reply).toContain('#11');
 
         // Zero committed EvidenceEvents or timesheet hours while in DRAFTING
         expect(await storage.listEvidence({ nodeId: 1, packId: 'construction', scopeKind: 'project', scopeRef: '101' })).toHaveLength(0);
@@ -209,7 +209,7 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         expect(committed.ticketId).toBe(11);
         expect(committed.revision).toBe(1);
         expect(committed.lifecycleState).toBe('ACTIVE_TODAY');
-        expect(committed.reply).toBe('');
+        expect(committed.reply).toContain('3.5');
 
         // 6. Ana edits "#11 change to 4 hours" -> revision 2, timesheet updated to 4h (explicit edit keeps reply)
         const tEdit = new Date(tHours.getTime() + 30_000);
@@ -730,7 +730,7 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         });
     });
 
-    it('uses smart replies: silent on clean intake and filler, replies on missing fields, edits, UNDO, and denials', async () => {
+    it('sends concise confirmations on crew work intake and keeps filler silent', async () => {
         const { coordinator } = setupHarness({ nextTicketId: 70 });
         const ana: CrewMemberProfile = {
             id: 20,
@@ -741,25 +741,26 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
             assignedScopeRefs: ['101'],
         };
 
-        // Clean complete work log -> silent
+        // Clean complete work log -> concise confirmation
         const cleanLog = await coordinator.processTurn({
             actor: ana,
             text: '3.5 hours framing on Westside',
-            messageSid: 'SM-smart-1',
+            messageSid: 'SM-confirm-1',
             now: '2026-11-25T18:00:00.000Z',
         });
         expect(cleanLog.handled).toBe(true);
-        expect(cleanLog.reply).toBe('');
+        expect(cleanLog.reply).toContain('3.5');
+        expect(cleanLog.reply).toContain('#70');
 
-        // Clean progress-only report -> silent
+        // Clean progress-only report -> concise confirmation
         const cleanProgress = await coordinator.processTurn({
             actor: ana,
             text: 'Frame checked at noon',
-            messageSid: 'SM-smart-2',
+            messageSid: 'SM-confirm-2',
             now: '2026-11-25T19:00:00.000Z',
         });
         expect(cleanProgress.handled).toBe(true);
-        expect(cleanProgress.reply).toBe('');
+        expect(cleanProgress.reply).toContain('Westside');
 
         // Filler classification
         for (const filler of ['ok', 'Thanks!', 'gracias', '👍', '   ']) {

@@ -88,7 +88,7 @@ describe('Ambient Concierge & Extensible ConciergeProcess Architecture', () => {
         });
         const crew = new CrewCoordinator({ storage, domain, config: twoProjects().config });
 
-        // Ana logs two jobs silently during the day (Smart Replies -> reply === '')
+        // Ana logs two jobs during the day (receives concise confirmations + 4:30 PM daily receipt)
         const t1 = await crew.processTurn({
             actor: MEMBERS[1],
             text: '3.5 hours framing on Westside',
@@ -101,8 +101,8 @@ describe('Ambient Concierge & Extensible ConciergeProcess Architecture', () => {
             messageSid: 'SM-concierge-2',
             now: '2026-11-25T21:00:00.000Z', // 1:00 PM PST
         });
-        expect(t1.reply).toBe('');
-        expect(t2.reply).toBe('');
+        expect(t1.reply).toContain('3.5');
+        expect(t2.reply).toContain('2');
 
         const dispatcher = new FakeDispatcher();
         const runAt = (iso: string) => runHarnessTick({

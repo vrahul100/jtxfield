@@ -181,8 +181,8 @@
   }
 
   .conversation-canvas {
-    @apply bg-primary-50;
-    background-image: radial-gradient(#b9d1fb 0.8px, transparent 0.8px);
+    background-color: #c7ebe7;
+    background-image: radial-gradient(#808e87 0.8px, transparent 0.8px);
     background-size: 14px 14px;
   }
 

@@ -341,7 +341,9 @@ Your message has been saved. An admin will add you to your project soon!`;
 
   // Quoted replies take precedence. Unquoted replies fall through from the work logger.
   const crewTurn = await handleCrewWebhookTurn({
-    sql, member, text: intentText, imageUrls, audioUrls, messageSid,
+    sql, member, text: intentText, imageUrls, audioUrls,
+    transcripts: voiceTranscript ? [voiceTranscript] : undefined,
+    messageSid,
     accountId: source.accountId,
     source: normalized.source,
     now: new Date(turnAt),

@@ -19,7 +19,7 @@ import {
 import { getDomainPack } from './pack.js';
 import { listConstructionProjectCoordinators } from './constructionScopes.js';
 import { PostgresHarnessStorage } from './postgres.js';
-import { PostgresMediaJobQueue } from './media.js';
+import { PostgresMediaJobQueue, processDueMediaJobsFromSql } from './media.js';
 import type { ActorSession, ActorSessionKey, HarnessStorage, JsonValue } from './storage.js';
 import { recordTurnCommitment } from './turnLog.js';
 import type {
@@ -415,7 +415,11 @@ export function extractWorkSummary(text: string, projects: readonly CrewProjectI
             fallback = fallback.replace(pattern, '');
         }
         fallback = fallback.replace(/^[\s,.;:!?-]+|[\s,.;:!?-]+$/g, '').trim();
-        return fallback ? fallback.charAt(0).toUpperCase() + fallback.slice(1) : 'Field work';
+        // Do not echo bare hours ("3.5 hours", "4h") as the work description; keep generic so Vision can enrich it.
+        if (!fallback || /^\d+(?:\.\d+)?\s*(?:and\s+a\s+half\s+)?(?:hrs?|hours?|horas?|h)\b$/i.test(normalizeNumberWords(fallback))) {
+            return 'Field work';
+        }
+        return fallback.charAt(0).toUpperCase() + fallback.slice(1);
     }
 
     return working.charAt(0).toUpperCase() + working.slice(1);
@@ -1805,7 +1809,9 @@ export class CrewCoordinator {
                     revision: activeBurst.revision,
                     lifecycleState: activeBurst.lifecycleState,
                     verdict: { decision: 'ALLOW_FREEFORM' },
-                    reply: '',
+                    reply: lang === 'es'
+                        ? `Foto agregada al borrador #${activeBurst.id}.`
+                        : `Added photo to draft #${activeBurst.id}.`,
                 });
             }
         }
@@ -1879,9 +1885,15 @@ export class CrewCoordinator {
                     const evidence = this.buildEvidenceEvent(mediaTarget, source, actor.id, nowIso, correlationKey);
                     await this.storage.appendEvidence(evidence);
 
+                    const reply = previousLifecycleState === 'ACTIVE_TODAY'
+                        ? (lang === 'es'
+                            ? `Foto agregada al ticket #${mediaTarget.id}. Responde UNDO para quitarla.`
+                            : `Added the photo to ticket #${mediaTarget.id}. Reply UNDO to take it off.`)
+                        : formatCommittedWorkReply(lang, mediaTarget);
+
                     return finish({
                         handled: true,
-                        reply: '',
+                        reply,
                         ticketId: mediaTarget.id,
                         revision: mediaTarget.revision,
                         lifecycleState: mediaTarget.lifecycleState,
@@ -1964,7 +1976,9 @@ export class CrewCoordinator {
                             lifecycleState: projectDraft.lifecycleState,
                             verdict: { decision: 'ALLOW_FREEFORM' },
                             evidence,
-                            reply: '',
+                            reply: projectDraft.isProgressOnly
+                                ? formatProgressReply(lang, projectDraft)
+                                : formatCommittedWorkReply(lang, projectDraft),
                         });
                     }
 
@@ -2132,7 +2146,7 @@ export class CrewCoordinator {
                         lifecycleState: 'ACTIVE_TODAY',
                         verdict: { decision: 'ALLOW_FREEFORM' },
                         evidence,
-                        reply: '',
+                        reply: formatCommittedWorkReply(lang, chosenTicket),
                     });
                 }
             }
@@ -2263,7 +2277,7 @@ export class CrewCoordinator {
                 lifecycleState: 'ACTIVE_TODAY',
                 verdict: { decision: 'ALLOW_FREEFORM' },
                 evidence,
-                reply: '',
+                reply: formatProgressReply(lang, committed),
             });
         }
 
@@ -2298,7 +2312,9 @@ export class CrewCoordinator {
                 revision: 0,
                 lifecycleState: 'DRAFTING',
                 verdict: { decision: 'ALLOW_FREEFORM' },
-                reply: '',
+                reply: lang === 'es'
+                    ? `Foto recibida en borrador #${draft.id}.`
+                    : `Photo saved on draft #${draft.id}.`,
             });
         }
 
@@ -2504,7 +2520,7 @@ export class CrewCoordinator {
             lifecycleState: 'ACTIVE_TODAY',
             verdict: { decision: 'ALLOW_FREEFORM' },
             evidence,
-            reply: '',
+            reply: formatCommittedWorkReply(lang, committed),
         });
     }
 }
@@ -2533,6 +2549,7 @@ export interface CrewWebhookTurn {
     text: string;
     imageUrls?: string[];
     audioUrls?: string[];
+    transcripts?: string[];
     source?: 'whatsapp' | 'sms';
     sourceProvider?: SourceRef['provider'];
     accountId?: string;
@@ -2663,6 +2680,7 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
     }
 
     let capturedResult: CrewTurnResult | null = null;
+    let mediaJobEnqueued = false;
     const processed = await pgStorage.processReceipt(tenant, source, async (lockedReceipt, txStorage, tx) => {
         // When the webhook records the receipt before voice transcription, lockedReceipt.text
         // may still be empty while `text` holds the normalized transcript for this turn.
@@ -2720,13 +2738,25 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
             now: new Date(effectiveReceipt.receivedAt),
             tryBareRelayReply: input.tryRelayReply ? finishRelayReply : undefined,
         });
+        if (capturedResult.ticketId && input.transcripts && input.transcripts.length > 0) {
+            const [bucketRow] = await tx<{ transcripts: string | null }[]>`
+                SELECT transcripts FROM buckets WHERE id = ${capturedResult.ticketId} AND node_id = ${nodeId}
+            `;
+            const existingTranscripts = parseJsonArray(bucketRow?.transcripts);
+            const mergedTranscripts = Array.from(new Set([...existingTranscripts, ...input.transcripts.filter(Boolean)]));
+            await tx`
+                UPDATE buckets
+                SET transcripts = ${JSON.stringify(mergedTranscripts)}, updated_at = NOW()
+                WHERE id = ${capturedResult.ticketId} AND node_id = ${nodeId}
+            `;
+        }
         if (capturedResult.ticketId && (imageUrls.length > 0 || audioUrls.length > 0)) {
             const [mediaTable] = await tx<{ available: boolean }[]>`
                 SELECT to_regclass('public.media_jobs') IS NOT NULL AS available
             `;
             if (mediaTable?.available) {
                 const ticket = await domain.getTicket(nodeId, capturedResult.ticketId);
-                await new PostgresMediaJobQueue(tx).enqueue({
+                mediaJobEnqueued = await new PostgresMediaJobQueue(tx).enqueue({
                     nodeId,
                     packId: 'construction',
                     scopeKind: 'project',
@@ -2742,6 +2772,14 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
         }
         return capturedResult.reply;
     });
+
+    // Trigger immediate async media copy + Vision work extraction so tickets don't sit
+    // as raw "Site photo" dumps waiting up to 5 minutes for the next cron tick.
+    if (mediaJobEnqueued && process.env.NODE_ENV !== 'test') {
+        void processDueMediaJobsFromSql(input.sql, tenant, { limit: 3 }).catch((err) => {
+            console.error('[HarnessMedia] Immediate post-intake media drain failed:', err);
+        });
+    }
 
     if (capturedResult) {
         return capturedResult;
