@@ -78,9 +78,11 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
     const [sending, setSending] = useState(false);
     const [draft, setDraft] = useState('');
     const bottomRef = useRef<HTMLDivElement | null>(null);
+    const loadedKeyRef = useRef<string | null>(null);
 
     // Clear all conversation state when the signed-in user or company changes.
     useEffect(() => {
+        loadedKeyRef.current = null;
         setCompany(null);
         setCompanies([]);
         setSelectedCompanyId(null);
@@ -107,6 +109,15 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
             const data = await api<MessagesResponse>(`/api/dispatcher/messages${qs ? `?${qs}` : ''}`, { signal });
             if (signal?.aborted) return;
 
+            const resolvedCompanyId = user.role === 'SU'
+                ? (targetCompanyId ?? data.company?.id ?? null)
+                : (data.company?.id ?? null);
+            const resolvedMemberId = data.foreman && (targetMemberId === null || !data.foremen.some(f => f.id === targetMemberId))
+                ? data.foreman.id
+                : targetMemberId;
+
+            loadedKeyRef.current = `${user.id}:${resolvedCompanyId ?? ''}:${resolvedMemberId ?? ''}`;
+
             setCompany(data.company);
             setCompanies(data.companies);
             setForeman(data.foreman);
@@ -128,10 +139,13 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
 
     useEffect(() => {
         if (!open || !user) return;
+        const effectiveCompanyId = user.role === 'SU' ? selectedCompanyId : (company?.id ?? null);
+        const targetKey = `${user.id}:${effectiveCompanyId ?? ''}:${selectedMemberId ?? ''}`;
+        if (loadedKeyRef.current === targetKey) return;
         const controller = new AbortController();
         void loadMessages(selectedCompanyId, selectedMemberId, controller.signal);
         return () => controller.abort();
-    }, [open, user, selectedCompanyId, selectedMemberId, loadMessages]);
+    }, [open, user, company?.id, selectedCompanyId, selectedMemberId, loadMessages]);
 
     useEffect(() => {
         if (!open) return;

@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './hooks/useAuth';
+import { DispatcherChatProvider } from './hooks/useDispatcherChat';
 import { ToastProvider } from './lib/toast';
 import { ConfirmProvider } from './lib/confirm';
 import { Login } from './pages/Login';
@@ -54,6 +55,7 @@ function App() {
             <ToastProvider>
             <ConfirmProvider>
             <BrowserRouter>
+                <DispatcherChatProvider>
                 <Routes>
                     <Route path="/login" element={<Login />} />
                     <Route path="/crew" element={<ProtectedRoute><CrewDesk /></ProtectedRoute>} />
@@ -157,6 +159,7 @@ function App() {
                     <Route path="/" element={<Navigate to="/crew" replace />} />
                     <Route path="*" element={<Navigate to="/crew" replace />} />
                 </Routes>
+                </DispatcherChatProvider>
             </BrowserRouter>
             </ConfirmProvider>
             </ToastProvider>

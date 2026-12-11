@@ -1,40 +1,24 @@
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useState } from 'react';
 import { Header } from './Header';
 import { Sidebar } from './Sidebar';
 import { MobileFieldNav } from './FieldNav';
-import { DispatcherChatBar } from './DispatcherChatBar';
+import { useDispatcherChat } from '../hooks/useDispatcherChat';
 
 interface LayoutProps {
     children: ReactNode;
     showBilling?: boolean;
 }
 
-const CHAT_OPEN_KEY = 'jtx_dispatcher_chat_open';
-
 export function Layout({ children, showBilling }: LayoutProps) {
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
-    const [chatOpen, setChatOpen] = useState(() => {
-        try {
-            return localStorage.getItem(CHAT_OPEN_KEY) === 'true';
-        } catch {
-            return false;
-        }
-    });
-
-    useEffect(() => {
-        try {
-            localStorage.setItem(CHAT_OPEN_KEY, String(chatOpen));
-        } catch {
-            /* ignore storage errors */
-        }
-    }, [chatOpen]);
+    const { chatOpen, toggleChat } = useDispatcherChat();
 
     return (
         <div className="h-screen max-h-screen bg-primary-50 flex flex-col overflow-hidden print:h-auto print:max-h-none print:bg-white print:overflow-visible print:block">
             <Header
                 onToggleMenu={() => setMobileNavOpen(open => !open)}
                 menuOpen={mobileNavOpen}
-                onToggleChat={() => setChatOpen(open => !open)}
+                onToggleChat={toggleChat}
                 chatOpen={chatOpen}
                 showBilling={showBilling}
             />
@@ -48,7 +32,6 @@ export function Layout({ children, showBilling }: LayoutProps) {
                         {children}
                     </div>
                 </main>
-                <DispatcherChatBar open={chatOpen} onClose={() => setChatOpen(false)} />
             </div>
         </div>
     );
