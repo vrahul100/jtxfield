@@ -13,6 +13,13 @@ import { Sql } from 'postgres'
 import twilio from 'twilio';
 import { getMediaValidator } from '../validators/MediaValidator.js'
 import { transcribeAudio } from '../services/transcribe.js'
+import {
+  buildSessionConversationId,
+  estimateSmsSegments,
+  linkInteractionToTicket,
+  recordUsageEvent,
+  runWithCostContext,
+} from '../services/costTracker.js';
 import { normalizeTwilioPayload } from '../utils/normalize.js'
 import { getRequestBody } from '../utils/request.js';
 import { t, getLang } from '../services/i18n.js'
@@ -203,10 +210,32 @@ Your message has been saved. An admin will add you to your project soon!`;
     eventId: messageSid || `ephemeral-${member.id}-${turnAt}`,
   };
   const storage = new PostgresHarnessStorage(sql);
-  const reply = (message: string) => c.text(
-    message ? `<Response><Message>${escapeXml(message)}</Message></Response>` : '<Response></Response>',
-    200, { 'Content-Type': 'text/xml' },
-  );
+  const conversationId = buildSessionConversationId(member.company_id, member.id, turnAt.slice(0, 10));
+  const interactionId = source.eventId;
+
+  return runWithCostContext({
+    sql,
+    nodeId: member.company_id,
+    memberId: member.id,
+    conversationId,
+    interactionId,
+    surface: normalized.source,
+  }, async () => {
+  const reply = async (message: string) => {
+    if (message) {
+      await recordUsageEvent({
+        category: 'messaging_out',
+        provider: 'twilio',
+        modelOrChannel: normalized.source === 'whatsapp' ? 'whatsapp_session' : 'sms_segment',
+        inputUnits: normalized.source === 'sms' ? estimateSmsSegments(message) : 1,
+        metadata: { channel: normalized.source, kind: 'twiml' },
+      });
+    }
+    return c.text(
+      message ? `<Response><Message>${escapeXml(message)}</Message></Response>` : '<Response></Response>',
+      200, { 'Content-Type': 'text/xml' },
+    );
+  };
   async function completeAndReply(message: string) {
     if (messageSid) await storage.completeReceipt(tenant, source, message);
     return reply(message);
@@ -220,9 +249,25 @@ Your message has been saved. An admin will add you to your project soon!`;
       mediaRefs: command ? [] : [...imageUrls, ...audioUrls],
       ...(replyToProviderId ? { replyToProviderId } : {}),
     });
-    if (stored.state === 'processed') return reply(stored.acknowledgement ?? '');
+    if (stored.state === 'processed') {
+      return c.text(
+        stored.acknowledgement ? `<Response><Message>${escapeXml(stored.acknowledgement)}</Message></Response>` : '<Response></Response>',
+        200, { 'Content-Type': 'text/xml' },
+      );
+    }
     turnAt = stored.receipt.receivedAt;
   }
+
+  // Meter inbound Twilio message (idempotent on MessageSid)
+  const inboundSegments = Math.max(1, parseInt(String(body.NumSegments || '1'), 10) || 1);
+  await recordUsageEvent({
+    category: 'messaging_in',
+    provider: 'twilio',
+    modelOrChannel: normalized.source === 'whatsapp' ? 'whatsapp_inbound' : 'sms_inbound',
+    providerRef: messageSid,
+    inputUnits: normalized.source === 'sms' ? inboundSegments : 1,
+    metadata: { channel: normalized.source, mediaCount: imageUrls.length + audioUrls.length },
+  });
   await sql`UPDATE members SET last_inbound_at = GREATEST(last_inbound_at, ${turnAt}::timestamptz)
     WHERE id = ${member.id} AND company_id = ${member.company_id} AND status = 'active'`;
 
@@ -302,11 +347,7 @@ Your message has been saved. An admin will add you to your project soon!`;
     });
     jevWorkLogVerified = preRoute.jevWorkLogVerified;
     if (preRoute.terminalReply) {
-      return c.text(
-        `<Response><Message>${escapeXml(preRoute.terminalReply)}</Message></Response>`,
-        200,
-        { 'Content-Type': 'text/xml' },
-      );
+      return reply(preRoute.terminalReply);
     }
   }
 
@@ -331,11 +372,7 @@ Your message has been saved. An admin will add you to your project soon!`;
       if (messageSid) {
         await storage.completeReceipt(tenant, source, foremanTurn.reply);
       }
-      return c.text(
-        `<Response><Message>${escapeXml(foremanTurn.reply)}</Message></Response>`,
-        200,
-        { 'Content-Type': 'text/xml' },
-      );
+      return reply(foremanTurn.reply);
     }
   }
 
@@ -355,8 +392,10 @@ Your message has been saved. An admin will add you to your project soon!`;
     }),
   });
   if (crewTurn.handled) {
-    const message = crewTurn.reply ? `<Message>${escapeXml(crewTurn.reply)}</Message>` : '';
-    return c.text(`<Response>${message}</Response>`, 200, { 'Content-Type': 'text/xml' });
+    if (crewTurn.ticketId) {
+      await linkInteractionToTicket(sql, member.company_id, interactionId, crewTurn.ticketId);
+    }
+    return reply(crewTurn.reply || '');
   }
 
   // Filler ("ok", "thanks", "👍") stays silent. Actual greetings get a short prompt.
@@ -364,14 +403,15 @@ Your message has been saved. An admin will add you to your project soon!`;
     if (messageSid) {
       await storage.completeReceipt(tenant, source, '');
     }
-    return c.text('<Response></Response>', 200, { 'Content-Type': 'text/xml' });
+    return reply('');
   }
 
   const greeting = greetingReply(normalized.text);
   if (messageSid) {
     await storage.completeReceipt(tenant, source, greeting);
   }
-  return c.text(`<Response><Message>${escapeXml(greeting)}</Message></Response>`, 200, { 'Content-Type': 'text/xml' });
+  return reply(greeting);
+  });
 };
 
 export function greetingReply(text: string): string {

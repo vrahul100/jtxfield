@@ -23,6 +23,14 @@ import { submitIntegrationInterest } from './controllers/integrations.js'
 import { getCOPackets, createCOPacket, generateCOPacketPDF } from './controllers/copackets.js'
 import { getTimesheets, getTimesheetDetails, approveTimesheet, exportTimesheetsCSV } from './controllers/timesheets.js'
 import { getRateCards, upsertRateCard, deleteRateCard, updateBaseRate } from './controllers/rateCards.js'
+import {
+    getCostSummary,
+    getCostConversations,
+    getConversationCostDetail,
+    getProviderRates,
+    updateProviderRate,
+    triggerTwilioReconcile,
+} from './controllers/costs.js'
 import { requireAuth, requireOM, requireSU } from './middleware/auth.js'
 
 export const createApp = (sql: Sql) => {
@@ -133,6 +141,14 @@ export const createApp = (sql: Sql) => {
     app.post('/api/rate-cards', requireOM(sql), (c) => upsertRateCard(c, sql))
     app.delete('/api/rate-cards/:id', requireOM(sql), (c) => deleteRateCard(c, sql))
     app.put('/api/rate-cards/base-rate', requireOM(sql), (c) => updateBaseRate(c, sql))
+
+    // 14b. USAGE & COST ANALYTICS API (SU only — internal COGS & margins)
+    app.get('/api/costs/summary', requireSU(sql), (c) => getCostSummary(c, sql))
+    app.get('/api/costs/conversations', requireSU(sql), (c) => getCostConversations(c, sql))
+    app.get('/api/costs/conversations/:conversationId', requireSU(sql), (c) => getConversationCostDetail(c, sql))
+    app.get('/api/costs/rates', requireSU(sql), (c) => getProviderRates(c, sql))
+    app.put('/api/costs/rates/:id', requireSU(sql), (c) => updateProviderRate(c, sql))
+    app.post('/api/costs/reconcile-twilio', requireSU(sql), (c) => triggerTwilioReconcile(c, sql))
 
     // 15. CRON TRIGGER API (for external schedulers / tests)
     const runHarnessTickRoute = async (c: Context) => {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { BadgeDollarSign, Building2, ChartBar, Clock, FileText, Settings2, Shield } from 'lucide-react';
+import { BadgeDollarSign, Building2, ChartBar, Clock, Coins, FileText, Settings2, Shield } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
 import { fieldLinks } from './FieldNav';
@@ -21,6 +21,7 @@ const officeLinks = [
 const adminLinks = [
     { to: '/nodes', label: 'Nodes', icon: Building2 },
     { to: '/users', label: 'Users', icon: Shield },
+    { to: '/costs', label: 'Usage & Costs', icon: Coins },
 ];
 
 function CountBadge({ count }: { count: number }) {

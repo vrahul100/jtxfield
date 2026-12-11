@@ -1,4 +1,5 @@
 import { NONE_OR_UNCLEAR_KEY, type JevClient, type JevEvaluationRequest, type JevEvaluationResponse } from './routing.js';
+import { recordUsageEvent } from '../services/costTracker.js';
 
 export const DEFAULT_OPENROUTER_DECISIONS_URL = 'https://openrouter.ai/api/alpha/decisions';
 export const DEFAULT_OPENROUTER_JEV_MODEL = 'typesafe/jev-latest';
@@ -27,6 +28,12 @@ interface OpenRouterDecisionAnswer {
 interface OpenRouterDecisionResponse {
     id?: string;
     model?: string;
+    usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+        cost?: number;
+    };
     answers?: Record<string, OpenRouterDecisionAnswer>;
     results?: Record<string, OpenRouterDecisionAnswer>;
 }
@@ -131,6 +138,7 @@ export function createOpenRouterJevClient(options: OpenRouterJevOptions = {}): J
                     headers['HTTP-Referer'] = referer;
                 }
 
+                const startedAt = Date.now();
                 const res = await fetchFn(endpointUrl, {
                     method: 'POST',
                     headers,
@@ -144,6 +152,16 @@ export function createOpenRouterJevClient(options: OpenRouterJevOptions = {}): J
                 }
 
                 const data = (await res.json()) as OpenRouterDecisionResponse;
+                await recordUsageEvent({
+                    category: 'jev_routing',
+                    provider: 'openrouter',
+                    modelOrChannel: data.model || model,
+                    providerRef: data.id ?? null,
+                    inputUnits: data.usage?.prompt_tokens ?? 0,
+                    outputUnits: data.usage?.completion_tokens ?? 0,
+                    actualCostUsd: typeof data.usage?.cost === 'number' ? data.usage.cost : null,
+                    latencyMs: Date.now() - startedAt,
+                });
                 const map = data.answers ?? data.results ?? {};
                 const rawChoice = map.targetCandidate;
                 const selected = rawChoice?.selection ?? rawChoice?.selected ?? NONE_OR_UNCLEAR_KEY;

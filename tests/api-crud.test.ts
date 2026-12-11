@@ -17,6 +17,12 @@ vi.mock('../src/services/transactionService.js', () => ({
 
 import { createApp } from '../src/app.js';
 import { createUser } from '../src/services/auth.js';
+import {
+    buildSessionConversationId,
+    reconcileTwilioUsageCosts,
+    recordUsageEvent,
+    runWithCostContext,
+} from '../src/services/costTracker.js';
 
 interface TestDbHandle {
     sql: Sql;
@@ -775,5 +781,137 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect(chatRelay.status).toBe(200);
         expect(chatRelay.json.ok).toBe(true);
         expect(chatRelay.json.reply).not.toContain('can change hours');
+        expect(chatRelay.json.interactionCostUsd).toBeUndefined();
+
+        // SU dispatcher chat includes interactionCostUsd
+        const chatSu = await req('POST', '/api/dispatcher/chat', {
+            cookie: suCookie,
+            body: { text: 'status', nodeId, memberId: sam.id },
+        });
+        expect(chatSu.status).toBe(200);
+        expect(typeof chatSu.json.interactionCostUsd).toBe('number');
+    });
+
+    it('Usage & Costs (SU only): metering, idempotency, summary, conversation drilldown, rates, and Twilio reconciliation', async () => {
+        // OM is forbidden from all internal cost analytics endpoints
+        expect((await req('GET', '/api/costs/summary', { cookie: omCookie })).status).toBe(403);
+        expect((await req('GET', '/api/costs/conversations', { cookie: omCookie })).status).toBe(403);
+        expect((await req('GET', '/api/costs/rates', { cookie: omCookie })).status).toBe(403);
+        expect((await req('POST', '/api/costs/reconcile-twilio', { cookie: omCookie })).status).toBe(403);
+
+        const [rv] = await sql`SELECT id FROM members WHERE company_id = ${nodeId} AND full_name = 'rv'`;
+        const [bucket] = await sql`SELECT id, project_id FROM buckets WHERE node_id = ${nodeId} ORDER BY id ASC LIMIT 1`;
+        const convId = buildSessionConversationId(nodeId, rv.id, '2026-12-11');
+        const msgSid = 'SM00000000000000000000000000000099';
+
+        // Turn 1: WhatsApp inbound + TwiML reply + async Groq Vision on same interaction
+        await runWithCostContext({
+            sql,
+            nodeId,
+            memberId: rv.id,
+            conversationId: convId,
+            interactionId: msgSid,
+            surface: 'whatsapp',
+            bucketId: bucket.id,
+            projectId: bucket.project_id,
+        }, async () => {
+            await recordUsageEvent({
+                category: 'messaging_in',
+                provider: 'twilio',
+                modelOrChannel: 'whatsapp_inbound',
+                providerRef: msgSid,
+                inputUnits: 1,
+            });
+            // Duplicate providerRef retry must be ignored (no double-counting)
+            await recordUsageEvent({
+                category: 'messaging_in',
+                provider: 'twilio',
+                modelOrChannel: 'whatsapp_inbound',
+                providerRef: msgSid,
+                inputUnits: 1,
+            });
+            await recordUsageEvent({
+                category: 'messaging_out',
+                provider: 'twilio',
+                modelOrChannel: 'whatsapp_session',
+                inputUnits: 1,
+            });
+            await recordUsageEvent({
+                category: 'vision',
+                provider: 'groq',
+                modelOrChannel: 'meta-llama/llama-4-scout-17b-16e-instruct',
+                providerRef: 'chatcmpl-test-vision-1',
+                inputUnits: 1500,
+                outputUnits: 300,
+                latencyMs: 420,
+            });
+        });
+
+        // Turn 2: $0-LLM deterministic turn (Twilio only)
+        await runWithCostContext({
+            sql,
+            nodeId,
+            memberId: rv.id,
+            conversationId: convId,
+            interactionId: 'SM00000000000000000000000000000100',
+            surface: 'whatsapp',
+        }, async () => {
+            await recordUsageEvent({
+                category: 'messaging_in',
+                provider: 'twilio',
+                modelOrChannel: 'whatsapp_inbound',
+                providerRef: 'SM00000000000000000000000000000100',
+                inputUnits: 1,
+            });
+        });
+
+        // Reconcile Twilio exact billed price against real Postgres
+        const rec = await reconcileTwilioUsageCosts(sql, {
+            accountSid: 'AC_TEST',
+            authToken: 'TOK_TEST',
+            minAgeMinutes: 0,
+            fetchImpl: (async (url: string | URL) => {
+                if (String(url).includes(msgSid)) {
+                    return new Response(JSON.stringify({ price: '-0.00620', price_unit: 'USD', num_segments: '1', status: 'received' }), { status: 200 });
+                }
+                return new Response(JSON.stringify({ price: '-0.00500', price_unit: 'USD', num_segments: '1', status: 'received' }), { status: 200 });
+            }) as unknown as typeof fetch,
+        });
+        expect(rec.reconciled).toBe(2);
+
+        // Summary endpoint
+        const summary = await req('GET', `/api/costs/summary?nodeId=${nodeId}`, { cookie: suCookie });
+        expect(summary.status).toBe(200);
+        expect(summary.json.summary.conversationCount).toBe(1);
+        expect(summary.json.summary.interactionCount).toBe(2);
+        expect(summary.json.summary.totalEvents).toBe(4); // duplicate msgSid was deduplicated
+        expect(summary.json.summary.reconciledEvents).toBe(2);
+        expect(summary.json.summary.zeroLlmTurnRate).toBe(50);
+        expect(summary.json.summary.totalCostUsd).toBeGreaterThan(0.016);
+
+        // Ranked conversations endpoint
+        const convList = await req('GET', `/api/costs/conversations?nodeId=${nodeId}&sort=cost`, { cookie: suCookie });
+        expect(convList.status).toBe(200);
+        expect(convList.json.conversations).toHaveLength(1);
+        expect(convList.json.conversations[0].conversationId).toBe(convId);
+        expect(convList.json.conversations[0].ticketIds).toContain(bucket.id);
+
+        // Conversation drilldown endpoint
+        const detail = await req('GET', `/api/costs/conversations/${encodeURIComponent(convId)}`, { cookie: suCookie });
+        expect(detail.status).toBe(200);
+        expect(detail.json.interactionCount).toBe(2);
+        expect(detail.json.interactions[0].events.some((e: any) => e.costSource === 'reconciled' && e.actualCostUsd === 0.0062)).toBe(true);
+
+        // Provider rate card list & update
+        const rates = await req('GET', '/api/costs/rates', { cookie: suCookie });
+        expect(rates.status).toBe(200);
+        expect(rates.json.rates.length).toBeGreaterThan(5);
+        const firstRate = rates.json.rates[0];
+        const updRate = await req('PUT', `/api/costs/rates/${firstRate.id}`, {
+            cookie: suCookie,
+            body: { flatRateUsd: firstRate.flatRateUsd, notes: 'Verified in CRUD test' },
+        });
+        expect(updRate.status).toBe(200);
+        expect(updRate.json.rate.notes).toBe('Verified in CRUD test');
     });
 });

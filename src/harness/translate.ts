@@ -1,4 +1,5 @@
 import Groq from 'groq-sdk';
+import { recordUsageEvent } from '../services/costTracker.js';
 
 export interface TranslateCompletionRequest {
     system: string;
@@ -109,6 +110,7 @@ function createGroqCompletion(options: TranslateOptions): TranslateCompletionFn 
         }
         const controller = new AbortController();
         const model = options.model || process.env.TRANSLATION_MODEL || process.env.GENERAL_MODEL || 'openai/gpt-oss-20b';
+        const startedAt = Date.now();
         const call = cachedClient.chat.completions.create(
             {
                 model,
@@ -122,6 +124,15 @@ function createGroqCompletion(options: TranslateOptions): TranslateCompletionFn 
             { signal: controller.signal },
         );
         const completion = await withTimeout(call, timeoutMs, () => controller.abort());
+        await recordUsageEvent({
+            category: 'translation',
+            provider: 'groq',
+            modelOrChannel: model,
+            providerRef: completion.id ?? null,
+            inputUnits: completion.usage?.prompt_tokens ?? 0,
+            outputUnits: completion.usage?.completion_tokens ?? 0,
+            latencyMs: Date.now() - startedAt,
+        });
         return completion.choices[0]?.message?.content ?? '';
     };
 }

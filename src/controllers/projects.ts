@@ -2,6 +2,7 @@ import { Context } from 'hono';
 import { Sql } from 'postgres';
 import { User } from '../services/auth.js';
 import { getRequestBody } from '../utils/request.js';
+import { recordUsageEvent, runWithCostContext } from '../services/costTracker.js';
 
 /**
  * GET /api/projects
@@ -575,11 +576,20 @@ export async function generateProjectDailyRollup(c: Context, sql: Sql) {
             const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
             const model = process.env.GENERAL_MODEL || 'openai/gpt-oss-20b';
 
-            const completion = await groq.chat.completions.create({
-                messages: [
-                    {
-                        role: "system",
-                        content: `You are a Construction Project Manager writing a concise, punchy Project Progress Report for the customer.
+            const completion = await runWithCostContext({
+                sql,
+                nodeId: project.node_id,
+                conversationId: `project:${project.node_id}:${project.id}`,
+                interactionId: `rollup:${project.id}:${Date.now()}`,
+                surface: 'api',
+                projectId: project.id,
+            }, async () => {
+                const startedAt = Date.now();
+                const res = await groq.chat.completions.create({
+                    messages: [
+                        {
+                            role: "system",
+                            content: `You are a Construction Project Manager writing a concise, punchy Project Progress Report for the customer.
 Avoid long essays, filler text, or corporate fluff. Make it clear and easy to read at a glance.
 
 Format Requirements:
@@ -604,10 +614,10 @@ Return JSON in this EXACT structure:
     }
   ]
 }`
-                    },
-                    {
-                        role: "user",
-                        content: `Project Name: ${project.name}
+                        },
+                        {
+                            role: "user",
+                            content: `Project Name: ${project.name}
 Reporting Period: ${displayPeriod}
 Total Labor Hours: ${totalHours.toFixed(1)} hrs
 Total Active Crew: ${uniqueWorkers} workers
@@ -616,11 +626,23 @@ WORKER TICKETS BREAKDOWN:
 ${workerPromptBlocks}
 
 Generate the concise customer progress report now.`
-                    }
-                ],
-                model: model,
-                response_format: { type: "json_object" },
-                temperature: 0.2
+                        }
+                    ],
+                    model: model,
+                    response_format: { type: "json_object" },
+                    temperature: 0.2
+                });
+                await recordUsageEvent({
+                    category: 'rollup',
+                    provider: 'groq',
+                    modelOrChannel: model,
+                    providerRef: res.id ?? null,
+                    inputUnits: res.usage?.prompt_tokens ?? 0,
+                    outputUnits: res.usage?.completion_tokens ?? 0,
+                    latencyMs: Date.now() - startedAt,
+                    metadata: { period: displayPeriod, workersCount: uniqueWorkers },
+                });
+                return res;
             });
 
             const content = completion.choices[0]?.message?.content || '{}';

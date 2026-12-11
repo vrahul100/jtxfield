@@ -1,4 +1,5 @@
 import { MessageSource } from '../types/messaging.js';
+import { estimateSmsSegments, recordUsageEvent } from './costTracker.js';
 
 // Twilio credentials (lazy load)
 let twilioClient: any = null;
@@ -70,6 +71,7 @@ export async function sendTwilioMessage(
             // params.append('MediaUrl', mediaUrl);
         }
 
+        const startedAt = Date.now();
         const response = await fetch(url, {
             method: 'POST',
             headers: {
@@ -85,6 +87,16 @@ export async function sendTwilioMessage(
             console.error('[Twilio] API Error:', data);
             return { success: false, error: data.message || 'Twilio API error' };
         }
+
+        await recordUsageEvent({
+            category: 'messaging_out',
+            provider: 'twilio',
+            modelOrChannel: source === 'whatsapp' ? 'whatsapp_session' : 'sms_segment',
+            providerRef: data.sid ?? null,
+            inputUnits: source === 'sms' ? estimateSmsSegments(body) : 1,
+            latencyMs: Date.now() - startedAt,
+            metadata: { channel: source, kind: 'rest' },
+        });
 
         console.log(`[Twilio] ✅ Message sent to ${toNumber} | SID: ${data.sid}${mediaUrl ? ' (with media)' : ''}`);
         return { success: true, sid: data.sid };

@@ -4,6 +4,7 @@ import {
     type FastIntakeResult,
 } from '../services/fastIntakeService.js';
 import { copyTwilioMedia } from '../services/mediaStorage.js';
+import { buildSessionConversationId, runWithCostContext } from '../services/costTracker.js';
 import { PostgresHarnessStorage } from './postgres.js';
 import type { HarnessStorage } from './storage.js';
 import type { EvidenceEvent, PackId, Scope, SourceRef, Tenant } from './types.js';
@@ -406,6 +407,14 @@ export async function processDueMediaJobsFromSql(
     const queue = new PostgresMediaJobQueue(sql);
     const storage = new PostgresHarnessStorage(sql);
 
+    const interpretImage = options.interpretImage ?? (async (input) => fastIntakeValidation({
+        rawText: input.rawText,
+        imageUrl: input.imageUrl,
+        projectName: input.projectName,
+        ticketId: input.ticketId,
+        availableProjects: input.availableProjects,
+    }));
+
     return processDueMediaJobs(
         tenant,
         {
@@ -413,7 +422,30 @@ export async function processDueMediaJobsFromSql(
             storage,
             clock: options.clock,
             copyMedia: options.copyMedia,
-            interpretImage: options.interpretImage,
+            interpretImage: async (input) => {
+                // Attach async Vision extraction back to the originating WhatsApp/web interaction & ticket
+                const [row] = await sql<{ actor_id: number; source_event_id: string; project_id: number | null; created_at: Date | string }[]>`
+                    SELECT mj.actor_id, mj.source_event_id, b.project_id, mj.created_at
+                    FROM media_jobs mj
+                    LEFT JOIN buckets b ON b.id = mj.bucket_id
+                    WHERE mj.node_id = ${tenant.nodeId}
+                      AND mj.bucket_id = ${input.ticketId}
+                    ORDER BY mj.id DESC
+                    LIMIT 1
+                `;
+                if (!row) return interpretImage(input);
+                const day = new Date(row.created_at).toISOString().slice(0, 10);
+                return runWithCostContext({
+                    sql,
+                    nodeId: tenant.nodeId,
+                    memberId: row.actor_id,
+                    conversationId: buildSessionConversationId(tenant.nodeId, row.actor_id, day),
+                    interactionId: row.source_event_id,
+                    surface: 'cron',
+                    bucketId: input.ticketId,
+                    projectId: row.project_id,
+                }, () => interpretImage(input));
+            },
             loadProjectContext: async (job) => {
                 const projectRows = await sql<{ id: number; name: string }[]>`
                     SELECT id, name FROM projects

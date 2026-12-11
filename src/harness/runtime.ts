@@ -1,5 +1,6 @@
 import type { Sql } from 'postgres';
 import {
+    createHarnessDispatcher,
     createTwilioSmsAdapter,
     createTwilioWhatsAppAdapter,
     type ChannelAdapter,
@@ -9,6 +10,7 @@ import { PostgresHarnessStorage } from './postgres.js';
 import { processDueMediaJobsFromSql } from './media.js';
 import { listConstructionProjectCoordinators } from './constructionScopes.js';
 import { isHarnessNodeEnabled } from './rollout.js';
+import { reconcileTwilioUsageCosts } from '../services/costTracker.js';
 import type { CoordinationScope, Dispatcher, PackId, Tenant } from './types.js';
 import {
     runHarnessTick,
@@ -243,13 +245,19 @@ export async function runHarnessTickFromSql(
         }
     }
 
-    return runHarnessTick({
+    const resolveParticipant = options.resolveParticipant ?? ((tenant, memberId) => resolveMemberParticipant(sql, tenant, memberId));
+    const adapters = options.adapters ?? (options.dispatcher ? undefined : createDefaultChannelAdapters());
+    const dispatcher = options.dispatcher ?? (adapters
+        ? createHarnessDispatcher({ adapters, clock: options.clock, resolveParticipant, costSql: sql })
+        : undefined);
+
+    const tickResult = await runHarnessTick({
         storage,
         tenants,
         clock: options.clock,
-        dispatcher: options.dispatcher,
-        adapters: options.adapters ?? (options.dispatcher ? undefined : createDefaultChannelAdapters()),
-        resolveParticipant: options.resolveParticipant ?? ((tenant, memberId) => resolveMemberParticipant(sql, tenant, memberId)),
+        dispatcher,
+        adapters: dispatcher ? undefined : adapters,
+        resolveParticipant,
         dispatchOptions: options.dispatchOptions,
         policy: options.policy,
         rules: options.rules,
@@ -258,6 +266,15 @@ export async function runHarnessTickFromSql(
             return providerMessageId ? { status: 'accepted', providerMessageId } : null;
         }),
     });
+
+    // Reconcile estimated Twilio message spend against exact billed `price` from Twilio's Messages API.
+    try {
+        await reconcileTwilioUsageCosts(sql);
+    } catch (error) {
+        console.warn('[CostTracker] Twilio reconciliation skipped:', error);
+    }
+
+    return tickResult;
 }
 
 let activeScheduler: ReturnType<typeof setInterval> | null = null;

@@ -9,6 +9,12 @@ import type { InboundReceipt, OutboundIntent } from '../harness/types.js';
 import type { User } from '../services/auth.js';
 import { handleForemanTurn, maybeForwardWorkerRelay } from '../services/foremanAgent/index.js';
 import { getLang } from '../services/i18n.js';
+import {
+    buildWebConversationId,
+    getInteractionCostUsd,
+    linkInteractionToTicket,
+    runWithCostContext,
+} from '../services/costTracker.js';
 import { evaluateSystem0AndJev, greetingReply, wordsToDigits } from './webhook.js';
 
 interface ForemanMemberRow {
@@ -386,7 +392,21 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
     }
 
     const intentText = wordsToDigits(rawText);
+    const conversationId = buildWebConversationId(foreman.company_id, foreman.id, turnAt.slice(0, 10));
+    const withSuCost = async (payload: Record<string, unknown>) => {
+        if (user.role !== 'SU') return payload;
+        const interactionCostUsd = await getInteractionCostUsd(sql, foreman.company_id, eventId);
+        return { ...payload, interactionCostUsd };
+    };
 
+    return runWithCostContext({
+        sql,
+        nodeId: foreman.company_id,
+        memberId: foreman.id,
+        conversationId,
+        interactionId: eventId,
+        surface: 'web_chat',
+    }, async () => {
     // 1. System 0 + optional Jev System 1
     const preRoute = await evaluateSystem0AndJev({
         sql,
@@ -399,13 +419,13 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
         completeReceipt: true,
     });
     if (preRoute.terminalReply !== null) {
-        return c.json({
+        return c.json(await withSuCost({
             ok: true,
             id: eventId,
             reply: preRoute.terminalReply,
             decidedBy: preRoute.decidedBy ?? 'system_0',
             foreman: toForemanSummary(foreman),
-        });
+        }));
     }
 
     // 2. Foreman planning, Q&A, goals, blocker mediation, and crew relays
@@ -432,13 +452,13 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
             createdAt: turnAt,
         });
         await storage.completeReceipt(tenant, source, foremanTurn.reply);
-        return c.json({
+        return c.json(await withSuCost({
             ok: true,
             id: eventId,
             reply: foremanTurn.reply,
             decidedBy: 'pack_handler',
             foreman: toForemanSummary(foreman),
-        });
+        }));
     }
 
     // 3. Working-foreman own labor fallback (same CrewCoordinator path, provider='web_chat')
@@ -464,9 +484,12 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
         }),
     });
     if (crewTurn.handled) {
+        if (crewTurn.ticketId) {
+            await linkInteractionToTicket(sql, foreman.company_id, eventId, crewTurn.ticketId);
+        }
         const replyText = crewTurn.reply
             || (crewTurn.ticketId ? `Logged ticket #${crewTurn.ticketId}.` : 'Got it.');
-        return c.json({
+        return c.json(await withSuCost({
             ok: true,
             id: eventId,
             reply: replyText,
@@ -474,29 +497,30 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
             ticketId: crewTurn.ticketId ?? null,
             decidedBy: 'crew_handler',
             foreman: toForemanSummary(foreman),
-        });
+        }));
     }
 
     // 4. Filler or greeting
     if (isSilentFillerMessage(intentText)) {
         await storage.completeReceipt(tenant, source, '');
-        return c.json({
+        return c.json(await withSuCost({
             ok: true,
             id: eventId,
             reply: 'Got it.',
             silent: true,
             decidedBy: 'filler',
             foreman: toForemanSummary(foreman),
-        });
+        }));
     }
 
     const greeting = greetingReply(rawText);
     await storage.completeReceipt(tenant, source, greeting);
-    return c.json({
+    return c.json(await withSuCost({
         ok: true,
         id: eventId,
         reply: greeting,
         decidedBy: 'greeting',
         foreman: toForemanSummary(foreman),
+    }));
     });
 }

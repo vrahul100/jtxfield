@@ -1,4 +1,5 @@
 import Groq from 'groq-sdk';
+import { recordUsageEvent } from './costTracker.js';
 import dotenv from 'dotenv';
 dotenv.config();
 
@@ -293,6 +294,7 @@ IMPORTANT:
 - If worker explicitly stated a project name or site, match it to one of the KNOWN PROJECTS and return its ID in "mentionedProjectId".
 - If photo and text contradict, set isMismatch=true.`;
 
+        const startedAt = Date.now();
         const completion = await groq.chat.completions.create({
             model,
             messages: [
@@ -301,6 +303,16 @@ IMPORTANT:
             ],
             temperature: 0.1,
             max_tokens: 1200,
+        });
+        await recordUsageEvent({
+            category: imageUrl ? 'vision' : 'llm_qa',
+            provider: 'groq',
+            modelOrChannel: model,
+            providerRef: completion.id ?? null,
+            inputUnits: completion.usage?.prompt_tokens ?? 0,
+            outputUnits: completion.usage?.completion_tokens ?? 0,
+            latencyMs: Date.now() - startedAt,
+            metadata: { hasImage: Boolean(imageUrl), ticketId },
         });
 
         const rawContent = completion.choices[0]?.message?.content?.trim();

@@ -2,6 +2,7 @@ import Groq from 'groq-sdk';
 import type { ChatCompletionMessageParam, ChatCompletionTool } from 'groq-sdk/resources/chat/completions.mjs';
 import type { Sql } from 'postgres';
 import type { HarnessStorage, JsonValue } from '../../harness/storage.js';
+import { recordUsageEvent } from '../costTracker.js';
 import { goalTurn } from './goals.js';
 import type { ForemanActor } from './handle.js';
 import { loadCrewDay } from './handle.js';
@@ -295,6 +296,7 @@ function createGroqQACompletion(options: ForemanQAOptions): ForemanQACompletionF
         }
         const controller = new AbortController();
         const model = options.model || process.env.FOREMAN_QA_MODEL || process.env.GENERAL_MODEL || 'openai/gpt-oss-20b';
+        const startedAt = Date.now();
         const call = cachedClient.chat.completions.create(
             {
                 model,
@@ -308,6 +310,16 @@ function createGroqQACompletion(options: ForemanQAOptions): ForemanQACompletionF
         );
 
         const completion = await withTimeout(call, timeoutMs, () => controller.abort());
+        await recordUsageEvent({
+            category: 'llm_qa',
+            provider: 'groq',
+            modelOrChannel: model,
+            providerRef: completion.id ?? null,
+            inputUnits: completion.usage?.prompt_tokens ?? 0,
+            outputUnits: completion.usage?.completion_tokens ?? 0,
+            latencyMs: Date.now() - startedAt,
+            metadata: { toolCalls: completion.choices[0]?.message?.tool_calls?.map(tc => tc.function?.name) ?? [] },
+        });
         const message = completion.choices[0]?.message;
         const toolCalls: ForemanQAToolCall[] = (message?.tool_calls ?? []).map((tc) => {
             let parsedArgs: Record<string, unknown> = {};

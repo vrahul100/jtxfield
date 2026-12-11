@@ -24,6 +24,7 @@ interface DispatcherMessage {
     text: string;
     timestamp: string;
     purpose?: 'clarification' | 'receipt' | 'missing_fact' | 'blocker' | 'digest' | 'relay' | 'relay_reply' | 'planning';
+    costUsd?: number;
 }
 
 interface MessagesResponse {
@@ -42,6 +43,7 @@ interface ChatPostResponse {
     silent?: boolean;
     decidedBy?: string;
     foreman?: ForemanSummary;
+    interactionCostUsd?: number;
 }
 
 interface DispatcherChatBarProps {
@@ -195,6 +197,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                         surface: 'web_chat',
                         text: res.reply,
                         timestamp: new Date().toISOString(),
+                        ...(typeof res.interactionCostUsd === 'number' ? { costUsd: res.interactionCostUsd } : {}),
                     });
                 }
                 return next;
@@ -303,7 +306,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
             </div>
 
             {/* Message Feed */}
-            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 bg-primary-50">
+            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 bg-white">
                 {loading && messages.length === 0 ? (
                     <div className="h-full flex items-center justify-center text-xs text-slate-500 gap-2">
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -352,6 +355,11 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                                 <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-600 px-1">
                                     <span>{msg.surface === 'whatsapp' ? 'WhatsApp' : msg.surface === 'system' ? 'Dispatcher' : 'Web'}</span>
                                     {msg.timestamp && <span>· {formatTime(msg.timestamp)}</span>}
+                                    {user?.role === 'SU' && typeof msg.costUsd === 'number' && (
+                                        <span className="font-mono text-[10px] rounded bg-amber-100 text-amber-900 px-1 py-0.2">
+                                            ${msg.costUsd < 0.01 ? msg.costUsd.toFixed(4) : msg.costUsd.toFixed(3)}
+                                        </span>
+                                    )}
                                 </div>
                             </div>
                         );
@@ -361,7 +369,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
             </div>
 
             {/* Quick Prompts + Composer */}
-            <div className="border-t border-primary-200 bg-white p-3 space-y-2">
+            <div className="border-t border-primary-50 bg-white p-3 space-y-2">
                 {foreman && (
                     <div className="flex flex-wrap gap-1.5">
                         {QUICK_PROMPTS.map(prompt => (
@@ -385,7 +393,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                         onChange={e => setDraft(e.target.value)}
                         onKeyDown={handleKeyDown}
                         disabled={!foreman || sending}
-                        placeholder={foreman ? 'Message AI Dispatcher (e.g. "Status", "Ask Carlos if trench is done")…' : 'Assign a foreman first…'}
+                        placeholder={foreman ? 'Message AI Dispatcher (e.g. "Status", "Ask Jim if trench is done")…' : 'Assign a foreman first…'}
                         className="min-w-0 flex-1 resize-none rounded-lg border border-primary-200 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-500 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 disabled:bg-slate-100"
                     />
                     <button

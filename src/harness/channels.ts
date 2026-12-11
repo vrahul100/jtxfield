@@ -1,4 +1,12 @@
+import type { Sql } from 'postgres';
 import { withinCustomerCareWindow } from '../services/foremanAgent/time.js';
+import {
+    buildSessionConversationId,
+    estimateSmsSegments,
+    getCostContext,
+    recordUsageEvent,
+    runWithCostContext,
+} from '../services/costTracker.js';
 import { normalizeLanguage, type Translator } from './translate.js';
 import type { Dispatcher, OutboundIntent, SendResult, Tenant } from './types.js';
 
@@ -176,6 +184,7 @@ function createDefaultTwilioTransport(options: TwilioAdapterOptions): TwilioTran
 
         const fetchImpl = options.fetchFn ?? fetch;
         try {
+            const startedAt = Date.now();
             const url = `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`;
             const response = await fetchImpl(url, {
                 method: 'POST',
@@ -199,7 +208,25 @@ function createDefaultTwilioTransport(options: TwilioAdapterOptions): TwilioTran
                     error: data.message || `HTTP ${response.status}`,
                 });
             }
-            return classifyTwilioOutcome({ ok: true, sid: data.sid, statusCode: response.status });
+            const outcome = classifyTwilioOutcome({ ok: true, sid: data.sid, statusCode: response.status });
+            if (outcome.status === 'accepted') {
+                const modelOrChannel = request.channel === 'sms'
+                    ? 'sms_segment'
+                    : (request.kind === 'template' ? 'whatsapp_template' : 'whatsapp_session');
+                const units = request.channel === 'sms' && request.kind === 'freeform'
+                    ? estimateSmsSegments(request.body)
+                    : 1;
+                await recordUsageEvent({
+                    category: 'messaging_out',
+                    provider: 'twilio',
+                    modelOrChannel,
+                    providerRef: outcome.providerMessageId,
+                    inputUnits: units,
+                    latencyMs: Date.now() - startedAt,
+                    metadata: { channel: request.channel, kind: request.kind },
+                });
+            }
+            return outcome;
         } catch {
             // Network or timeout errors after issuing POST have uncertain provider acceptance.
             return { status: 'unknown' };
@@ -342,6 +369,7 @@ export interface HarnessDispatcherOptions {
     clock?: () => Date;
     translator?: Translator;
     defaultSourceLanguage?: string;
+    costSql?: Sql;
     onDispatched?: (audit: DispatchedMessageAudit) => Promise<void> | void;
 }
 
@@ -358,6 +386,7 @@ export function createHarnessDispatcher(options: HarnessDispatcherOptions): Disp
 
     return {
         async send(intent: OutboundIntent, attemptToken?: string): Promise<SendResult> {
+            const runSend = async (): Promise<SendResult> => {
             const adapter = options.adapters[intent.channel];
             if (!adapter) {
                 return { status: 'rejected', retryable: false };
@@ -436,6 +465,25 @@ export function createHarnessDispatcher(options: HarnessDispatcherOptions): Disp
             }
 
             return { status: 'rejected', retryable: false };
+            };
+
+            if (!getCostContext() && options.costSql) {
+                const nowIso = clock().toISOString();
+                const day = nowIso.slice(0, 10);
+                const jobMatch = intent.effectKey.match(/^job:(\d+):/);
+                const conversationId = jobMatch
+                    ? `job:${intent.nodeId}:${jobMatch[1]}`
+                    : buildSessionConversationId(intent.nodeId, intent.recipientId, day);
+                return runWithCostContext({
+                    sql: options.costSql,
+                    nodeId: intent.nodeId,
+                    memberId: intent.recipientId,
+                    conversationId,
+                    interactionId: intent.source.eventId || `tick:${nowIso}`,
+                    surface: 'cron',
+                }, runSend);
+            }
+            return runSend();
         },
     };
 }

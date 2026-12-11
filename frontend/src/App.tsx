@@ -13,6 +13,7 @@ import { Timesheets } from './pages/Timesheets';
 import { Reports } from './pages/Reports';
 import { Nodes } from './pages/Nodes';
 import { Users } from './pages/Users';
+import { Costs } from './pages/Costs';
 import { Integrations } from './pages/Integrations';
 import { COPackets } from './pages/COPackets';
 import { TicketDetail } from './pages/TicketDetail';
@@ -137,6 +138,14 @@ function App() {
                         element={
                             <ProtectedRoute requiredRole="SU">
                                 <Users />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/costs"
+                        element={
+                            <ProtectedRoute requiredRole="SU">
+                                <Costs />
                             </ProtectedRoute>
                         }
                     />
