@@ -39,6 +39,9 @@ export type { BlockerSignal } from './types.js';
 
 export type ConstructionConfig = z.infer<typeof constructionConfig>;
 
+/** Reuse the worker's most-recently-used project for 3 hours before re-asking. */
+export const MRU_PROJECT_TTL_MS = 3 * 60 * 60_000;
+
 export interface ReadinessSignal {
     milestone: string;
     ready: boolean;
@@ -1228,11 +1231,23 @@ export class CrewCoordinator {
         projects: readonly CrewProjectInfo[],
         now: Date,
     ): Promise<{ resolved: CrewProjectInfo | null; ambiguous: boolean }> {
+        // 1. Explicit project mention in the message always wins.
         const mentioned = matchProjectInText(text, projects);
         if (mentioned) {
             return { resolved: mentioned, ambiguous: false };
         }
 
+        // 2. Reuse the worker's MRU project for 3 hours (even across multiple projects
+        //    or after changing a ticket's project) so we don't keep re-asking.
+        if (actor.lastConfirmedScopeRef && actor.projectConfirmedAt) {
+            const ageMs = now.getTime() - Date.parse(actor.projectConfirmedAt);
+            if (ageMs >= 0 && ageMs <= MRU_PROJECT_TTL_MS) {
+                const cached = projects.find((p) => p.scopeRef === actor.lastConfirmedScopeRef);
+                if (cached) return { resolved: cached, ambiguous: false };
+            }
+        }
+
+        // 3. Fall back to assigned project(s) when no fresh MRU project is cached.
         const assignedRefs = actor.assignedScopeRefs && actor.assignedScopeRefs.length > 0
             ? actor.assignedScopeRefs
             : await this.resolveGoalAssignedScopes(nodeId, actor.id, projects);
@@ -1243,14 +1258,6 @@ export class CrewCoordinator {
         }
         if (assignedProjects.length > 1) {
             return { resolved: null, ambiguous: true };
-        }
-
-        if (actor.lastConfirmedScopeRef && actor.projectConfirmedAt) {
-            const ageMs = now.getTime() - Date.parse(actor.projectConfirmedAt);
-            if (ageMs >= 0 && ageMs <= 6 * 60 * 60_000) {
-                const cached = projects.find((p) => p.scopeRef === actor.lastConfirmedScopeRef);
-                if (cached) return { resolved: cached, ambiguous: false };
-            }
         }
 
         if (projects.length === 1) {
@@ -1710,6 +1717,7 @@ export class CrewCoordinator {
             if (mentionedProject) {
                 ticket.scopeRef = mentionedProject.scopeRef;
                 ticket.projectName = mentionedProject.name;
+                await this.domain.updateMemberProjectCache(nodeId, actor.id, mentionedProject.scopeRef, nowIso);
             }
             if (blocker) ticket.blocker = blocker;
             if (readiness) ticket.readiness = readiness;
@@ -1756,7 +1764,11 @@ export class CrewCoordinator {
                     ? (lang === 'es'
                         ? `Foto agregada al ticket #${ticket.id}. Responde UNDO para quitarla.`
                         : `Added the photo to ticket #${ticket.id}. Reply UNDO to take it off.`)
-                    : formatCommittedWorkReply(lang, ticket);
+                    : (mentionedProject && statedHours === null && mediaRefs.length === 0
+                        ? (lang === 'es'
+                            ? `Moví el ticket #${ticket.id} a ${ticket.projectName}.`
+                            : `Moved ticket #${ticket.id} to ${ticket.projectName}.`)
+                        : formatCommittedWorkReply(lang, ticket));
 
                 return finish({
                     handled: true,
@@ -2081,6 +2093,17 @@ export class CrewCoordinator {
                         chosenTicket.lifecycleState = 'PENDING_PROJECT';
                         chosenTicket.updatedAt = nowIso;
                         await this.domain.saveTicket(chosenTicket);
+                        await this.commitSession(sessionHolder, (s) => {
+                            s.pendingTurn = {
+                                kind: 'expectation',
+                                expecting: 'PROJECT',
+                                targetTicketId: chosenTicket!.id,
+                                targetRevision: chosenTicket!.revision,
+                                scopeKind: 'project',
+                                scopeRef: '',
+                                expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                            } satisfies ArmedExpectation;
+                        });
                         return finish({
                             handled: true,
                             ticketId: chosenTicket.id,
@@ -2120,6 +2143,9 @@ export class CrewCoordinator {
                     chosenTicket.updatedAt = nowIso;
                     await this.domain.saveTicket(chosenTicket);
                     await this.domain.syncTimesheetForTicket(chosenTicket);
+                    if (chosenTicket.scopeRef) {
+                        await this.domain.updateMemberProjectCache(nodeId, actor.id, chosenTicket.scopeRef, nowIso);
+                    }
 
                     const undoAction: CrewUndoAction = {
                         ticketId: chosenTicket.id,
@@ -2266,6 +2292,7 @@ export class CrewCoordinator {
                 updatedAt: nowIso,
             });
             await this.domain.syncTimesheetForTicket(committed);
+            await this.domain.updateMemberProjectCache(nodeId, actor.id, resolvedScope.scopeRef, nowIso);
 
             const evidence = this.buildEvidenceEvent(committed, source, actor.id, nowIso, correlationKey);
             await this.storage.appendEvidence(evidence);
@@ -2305,6 +2332,9 @@ export class CrewCoordinator {
                 createdAt: nowIso,
                 updatedAt: nowIso,
             });
+            if (resolvedScope) {
+                await this.domain.updateMemberProjectCache(nodeId, actor.id, resolvedScope.scopeRef, nowIso);
+            }
 
             return finish({
                 handled: true,
@@ -2403,6 +2433,7 @@ export class CrewCoordinator {
                 createdAt: nowIso,
                 updatedAt: nowIso,
             });
+            await this.domain.updateMemberProjectCache(nodeId, actor.id, resolvedScope.scopeRef, nowIso);
             await this.commitSession(sessionHolder, (s) => {
                 s.pendingTurn = {
                     kind: 'expectation',
@@ -2448,6 +2479,7 @@ export class CrewCoordinator {
                 createdAt: nowIso,
                 updatedAt: nowIso,
             });
+            await this.domain.updateMemberProjectCache(nodeId, actor.id, resolvedScope.scopeRef, nowIso);
             await this.commitSession(sessionHolder, (s) => {
                 s.pendingTurn = {
                     kind: 'expectation',

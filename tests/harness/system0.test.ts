@@ -121,6 +121,52 @@ describe('System 0 production entry (system0.ts)', () => {
         expect(question.outcome.status).not.toBe('refused');
     });
 
+    it('gateSystem0 consumes active PROJECT expectation replies ("1") so Jev does not hijack project selection', () => {
+        const workerReceipt = { ...receipt('1'), actorId: mike.id };
+        const gated = gateSystem0(workerReceipt, {
+            actor: mike,
+            roster: [sam, mike],
+            openTickets: [{
+                id: 1,
+                ownerId: mike.id,
+                scopeKind: 'project',
+                scopeRef: '0',
+                summary: 'Electrical work',
+                hours: 3,
+                lifecycleState: 'PENDING_PROJECT',
+                revision: 1,
+                updatedAt: '2026-09-26T19:59:00.000Z',
+            }],
+            session: {
+                nodeId: 1,
+                packId: 'construction',
+                memberId: mike.id,
+                sessionDate: '2026-09-26',
+                revision: 1,
+                context: null,
+                pendingTurn: {
+                    kind: 'expectation',
+                    expecting: 'PROJECT',
+                    targetTicketId: 1,
+                    targetRevision: 1,
+                    scopeKind: 'project',
+                    scopeRef: 'unassigned',
+                    expiresAt: '2026-09-26T20:15:00.000Z',
+                },
+                lastUndoableAction: null,
+                recentTurns: [],
+                recentTargets: [],
+                nudgeCount: 0,
+                lastNudgeAt: null,
+                snoozeNudgesUntil: null,
+                shiftReconciled: false,
+            },
+        });
+        expect(gated.kind).toBe('continue');
+        expect(gated.outcome.handled).toBe(true);
+        expect(gated.outcome.command).toBe('armed_expectation_consumed');
+    });
+
     it('keeps system0 standalone from routing.ts and vercel.json on a single harness scheduler', async () => {
         const fs = await import('node:fs');
         const system0Src = fs.readFileSync(new URL('../../src/harness/system0.ts', import.meta.url), 'utf8');

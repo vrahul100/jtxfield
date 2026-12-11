@@ -16,11 +16,12 @@ const dbUrl = process.env.DATABASE_URL!;
 const isLocalDb = dbUrl.includes('localhost') || dbUrl.includes('127.0.0.1');
 
 const sql = postgres(dbUrl, {
-  // Force SSL on Vercel, or if production/remote, unless we are connecting to a local DB
-  ssl: !isLocalDb && (isVercel || process.env.NODE_ENV === 'production' || process.env.DEPLOY_MODE === 'remote') ? 'require' : false,
+  // Always use SSL for remote databases (e.g. Supabase), regardless of DEPLOY_MODE/NODE_ENV
+  ssl: isLocalDb ? false : 'require',
   prepare: false, // Disable prepared statements for Supabase Transaction Pooler (port 6543)
-  idle_timeout: 1, // Close idle connections quickly in serverless
-  max: 1 // Max 1 connection per lambda to avoid exhausting pool
+  idle_timeout: isVercel ? 1 : 20,
+  connect_timeout: 10,
+  max: isVercel ? 1 : 10, // Keep 1 connection per serverless lambda, allow concurrency in local dev
 })
 const app = createApp(sql)
 

@@ -635,7 +635,16 @@ export async function evaluateSystem0AndJev(input: {
   }
 
   let jevWorkLogVerified: boolean | undefined;
-  if (!system0.outcome.handled) {
+  const pendingObj = session?.pendingTurn && typeof session.pendingTurn === 'object' && !Array.isArray(session.pendingTurn)
+    ? (session.pendingTurn as Record<string, unknown>)
+    : null;
+  const hasActiveCrewExpectation = Boolean(
+    pendingObj
+    && pendingObj.kind === 'expectation'
+    && (typeof pendingObj.expiresAt !== 'string' || Date.parse(pendingObj.expiresAt) > Date.parse(turnAt)),
+  );
+
+  if (!system0.outcome.handled && !hasActiveCrewExpectation) {
     const jevClient = getOpenRouterJevClientFromEnv();
     if (jevClient) {
       const jevOutcome = await routeWithJev(routingReceipt, routingContext, jevClient);
@@ -652,18 +661,53 @@ export async function evaluateSystem0AndJev(input: {
         }
       }
 
+      const canClarify = jevOutcome.status === 'clarify'
+        && Boolean(jevOutcome.promptText)
+        && (jevOutcome.candidates.length !== 1)
+        && (!isForemanMember(member)
+          || jevOutcome.promptKey === 'clarify_recipient'
+          || jevOutcome.promptKey === 'clarify_compound_intent');
+
       const terminalReply =
         jevOutcome.status === 'refused' && jevOutcome.refusal?.message
           ? jevOutcome.refusal.message
-          : (jevOutcome.status === 'clarify'
-              && jevOutcome.promptText
-              && (!isForemanMember(member)
-                || jevOutcome.promptKey === 'clarify_recipient'
-                || jevOutcome.promptKey === 'clarify_compound_intent'))
-            ? jevOutcome.promptText
+          : canClarify
+            ? jevOutcome.promptText!
             : null;
 
       if (terminalReply) {
+        // Persist Jev's pending disambiguation so the worker's numeric reply resolves instead of looping.
+        if (jevOutcome.nextPendingTurn !== undefined) {
+          try {
+            if (session) {
+              await storage.saveSession(
+                { ...session, revision: session.revision + 1, pendingTurn: jevOutcome.nextPendingTurn },
+                session.revision,
+              );
+            } else {
+              await storage.saveSession(
+                {
+                  ...tenant,
+                  memberId: member.id,
+                  sessionDate: dayBounds.label,
+                  revision: 1,
+                  context: null,
+                  pendingTurn: jevOutcome.nextPendingTurn,
+                  lastUndoableAction: null,
+                  recentTurns: [],
+                  recentTargets: [],
+                  nudgeCount: 0,
+                  lastNudgeAt: null,
+                  snoozeNudgesUntil: null,
+                  shiftReconciled: false,
+                },
+                null,
+              );
+            }
+          } catch (err) {
+            console.warn('[JEV] Could not save pending clarification turn:', err);
+          }
+        }
         await recordTurnCommitment(storage, {
           ...tenant,
           version: 1,

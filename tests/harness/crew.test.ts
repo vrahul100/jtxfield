@@ -834,4 +834,78 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         expect(jevVerified.ticketId).toBe(80);
         expect(jevVerified.lifecycleState).toBe('PENDING_HOURS');
     });
+
+    it('reuses the worker’s MRU project for 3 hours, updates MRU when a ticket project is changed, and expires after 3 hours', async () => {
+        const worker: CrewMemberProfile = {
+            id: 30,
+            nodeId: 1,
+            name: 'Luis',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101', '102'], // Assigned to both Westside & City Hall
+        };
+        const { coordinator } = setupHarness({ nextTicketId: 90, members: [worker] });
+
+        // 1. First turn without project name -> asks which project
+        const first = await coordinator.processTurn({
+            actor: worker,
+            text: 'electrical work for 3 hours',
+            messageSid: 'SM-mru-1',
+            now: '2026-11-25T15:00:00.000Z',
+        });
+        expect(first.lifecycleState).toBe('PENDING_PROJECT');
+        expect(first.reply).toContain('Select the project');
+
+        // 2. Worker picks "1" (Westside) -> commits #90 and caches Westside as MRU
+        const picked = await coordinator.processTurn({
+            actor: worker,
+            text: '1',
+            messageSid: 'SM-mru-2',
+            now: '2026-11-25T15:01:00.000Z',
+        });
+        expect(picked.lifecycleState).toBe('ACTIVE_TODAY');
+        expect((await coordinator.getTicket(1, 90))?.projectName).toBe('Westside');
+
+        // 3. 1 hour later, worker logs work without naming a project -> reuses Westside without asking!
+        const reused = await coordinator.processTurn({
+            actor: worker,
+            text: '2 hours conduit pull',
+            messageSid: 'SM-mru-3',
+            now: '2026-11-25T16:01:00.000Z',
+        });
+        expect(reused.lifecycleState).toBe('ACTIVE_TODAY');
+        expect(reused.ticketId).toBe(91);
+        expect((await coordinator.getTicket(1, 91))?.projectName).toBe('Westside');
+
+        // 4. Worker changes ticket #91's project to City Hall -> moves ticket AND updates MRU to City Hall!
+        const moved = await coordinator.processTurn({
+            actor: worker,
+            text: '#91 City Hall',
+            messageSid: 'SM-mru-4',
+            now: '2026-11-25T16:10:00.000Z',
+        });
+        expect(moved.lifecycleState).toBe('ACTIVE_TODAY');
+        expect(moved.reply).toContain('City Hall');
+        expect((await coordinator.getTicket(1, 91))?.projectName).toBe('City Hall');
+
+        // 5. 2 hours after moving (< 3h), worker logs work without project -> reuses City Hall!
+        const reusedNew = await coordinator.processTurn({
+            actor: worker,
+            text: '1.5 hours panel check',
+            messageSid: 'SM-mru-5',
+            now: '2026-11-25T18:10:00.000Z',
+        });
+        expect(reusedNew.lifecycleState).toBe('ACTIVE_TODAY');
+        expect((await coordinator.getTicket(1, 92))?.projectName).toBe('City Hall');
+
+        // 6. 3 hours + 1 minute later (> 3h MRU window) -> asks for project again!
+        const expired = await coordinator.processTurn({
+            actor: worker,
+            text: '1 hour cleanup',
+            messageSid: 'SM-mru-6',
+            now: '2026-11-25T21:11:00.000Z',
+        });
+        expect(expired.lifecycleState).toBe('PENDING_PROJECT');
+        expect(expired.reply).toContain('Select the project');
+    });
 });

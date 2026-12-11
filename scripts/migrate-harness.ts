@@ -9,7 +9,14 @@ if (!url) throw new Error('Set HARNESS_DATABASE_URL to the target database.');
 const directory = new URL('../db/migrations/', import.meta.url);
 const names = (await readdir(directory)).filter(name => name.endsWith('.sql')).sort();
 if (!names.length) throw new Error('No baseline SQL found.');
-const sql = postgres(url, { max: 1, prepare: false, onnotice: () => {} });
+const isLocalDb = url.includes('localhost') || url.includes('127.0.0.1');
+const sql = postgres(url, {
+    ssl: isLocalDb ? false : 'require',
+    max: 1,
+    prepare: false,
+    connect_timeout: 10,
+    onnotice: () => {},
+});
 try {
     await sql.begin(async tx => {
         await tx`SELECT pg_advisory_xact_lock(hashtext('jentyx-harness-schema'))`;

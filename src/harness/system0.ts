@@ -85,7 +85,7 @@ export type PendingTurnPayload =
     }
     | {
         kind: 'expectation';
-        expecting: 'MEDIA' | 'HOURS';
+        expecting: 'MEDIA' | 'HOURS' | 'PROJECT';
         targetTicketId: number;
         targetRevision: number;
         scopeKind: Scope['scopeKind'];
@@ -1266,6 +1266,24 @@ export function resolveDeterministicRoute(
                         matchedCandidate: candidate,
                         candidates: [candidate],
                         extractedHours: bare,
+                        nextPendingTurn: null,
+                    });
+                }
+            }
+            if (activePending.expecting === 'PROJECT' && receipt.mediaRefs.length === 0 && text.trim().length > 0) {
+                if (ticket && ticket.lifecycleState === 'PENDING_PROJECT') {
+                    const candidate = makeTicketCandidate(receipt, ticket, 'provide_hours', config);
+                    return baseOutcome(receipt, {
+                        handled: true,
+                        status: 'matched',
+                        command: 'armed_expectation_consumed',
+                        proposal: makeProposal(receipt, {
+                            kind: 'matched',
+                            candidateKey: candidate.candidateKey,
+                            source: 'rules',
+                        }),
+                        matchedCandidate: candidate,
+                        candidates: [candidate],
                         nextPendingTurn: null,
                     });
                 }

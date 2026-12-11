@@ -340,6 +340,25 @@ export async function updateBucket(c: Context, sql: Sql) {
         const query = `UPDATE buckets SET ${updates.join(', ')} WHERE id = $${paramIndex}`;
         await sql.unsafe(query, values);
 
+        // If the project was changed on a ticket from today, refresh the worker's 3-hour MRU project cache.
+        if (projectId !== undefined && projectId !== null && Number(projectId) !== Number(bucket.project_id) && bucket.member_id) {
+            try {
+                const createdToday = bucket.created_at
+                    && new Date(bucket.created_at).toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10);
+                if (createdToday) {
+                    await sql`
+                        UPDATE members
+                        SET last_confirmed_project_id = ${Number(projectId)},
+                            project_confirmed_at = NOW()
+                        WHERE id = ${bucket.member_id}
+                          AND company_id = ${bucket.node_id}
+                    `;
+                }
+            } catch (err) {
+                console.warn('[Tickets] Failed to refresh member MRU project cache:', err);
+            }
+        }
+
         console.log(`[Tickets] Bucket #${bucketId} updated by user ${user.id}`);
 
         // Notification logic for hours change
