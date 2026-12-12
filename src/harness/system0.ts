@@ -372,7 +372,7 @@ function isExplicitYes(text: string): boolean {
 
 function isExplicitNo(text: string): boolean {
     const folded = normalizeFold(text).replace(/[.!?]+$/g, '');
-    return /^(?:no|n|nope|cancel|negativo|nel|no gracias)$/.test(folded);
+    return /^(?:no|n|nope|cancel|reject|nevermind|never mind|skip|ignore|forget it|negativo|nel|no gracias|rechazar|ignorar|cancelar|olvidalo)$/.test(folded);
 }
 
 function parseOrdinalIndex(text: string): number | null {
@@ -1152,6 +1152,16 @@ export function resolveDeterministicRoute(
         }
 
         if (activePending.kind === 'disambiguation') {
+            if (isExplicitNo(text)) {
+                return baseOutcome(receipt, {
+                    handled: true,
+                    status: 'control',
+                    command: 'confirm_no',
+                    proposal: makeProposal(receipt, { kind: 'unresolved' }),
+                    nextPendingTurn: null,
+                    promptText: lang === 'es' ? 'Entendido, cancelado.' : 'Okay, cancelled.',
+                });
+            }
             const ordinal = parseOrdinalIndex(text);
             const foldedReply = normalizeFold(text).replace(/[.!?]+$/g, '');
             let selectedCandidate: RouteCandidate | undefined;
@@ -1701,7 +1711,12 @@ export function gateSystem0(
     if (
         outcome.status === 'control'
         && outcome.promptText
-        && (outcome.command === 'foreman_greeting' || outcome.command === 'foreman_help' || outcome.command === 'snooze')
+        && (
+            outcome.command === 'foreman_greeting'
+            || outcome.command === 'foreman_help'
+            || outcome.command === 'snooze'
+            || outcome.command === 'confirm_no'
+        )
     ) {
         return { kind: 'terminal', reply: outcome.promptText, outcome };
     }

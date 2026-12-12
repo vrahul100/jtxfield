@@ -44,6 +44,7 @@ export {
 } from './goals.js';
 export {
     escapeXml,
+    findActiveTicketRelay,
     handleForemanTurn,
     loadCrewDay,
     maybeForwardWorkerRelay,

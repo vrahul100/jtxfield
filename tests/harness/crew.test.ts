@@ -1180,4 +1180,123 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         expect(ticket?.flagType).toBe('hours_adjustment_note');
         expect((await coordinator.getTimesheet(1, 20, '2026-11-25')).totalHours).toBe(3);
     });
+
+    it('correlates a worker photo+caption reply to an active foreman #ticket relay without repeating #ticket', async () => {
+        const { coordinator, domain } = setupHarness({ nextTicketId: 4 });
+        const ana: CrewMemberProfile = {
+            id: 20,
+            nodeId: 1,
+            name: 'Ana',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101'],
+        };
+        const t0 = new Date('2026-11-25T15:00:00.000Z');
+        await coordinator.processTurn({
+            actor: ana,
+            text: 'brick wall 3 hours',
+            messageSid: 'SM-relctx-1',
+            now: t0,
+        });
+
+        // Foreman asked "add details to #4"; worker replies naturally with photo + "rebar, masonry"
+        const reply = await coordinator.processTurn({
+            actor: ana,
+            text: 'rebar, masonry',
+            mediaRefs: ['https://media.example/masonry.jpg'],
+            messageSid: 'SM-relctx-2',
+            now: new Date(t0.getTime() + 60_000),
+            resolveActiveTicketRelay: async () => ({ ticketId: 4, question: 'add details to #4' }),
+        });
+        expect(reply.handled).toBe(true);
+        expect(reply.ticketId).toBe(4);
+        expect(reply.explicitTicketUpdate?.ticketId).toBe(4);
+        expect(reply.explicitTicketUpdate?.detailNote).toBe('rebar, masonry');
+        expect(await domain.listMemberTickets(1, ana.id)).toHaveLength(1);
+        const ticket4 = await domain.getTicket(1, 4);
+        expect(ticket4?.mediaRefs).toEqual(['https://media.example/masonry.jpg']);
+        expect(ticket4?.summary).toContain('rebar, masonry');
+    });
+
+    it('merges a just-created draft into #4 on "change that to #4 those details are #4" and transitions "4 hours #14" -> "1" cleanly', async () => {
+        const worker: CrewMemberProfile = {
+            id: 32,
+            nodeId: 1,
+            name: 'rv',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101', '102'],
+        };
+        const { coordinator, domain } = setupHarness({ nextTicketId: 4, members: [worker] });
+        const t0 = new Date('2026-11-25T15:00:00.000Z');
+
+        // Existing ticket #4 on Westside
+        await coordinator.processTurn({
+            actor: worker,
+            text: 'tiling work 3 hours on Westside',
+            messageSid: 'SM-merge-1',
+            now: t0,
+        });
+
+        // Accidental draft #5 created with photo + "rebar, masonry" (past MRU so no scopeRef yet)
+        const tDraft = new Date('2026-11-25T19:00:00.000Z');
+        const draft = await coordinator.processTurn({
+            actor: worker,
+            text: 'rebar, masonry',
+            mediaRefs: ['https://media.example/brick.jpg'],
+            messageSid: 'SM-merge-2',
+            now: tDraft,
+        });
+        expect(draft.ticketId).toBe(5);
+        expect(draft.lifecycleState).toBe('DRAFTING');
+
+        // Worker says "change that to #4 those details are #4" -> merges #5 into #4 and discards #5
+        const merged = await coordinator.processTurn({
+            actor: worker,
+            text: 'change that to #4 those details are #4',
+            messageSid: 'SM-merge-3',
+            now: new Date(tDraft.getTime() + 60_000),
+        });
+        expect(merged.ticketId).toBe(4);
+        expect(merged.reply).toContain('draft #5');
+        expect(merged.reply).toContain('ticket #4');
+        const t4 = await domain.getTicket(1, 4);
+        expect(t4?.mediaRefs).toEqual(['https://media.example/brick.jpg']);
+        expect(t4?.summary).toContain('rebar, masonry');
+        const t5 = await domain.getTicket(1, 5);
+        expect(t5?.status).toBe('rejected');
+
+        // Separate scenario: project-less draft #6 updated via "4 hours #6" -> transitions to PENDING_PROJECT -> "1" commits!
+        const tLater = new Date('2026-11-25T23:00:00.000Z');
+        const draft6 = await coordinator.processTurn({
+            actor: worker,
+            text: 'rebar, masonry',
+            mediaRefs: ['https://media.example/brick2.jpg'],
+            messageSid: 'SM-proj-1',
+            now: tLater,
+        });
+        expect(draft6.ticketId).toBe(6);
+        expect(draft6.lifecycleState).toBe('DRAFTING');
+
+        const addHours = await coordinator.processTurn({
+            actor: worker,
+            text: '4 hours #6',
+            messageSid: 'SM-proj-2',
+            now: new Date(tLater.getTime() + 30_000),
+        });
+        expect(addHours.ticketId).toBe(6);
+        expect(addHours.lifecycleState).toBe('PENDING_PROJECT');
+        expect(addHours.reply).toContain('Select the project');
+
+        const pickProject = await coordinator.processTurn({
+            actor: worker,
+            text: '1',
+            messageSid: 'SM-proj-3',
+            now: new Date(tLater.getTime() + 60_000),
+        });
+        expect(pickProject.ticketId).toBe(6);
+        expect(pickProject.lifecycleState).toBe('ACTIVE_TODAY');
+        expect((await domain.getTicket(1, 6))?.hours).toBe(4);
+        expect((await domain.getTicket(1, 6))?.projectName).toBe('Westside');
+    });
 });

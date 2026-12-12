@@ -808,6 +808,39 @@ export interface WorkerRelayInput {
     channel?: OutboundIntent['channel'];
 }
 
+/**
+ * Find an active open SENT relay for this worker that explicitly asks about a #ticket
+ * (e.g. "add details to #4"), so a natural photo/detail reply without repeating "#4"
+ * correlates directly to #4 instead of creating a new draft ticket.
+ */
+export async function findActiveTicketRelay(
+    sql: Sql | TransactionSql,
+    nodeId: number,
+    workerId: number,
+    now: Date,
+): Promise<{ ticketId: number; question: string } | null> {
+    const open = await listOpenRelayDeliveries(sql, nodeId, workerId, now, {});
+    if (open.length === 0) return null;
+
+    const matching = open
+        .map(row => ({
+            row,
+            ticketId: row.question ? ticketIdFromText(row.question) : null,
+        }))
+        .filter((entry): entry is { row: RelayDeliveryRow; ticketId: number } => entry.ticketId !== null);
+
+    if (matching.length === 0) return null;
+
+    // Prefer the most recent ticket relay sent within the last 2 hours (or the sole open ticket relay).
+    const recentWindowMs = 2 * 60 * 60_000;
+    const latest = matching[0];
+    const sentMs = latest.row.sent_at ? Date.parse(String(latest.row.sent_at)) : null;
+    if (matching.length === 1 || (sentMs !== null && Number.isFinite(sentMs) && now.getTime() - sentMs <= recentWindowMs)) {
+        return { ticketId: latest.ticketId, question: latest.row.question ?? '' };
+    }
+    return null;
+}
+
 /** Store the answer and enqueue its delivery to the foreman together. */
 export async function maybeForwardWorkerRelay(
     input: WorkerRelayInput,
@@ -827,11 +860,18 @@ export async function maybeForwardWorkerRelay(
         if (input.ticketId != null) {
             const ticketRe = new RegExp(`(?:#${input.ticketId}\\b|\\bticket\\s*#?\\s*${input.ticketId}\\b)`, 'i');
             target = open.find(row => row.question && ticketRe.test(row.question));
-        }
-        if (!target) {
-            if (open.length !== 1) return null;
+            // Only fall back to a general (non-ticket-specific) relay — NEVER close a relay
+            // that explicitly asked about a different ticket (e.g. #4 when worker updated #14).
+            if (!target && open.length === 1) {
+                const openTicketRef = open[0].question ? ticketIdFromText(open[0].question) : null;
+                if (openTicketRef === null) {
+                    target = open[0];
+                }
+            }
+        } else if (open.length === 1) {
             target = open[0];
         }
+        if (!target) return null;
 
         const scope = relayScope(nodeId, target.coordinator_id);
         if (!await storage.updateDelivery(scope, target.delivery_id, 'SENT', {

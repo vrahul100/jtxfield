@@ -6,7 +6,7 @@ import { routeWithJev } from '../harness/routing.js'
 import { extractHoursFromText, gateSystem0, type OpenTicket, type RosterMember } from '../harness/system0.js'
 import { recordTurnCommitment } from '../harness/turnLog.js'
 import type { InboundReceipt, SourceRef, Tenant } from '../harness/types.js'
-import { lifecycleFromStatus } from '../services/ticketLifecycle.js'
+import { lifecycleFromStatus, ticketIdFromText } from '../services/ticketLifecycle.js'
 import { zonedDayBounds } from '../services/foremanAgent/time.js'
 import { Context } from 'hono'
 import { Sql } from 'postgres'
@@ -40,6 +40,7 @@ import { confirmMemberByPhone } from './members.js'
 import { applyCrewOnboarding, parseCrewOnboarding } from '../services/foremanAgent/crewOnboarding.js';
 import { readTwilioContactCard } from '../services/vcard.js';
 import {
+  findActiveTicketRelay,
   handleForemanTurn,
   maybeForwardWorkerRelay,
   escapeXml,
@@ -389,6 +390,7 @@ Your message has been saved. An admin will add you to your project soon!`;
     now: new Date(turnAt),
     replyToProviderId: replyToProviderId ?? undefined,
     workLogVerified: jevWorkLogVerified,
+    resolveActiveTicketRelay: (tx) => findActiveTicketRelay(tx, member.company_id, member.id, new Date(turnAt)),
     tryRelayReply: (tx, receipt) => maybeForwardWorkerRelay({
       sql: tx, worker: member, text: receipt.text, hasMedia, mediaCount: imageUrls.length + audioUrls.length,
       replyToProviderId: receipt.replyToProviderId,
@@ -637,6 +639,16 @@ export async function evaluateSystem0AndJev(input: {
   const system0 = gateSystem0(routingReceipt, routingContext);
 
   if (system0.kind === 'terminal') {
+    if (system0.outcome.nextPendingTurn === null && session) {
+      try {
+        await storage.saveSession(
+          { ...session, revision: session.revision + 1, pendingTurn: null },
+          session.revision,
+        );
+      } catch (err) {
+        console.warn('[System0] Could not clear pendingTurn:', err);
+      }
+    }
     await recordTurnCommitment(storage, {
       ...tenant,
       version: 1,
@@ -668,12 +680,15 @@ export async function evaluateSystem0AndJev(input: {
     t => t.ownerId === member.id
       && (t.lifecycleState === 'DRAFTING' || t.lifecycleState === 'PENDING_HOURS' || t.lifecycleState === 'PENDING_PROJECT'),
   );
+  const hasExplicitTicketRef = ticketIdFromText(intentText) !== null;
   const looksLikeTicketEdit =
     /\b(?:change|update|correct|fix|edit|actually|make it|bump|instead|wrong|cambia|actualiza|corrige|en vez)\b/i.test(intentText)
-    || /#\d+\b|\bticket\s*#?\s*\d+/i.test(intentText);
+    || hasExplicitTicketRef;
   const isCleanNewWorkLog = extractHoursFromText(intentText) !== null && !hasOpenDrafts && !looksLikeTicketEdit;
 
-  if (!system0.outcome.handled && !hasActiveCrewExpectation && !isCleanNewWorkLog) {
+  // Never let Jev hijack an explicit #ticket reference (e.g. "change that to #4" or "4 hours #14"):
+  // CrewCoordinator Step 5 loads the exact ticket from Postgres (even from prior shifts) and handles it directly.
+  if (!system0.outcome.handled && !hasActiveCrewExpectation && !isCleanNewWorkLog && !hasExplicitTicketRef) {
     const jevClient = getOpenRouterJevClientFromEnv();
     if (jevClient) {
       const jevOutcome = await routeWithJev(routingReceipt, routingContext, jevClient);

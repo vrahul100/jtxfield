@@ -1042,6 +1042,9 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
         const existing = await this.sql`SELECT extracted_data FROM buckets WHERE id = ${ticket.id} LIMIT 1`;
         const metaJson = this.serializeMeta(existing[0]?.extracted_data as string | undefined, ticket);
         const projectId = ticket.scopeRef && /^\d+$/.test(ticket.scopeRef) ? Number(ticket.scopeRef) : null;
+        const nextStatus = ticket.status === 'rejected' || ticket.status === 'cancelled'
+            ? ticket.status
+            : bucketStatusFor(ticket.lifecycleState);
         await this.sql`
             UPDATE buckets
             SET project_id = ${projectId},
@@ -1052,7 +1055,7 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
                 image_urls = ${JSON.stringify(ticket.mediaRefs)},
                 audio_urls = ${JSON.stringify(ticket.audioRefs)},
                 message_sids = ${JSON.stringify(ticket.messageSids)},
-                status = ${bucketStatusFor(ticket.lifecycleState)},
+                status = ${nextStatus},
                 lifecycle_state = ${ticket.lifecycleState},
                 is_flagged = ${ticket.isFlagged !== undefined ? ticket.isFlagged : this.sql`is_flagged`},
                 flag_type = ${ticket.flagType !== undefined ? ticket.flagType : this.sql`flag_type`},
@@ -1137,6 +1140,7 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
 
 export interface CrewTurnInput {
     tryBareRelayReply?: () => Promise<CrewTurnResult | null>;
+    resolveActiveTicketRelay?: () => Promise<{ ticketId: number; question: string } | null>;
     nodeId?: number;
     actor: CrewMemberProfile;
     text?: string;
@@ -1769,13 +1773,29 @@ export class CrewCoordinator {
             }
         }
 
-        // 5. System 0 — Explicit #ticket reference (ownership & editable check inside write path)
-        if (explicitTicketId !== null) {
-            const ticket = await this.domain.getTicket(nodeId, explicitTicketId);
+        // 5. System 0 — Explicit #ticket reference OR active foreman #ticket relay context
+        //    (e.g. Foreman asked "add details to #4" and worker replies with photo + "rebar, masonry")
+        let targetTicketIdForStep5 = explicitTicketId;
+        if (targetTicketIdForStep5 === null && turn.resolveActiveTicketRelay) {
+            const pendingExp = asExpectation(sessionHolder.session.pendingTurn);
+            const hasLiveExpectation = pendingExp !== null && Date.parse(pendingExp.expiresAt) > now.getTime();
+            const hasHours = extractStatedHours(text) !== null || parseBareHours(text) !== null;
+            const hasSubstantiveReply = mediaRefs.length > 0
+                || (text.trim().length > 0 && !isGreetingMessage(text) && !isSilentFillerMessage(text));
+            if (!hasLiveExpectation && !hasHours && hasSubstantiveReply) {
+                const activeRelay = await turn.resolveActiveTicketRelay();
+                if (activeRelay) {
+                    targetTicketIdForStep5 = activeRelay.ticketId;
+                }
+            }
+        }
+
+        if (targetTicketIdForStep5 !== null) {
+            const ticket = await this.domain.getTicket(nodeId, targetTicketIdForStep5);
             if (!ticket) {
                 const msg = lang === 'es'
-                    ? `No encuentro el ticket #${explicitTicketId}.`
-                    : `I can't find ticket #${explicitTicketId}.`;
+                    ? `No encuentro el ticket #${targetTicketIdForStep5}.`
+                    : `I can't find ticket #${targetTicketIdForStep5}.`;
                 return finish({
                     handled: true,
                     verdict: { decision: 'DENY', reasonCode: 'ticket_not_found', userMessage: msg },
@@ -1807,12 +1827,40 @@ export class CrewCoordinator {
             const mentionedProject = matchProjectInText(text, projects);
             const blocker = extractBlockerSignal(text);
             const readiness = extractReadinessSignal(text);
-            const detailNote = extractTicketDetailNote(text, projects);
+            const isDraftMergeRequest = explicitTicketId !== null && (
+                /\b(?:change|move|put|attach|apply|merge|add|assign|transfer|mueve|cambia|pon)\s+(?:that|those|this|it|eso|esos|esta|la\s+foto|the\s+(?:photo|details?|last\s+one))\b/i.test(text)
+                || /\b(?:those|that|these|esos|esas)\s+(?:details?|photos?|ones?|detalles?|fotos?)\s+(?:are|belong|go|is|son|van|para)\b/i.test(text)
+            );
+            let mergedFromDraft: CrewTicket | null = null;
+            if (isDraftMergeRequest) {
+                const ownTickets = await this.domain.listMemberTickets(nodeId, actor.id);
+                mergedFromDraft = [...ownTickets]
+                    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || b.id - a.id)
+                    .find(d =>
+                        d.id !== ticket.id
+                        && d.status !== 'rejected'
+                        && d.status !== 'cancelled'
+                        && (d.lifecycleState === 'DRAFTING' || d.lifecycleState === 'PENDING_HOURS' || d.lifecycleState === 'PENDING_PROJECT')
+                        && now.getTime() - Date.parse(d.updatedAt) <= 15 * 60_000,
+                    ) ?? null;
+            }
+
+            const rawDetailNote = mergedFromDraft
+                ? (mergedFromDraft.rawText.trim() || (mergedFromDraft.summary && !/^(?:site photo|work|photo)$/i.test(mergedFromDraft.summary.trim()) ? mergedFromDraft.summary.trim() : ''))
+                : extractTicketDetailNote(text, projects);
+            const detailNote = rawDetailNote;
+            const mergedMediaRefs = mergedFromDraft
+                ? Array.from(new Set([...mediaRefs, ...mergedFromDraft.mediaRefs]))
+                : mediaRefs;
+            const mergedAudioRefs = mergedFromDraft
+                ? Array.from(new Set([...audioRefs, ...mergedFromDraft.audioRefs]))
+                : audioRefs;
+
             const hoursAllowed = canWorkerModifyHoursDirectly(ticket, localDate);
             const wantsHoursChange = statedHours !== null && statedHours !== ticket.hours;
 
             // Sealed ticket with NO hours note, NO detail text, and NO media -> refuse as sealed
-            if (!isEditable(ticket.lifecycleState) && !wantsHoursChange && !detailNote && mediaRefs.length === 0) {
+            if (!isEditable(ticket.lifecycleState) && !wantsHoursChange && !detailNote && mergedMediaRefs.length === 0) {
                 const sealedMsg = formatSealedDenial(lang, ticket.id);
                 return finish({
                     handled: true,
@@ -1829,9 +1877,12 @@ export class CrewCoordinator {
 
             let hoursLockedNote: { requestedHours: number; currentHours: number | null } | null = null;
 
-            if (mediaRefs.length > 0) {
-                ticket.mediaRefs = Array.from(new Set([...ticket.mediaRefs, ...mediaRefs]));
+            if (mergedMediaRefs.length > 0) {
+                ticket.mediaRefs = Array.from(new Set([...ticket.mediaRefs, ...mergedMediaRefs]));
                 ticket.missingPhoto = false;
+            }
+            if (mergedAudioRefs.length > 0) {
+                ticket.audioRefs = Array.from(new Set([...ticket.audioRefs, ...mergedAudioRefs]));
             }
             if (detailNote) {
                 ticket.rawText = [ticket.rawText, detailNote].filter(Boolean).join('\n');
@@ -1842,6 +1893,14 @@ export class CrewCoordinator {
                 } else if (!ticket.summary.toLowerCase().includes(detailNote.toLowerCase())) {
                     ticket.summary = `${ticket.summary} — ${detailNote}`;
                 }
+            }
+            if (mergedFromDraft) {
+                // Close/discard the superseded duplicate draft so it no longer clutters Work Logs or open drafts.
+                mergedFromDraft.lifecycleState = 'SEALED';
+                mergedFromDraft.status = 'rejected';
+                mergedFromDraft.updatedAt = nowIso;
+                await this.domain.saveTicket(mergedFromDraft);
+                await this.domain.syncTimesheetForTicket(mergedFromDraft, true);
             }
             if (statedHours !== null) {
                 if (hoursAllowed) {
@@ -1872,7 +1931,7 @@ export class CrewCoordinator {
             const buildForemanSummary = (): string => {
                 const parts: string[] = [];
                 if (detailNote) parts.push(`"${detailNote}"`);
-                if (mediaRefs.length > 0) parts.push(`+${mediaRefs.length} ${mediaRefs.length === 1 ? 'photo' : 'photos'}`);
+                if (mergedMediaRefs.length > 0) parts.push(`+${mergedMediaRefs.length} ${mergedMediaRefs.length === 1 ? 'photo' : 'photos'}`);
                 if (hoursLockedNote) {
                     const cur = hoursLockedNote.currentHours !== null ? `${formatHours(hoursLockedNote.currentHours)}h` : 'unset';
                     parts.push(`requested ${formatHours(hoursLockedNote.requestedHours)}h (locked at ${cur} — override in Work logs)`);
@@ -1885,7 +1944,7 @@ export class CrewCoordinator {
             const explicitUpdateInfo: ExplicitTicketUpdateInfo = {
                 ticketId: ticket.id,
                 detailNote: detailNote || null,
-                addedMediaCount: mediaRefs.length,
+                addedMediaCount: mergedMediaRefs.length,
                 hoursLockedNote,
                 foremanSummary: buildForemanSummary(),
             };
@@ -1946,7 +2005,7 @@ export class CrewCoordinator {
                     s.lastUndoableAction = undoAction;
                     s.shiftReconciled = false;
                     const exp = asExpectation(s.pendingTurn);
-                    if (exp && exp.targetTicketId === ticket.id) {
+                    if (!exp || exp.targetTicketId === ticket.id || (mergedFromDraft && exp.targetTicketId === mergedFromDraft.id)) {
                         s.pendingTurn = null;
                     }
                 });
@@ -1955,12 +2014,16 @@ export class CrewCoordinator {
                 await this.storage.appendEvidence(evidence);
 
                 let reply: string;
-                if (hoursLockedNote) {
+                if (mergedFromDraft) {
+                    reply = lang === 'es'
+                        ? `Moví tu foto y detalles del borrador #${mergedFromDraft.id} al ticket #${ticket.id}.`
+                        : `Moved your photo and details from draft #${mergedFromDraft.id} onto ticket #${ticket.id}.`;
+                } else if (hoursLockedNote) {
                     const cur = hoursLockedNote.currentHours !== null ? `${formatHours(hoursLockedNote.currentHours)}h` : 'unset';
                     const req = `${formatHours(hoursLockedNote.requestedHours)}h`;
-                    const extra = mediaRefs.length > 0 && detailNote
+                    const extra = mergedMediaRefs.length > 0 && detailNote
                         ? (lang === 'es' ? ' (y guardé tu foto y detalles)' : ' (and saved your photo & details)')
-                        : mediaRefs.length > 0
+                        : mergedMediaRefs.length > 0
                             ? (lang === 'es' ? ' (y guardé tu foto)' : ' (and saved your photo)')
                             : detailNote
                                 ? (lang === 'es' ? ' (y guardé tus detalles)' : ' (and saved your details)')
@@ -1968,11 +2031,11 @@ export class CrewCoordinator {
                     reply = lang === 'es'
                         ? `Las horas del ticket #${ticket.id} están bloqueadas en ${cur}. Agregué una nota pidiendo ${req}${extra} para que el capataz la revise y ajuste.`
                         : `Hours on ticket #${ticket.id} are locked at ${cur}. Attached a note requesting ${req}${extra} for your foreman to review and override.`;
-                } else if (mediaRefs.length > 0 && detailNote && statedHours === null) {
+                } else if (mergedMediaRefs.length > 0 && detailNote && statedHours === null) {
                     reply = lang === 'es'
                         ? `Agregué tu foto y detalles al ticket #${ticket.id}. Responde UNDO para revertir.`
                         : `Added your photo and details to ticket #${ticket.id}. Reply UNDO to revert.`;
-                } else if (mediaRefs.length > 0 && statedHours === null) {
+                } else if (mergedMediaRefs.length > 0 && statedHours === null) {
                     reply = lang === 'es'
                         ? `Foto agregada al ticket #${ticket.id}. Responde UNDO para quitarla.`
                         : `Added the photo to ticket #${ticket.id}. Reply UNDO to take it off.`;
@@ -1980,7 +2043,7 @@ export class CrewCoordinator {
                     reply = lang === 'es'
                         ? `Detalles agregados al ticket #${ticket.id}. Responde UNDO para revertir.`
                         : `Added details to ticket #${ticket.id}. Reply UNDO to revert.`;
-                } else if (mentionedProject && statedHours === null && mediaRefs.length === 0) {
+                } else if (mentionedProject && statedHours === null && mergedMediaRefs.length === 0) {
                     reply = lang === 'es'
                         ? `Moví el ticket #${ticket.id} a ${ticket.projectName}.`
                         : `Moved ticket #${ticket.id} to ${ticket.projectName}.`;
@@ -2000,9 +2063,31 @@ export class CrewCoordinator {
                 });
             }
 
+            const stillNeedsHours = ticket.hours === null && !ticket.isProgressOnly;
+            const stillNeedsProject = !ticket.scopeRef;
+            if (stillNeedsHours) {
+                ticket.lifecycleState = 'PENDING_HOURS';
+            } else if (stillNeedsProject && !ticket.missingPhoto) {
+                ticket.lifecycleState = 'PENDING_PROJECT';
+            }
             ticket.updatedAt = nowIso;
             await this.domain.saveTicket(ticket);
-            const stillNeedsHours = ticket.hours === null && !ticket.isProgressOnly;
+
+            const nextExpecting: ArmedExpectation['expecting'] = stillNeedsHours
+                ? 'HOURS'
+                : (ticket.missingPhoto ? 'MEDIA' : 'PROJECT');
+            await this.commitSession(sessionHolder, (s) => {
+                s.pendingTurn = {
+                    kind: 'expectation',
+                    expecting: nextExpecting,
+                    targetTicketId: ticket.id,
+                    targetRevision: ticket.revision,
+                    scopeKind: 'project',
+                    scopeRef: ticket.scopeRef ?? '',
+                    expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                } satisfies ArmedExpectation;
+            });
+
             const reply = stillNeedsHours
                 ? formatMissingHoursPrompt(lang, ticket.projectName, ticket.id)
                 : (ticket.missingPhoto
@@ -2955,6 +3040,7 @@ export interface CrewWebhookTurn {
     messageSid?: string | null;
     replyToProviderId?: string;
     correlationKey?: string;
+    resolveActiveTicketRelay?: (sql: TransactionSql) => Promise<{ ticketId: number; question: string } | null>;
     tryRelayReply?: (sql: TransactionSql, receipt: InboundReceipt) => Promise<{ reply: string; effectKey: string; foremanName?: string } | null>;
     onTicketUpdated?: (
         sql: TransactionSql,
@@ -3149,6 +3235,9 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
             workLogVerified: input.workLogVerified,
             now: new Date(effectiveReceipt.receivedAt),
             tryBareRelayReply: input.tryRelayReply ? finishRelayReply : undefined,
+            resolveActiveTicketRelay: input.resolveActiveTicketRelay
+                ? () => input.resolveActiveTicketRelay!(tx)
+                : undefined,
         });
         if (capturedResult.handled && capturedResult.explicitTicketUpdate && input.onTicketUpdated) {
             const forwarded = await input.onTicketUpdated(tx, effectiveReceipt, capturedResult.explicitTicketUpdate);
