@@ -56,12 +56,26 @@ export function parseGoalCommand(text: string): ParsedGoalCommand | null {
     if (/^(?:my goals|goals|projects|mis metas|proyectos|where do things stand|how do things stand)[?!.]?$/i.test(raw)) {
         return { kind: 'view' };
     }
-    const done = raw.match(/^(?:goal done|meta cumplida)\s+#?(\d+)$/i);
+    const done = raw.match(/^(?:goal done|meta cumplida)\s+(?:number\s+|no\.?\s*)?#?(\d+)[.!?]?$/i);
     if (done) return { kind: 'done', id: done[1] };
-    const cancel = raw.match(/^(?:cancel goal|goal cancel|cancelar meta)\s+#?(\d+)$/i);
+    const cancel = raw.match(/^(?:cancel goal|goal cancel|cancelar meta)\s+(?:number\s+|no\.?\s*)?#?(\d+)[.!?]?$/i);
     if (cancel) return { kind: 'cancel', id: cancel[1] };
-    const plan = raw.match(/^(today|this week|hoy|esta semana)\s*[:—-]\s*(\S[\s\S]*)$/i);
-    if (plan) return { kind: 'plan', weekly: /week|semana/i.test(plan[1]), objective: plan[2] };
+    // Typed punctuation ("Today: ...", "This week - ...") OR natural voice-note speech ("Today, finish...", "Today finish...")
+    const explicitPlan = raw.match(/^(today|this week|hoy|esta semana)\s*[:—-]\s*(\S[\s\S]*)$/i);
+    if (explicitPlan) {
+        return { kind: 'plan', weekly: /week|semana/i.test(explicitPlan[1]), objective: explicitPlan[2].trim() };
+    }
+    const spokenPlan = raw.match(/^(today|this week|hoy|esta semana)(?:,\s*|\s+)(\S[\s\S]*)$/i);
+    if (spokenPlan) {
+        const objective = spokenPlan[2].trim();
+        const isQuestion = /\?$/.test(objective)
+            || /^(?:who|what|where|when|how|which|did|does|do|is|are|was|were|can|could|qui[eé]n|qu[eé]|d[oó]nde|cu[aá]ndo|c[oó]mo|cu[aá]nt)/i.test(objective);
+        const isOwnHoursLog = /^\d+(?:[.,]\d+)?\s*(?:h|hr|hrs|hour|hours|horas)\b/i.test(objective)
+            || /^(?:i\s+(?:worked|did|logged|spent)|trabaj[eé]|hice)\b/i.test(objective);
+        if (!isQuestion && !isOwnHoursLog && objective.split(/\s+/).length >= 2) {
+            return { kind: 'plan', weekly: /week|semana/i.test(spokenPlan[1]), objective: objective.replace(/[.!]+$/, '').trim() };
+        }
+    }
     return null;
 }
 

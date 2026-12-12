@@ -71,6 +71,33 @@ export function isEditable(state: LifecycleState): boolean {
     return OPEN_FOR_EDITS.includes(state);
 }
 
+/**
+ * Whether a worker may overwrite a ticket's hours directly.
+ * Uncommitted drafts (DRAFTING, PENDING_HOURS, PENDING_PROJECT) and same-day unreviewed
+ * ACTIVE_TODAY tickets allow direct hours changes. Once a ticket is SEALED, FLAGGED_REVIEW,
+ * already reviewed/approved by a manager, or from a previous shift (effectiveDate !== localDate),
+ * hours are locked and worker hour changes are recorded as an adjustment note for foreman/manager override.
+ */
+export function canWorkerModifyHoursDirectly(
+    ticket: {
+        lifecycleState: LifecycleState;
+        effectiveDate: string;
+        reviewedAt?: string | null;
+    },
+    localDate: string,
+): boolean {
+    if (ticket.lifecycleState === 'SEALED' || ticket.lifecycleState === 'FLAGGED_REVIEW') {
+        return false;
+    }
+    if (ticket.reviewedAt) {
+        return false;
+    }
+    if (ticket.lifecycleState === 'ACTIVE_TODAY' && ticket.effectiveDate !== localDate) {
+        return false;
+    }
+    return true;
+}
+
 /** Legacy rows with no lifecycle column value. */
 export function lifecycleFromStatus(status: string | null | undefined): LifecycleState | null {
     switch (status) {

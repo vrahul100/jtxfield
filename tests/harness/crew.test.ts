@@ -1079,4 +1079,105 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         expect(allTickets[0].mediaRefs).toHaveLength(3);
         expect(allTickets[0].hours).toBe(4);
     });
+
+    it('appends new detail text + photo on #ticket update, supports UNDO, and emits foremanSummary', async () => {
+        const { coordinator } = setupHarness({ nextTicketId: 2 });
+        const ana: CrewMemberProfile = {
+            id: 20,
+            nodeId: 1,
+            name: 'Ana',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101'],
+        };
+        const t0 = new Date('2026-11-25T15:00:00.000Z');
+
+        const created = await coordinator.processTurn({
+            actor: ana,
+            text: 'electrical work for 3 hours',
+            messageSid: 'SM-det-1',
+            now: t0,
+        });
+        expect(created.ticketId).toBe(2);
+
+        const updated = await coordinator.processTurn({
+            actor: ana,
+            text: 'details on #2 , added rebars',
+            mediaRefs: ['https://media.example/rebar.jpg'],
+            messageSid: 'SM-det-2',
+            now: new Date(t0.getTime() + 60_000),
+        });
+        expect(updated.handled).toBe(true);
+        expect(updated.reply).toContain('photo and details');
+        expect(updated.explicitTicketUpdate?.detailNote).toBe('added rebars');
+        expect(updated.explicitTicketUpdate?.addedMediaCount).toBe(1);
+        expect(updated.explicitTicketUpdate?.foremanSummary).toContain('added rebars');
+        expect(updated.explicitTicketUpdate?.foremanSummary).toContain('+1 photo');
+
+        const ticketAfter = await coordinator.getTicket(1, 2);
+        expect(ticketAfter?.rawText).toContain('added rebars');
+        expect(ticketAfter?.summary).toContain('added rebars');
+        expect(ticketAfter?.mediaRefs).toEqual(['https://media.example/rebar.jpg']);
+        expect(ticketAfter?.hours).toBe(3);
+
+        const undone = await coordinator.processTurn({
+            actor: ana,
+            text: 'UNDO',
+            messageSid: 'SM-det-3',
+            now: new Date(t0.getTime() + 90_000),
+        });
+        expect(undone.handled).toBe(true);
+        const ticketRestored = await coordinator.getTicket(1, 2);
+        expect(ticketRestored?.rawText).not.toContain('added rebars');
+        expect(ticketRestored?.summary).not.toContain('added rebars');
+        expect(ticketRestored?.mediaRefs).toEqual([]);
+    });
+
+    it('locks hours on past-day or reviewed tickets and attaches a foreman-override note instead of changing hours', async () => {
+        const { coordinator, domain } = setupHarness({ nextTicketId: 5 });
+        const ana: CrewMemberProfile = {
+            id: 20,
+            nodeId: 1,
+            name: 'Ana',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101'],
+        };
+        const yesterday = new Date('2026-11-25T16:00:00.000Z');
+        const today = new Date('2026-11-26T15:35:00.000Z');
+
+        // Created yesterday with 3h
+        const created = await coordinator.processTurn({
+            actor: ana,
+            text: 'framing work for 3 hours',
+            messageSid: 'SM-lock-1',
+            now: yesterday,
+        });
+        expect(created.ticketId).toBe(5);
+        expect((await coordinator.getTicket(1, 5))?.hours).toBe(3);
+
+        // Next day, worker sends photo + details + attempts to change hours to 6h
+        const nextDayEdit = await coordinator.processTurn({
+            actor: ana,
+            text: 'details on #5, added rebars, 6 hours',
+            mediaRefs: ['https://media.example/rebar-2.jpg'],
+            messageSid: 'SM-lock-2',
+            now: today,
+        });
+        expect(nextDayEdit.handled).toBe(true);
+        expect(nextDayEdit.reply).toContain('locked at 3h');
+        expect(nextDayEdit.reply).toContain('requesting 6h');
+        expect(nextDayEdit.explicitTicketUpdate?.hoursLockedNote).toEqual({ requestedHours: 6, currentHours: 3 });
+        expect(nextDayEdit.explicitTicketUpdate?.foremanSummary).toContain('requested 6h (locked at 3h');
+
+        // Hours MUST remain 3h, while details, photo, note, and flag are recorded for foreman override!
+        const ticket = await domain.getTicket(1, 5);
+        expect(ticket?.hours).toBe(3);
+        expect(ticket?.rawText).toContain('added rebars');
+        expect(ticket?.rawText).toContain('requested 6h');
+        expect(ticket?.mediaRefs).toEqual(['https://media.example/rebar-2.jpg']);
+        expect(ticket?.isFlagged).toBe(true);
+        expect(ticket?.flagType).toBe('hours_adjustment_note');
+        expect((await coordinator.getTimesheet(1, 20, '2026-11-25')).totalHours).toBe(3);
+    });
 });

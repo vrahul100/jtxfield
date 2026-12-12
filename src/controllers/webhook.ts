@@ -332,9 +332,11 @@ Your message has been saved. An admin will add you to your project soon!`;
   const intentText = wordsToDigits((normalized.text.trim() || voiceTranscript || '').trim());
 
   // 6b. System 0 + optional OpenRouter Jev System 1 gate — terminal refuses / clarifications before pack handlers.
-  // Matched domain actions continue into foreman/crew executors below.
+  // Visual media (photos) skip text-only pre-routing, while standalone transcribed voice notes
+  // flow through the exact same multimodal text/command pipeline as typed messages.
+  const hasVisualMedia = imageUrls.length > 0;
   let jevWorkLogVerified: boolean | undefined;
-  if (intentText && !hasMedia && !replyToProviderId) {
+  if (intentText && !hasVisualMedia && !replyToProviderId) {
     const preRoute = await evaluateSystem0AndJev({
       sql,
       storage,
@@ -352,7 +354,8 @@ Your message has been saved. An admin will add you to your project soon!`;
   }
 
   // 7. CREW-LEAD AGENT. The foreman's own labor (a photo, "4 hours drywall", "#11 ...")
-  //    falls through to the canonical crew handler below.
+  //    falls through to the canonical crew handler below. Standalone voice notes are
+  //    transcribed above and handled identically to typed foreman commands.
   if (isForemanMember(member)) {
     const foremanTurn = await handleForemanTurn({
       sql,
@@ -360,7 +363,7 @@ Your message has been saved. An admin will add you to your project soon!`;
       messageSid,
       accountId: source.accountId,
       text: intentText,
-      hasMedia,
+      hasMedia: hasVisualMedia,
       harnessStorage: storage,
     });
     if (foremanTurn.handled) {
@@ -387,8 +390,23 @@ Your message has been saved. An admin will add you to your project soon!`;
     replyToProviderId: replyToProviderId ?? undefined,
     workLogVerified: jevWorkLogVerified,
     tryRelayReply: (tx, receipt) => maybeForwardWorkerRelay({
-      sql: tx, worker: member, text: receipt.text, hasMedia, replyToProviderId: receipt.replyToProviderId,
+      sql: tx, worker: member, text: receipt.text, hasMedia, mediaCount: imageUrls.length + audioUrls.length,
+      replyToProviderId: receipt.replyToProviderId,
       source: receipt.source, channel: normalized.source, now: new Date(receipt.receivedAt),
+    }),
+    onTicketUpdated: (tx, receipt, info) => maybeForwardWorkerRelay({
+      sql: tx,
+      worker: member,
+      text: receipt.text,
+      hasMedia,
+      mediaCount: info.addedMediaCount,
+      allowMedia: true,
+      ticketId: info.ticketId,
+      summaryNote: info.foremanSummary,
+      replyToProviderId: receipt.replyToProviderId,
+      source: receipt.source,
+      channel: normalized.source,
+      now: new Date(receipt.receivedAt),
     }),
   });
   if (crewTurn.handled) {

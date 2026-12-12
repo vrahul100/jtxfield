@@ -32,8 +32,16 @@ export async function extractTransactionFromBucket(sql: Sql, bucketId: number): 
         return;
     }
 
-    // PRIORITY 1: Use AI extracted_data if available
+    // PRIORITY 0: Explicit bucket.hours (set by worker or manager override)
     let time: number | null = null;
+    if (bucket.hours !== undefined && bucket.hours !== null && bucket.hours !== '') {
+        const parsedBucketHours = Number(bucket.hours);
+        if (Number.isFinite(parsedBucketHours) && parsedBucketHours >= 0) {
+            time = parsedBucketHours;
+        }
+    }
+
+    // PRIORITY 1: Use AI extracted_data if available
     let material: string | null = null;
     let extracted: any = null;
 
@@ -44,8 +52,8 @@ export async function extractTransactionFromBucket(sql: Sql, bucketId: number): 
                 ? JSON.parse(extractionSource)
                 : extractionSource;
 
-            // Use AI-extracted hours
-            if (extracted?.hoursWorked !== undefined && extracted?.hoursWorked !== null) {
+            // Use AI-extracted hours only if bucket.hours was not already set
+            if (time === null && extracted?.hoursWorked !== undefined && extracted?.hoursWorked !== null) {
                 const parsedTime = Number(extracted.hoursWorked);
                 if (!isNaN(parsedTime)) {
                     time = parsedTime;
@@ -121,8 +129,12 @@ export async function extractTransactionFromBucket(sql: Sql, bucketId: number): 
         }
     }
 
-    // Extract labor description - Priority: AI Summary > Raw Text
-    const labor = extracted?.summary || bucket.raw_text || null;
+    // Extract labor description - Priority: bucket.summary > AI Summary > Raw Text
+    const scopeDescription = bucket.summary || extracted?.summary || bucket.raw_text || null;
+    const labor = scopeDescription && time !== null ? `${scopeDescription} for ${time}h` : scopeDescription;
+    const jobTitle = scopeDescription && time !== null
+        ? `${scopeDescription} - ${time}h`
+        : (scopeDescription || bucket.projectNameRaw || bucket.project_name_raw || null);
 
     // Use AI-extracted materials if available
     if (extracted?.materialsUsed && Array.isArray(extracted.materialsUsed) && extracted.materialsUsed.length > 0) {
@@ -148,36 +160,53 @@ export async function extractTransactionFromBucket(sql: Sql, bucketId: number): 
         evidence = JSON.stringify(evidenceItems);
     }
 
-    // Create transaction
-    await sql`
-        INSERT INTO txns (
-            bucket_id,
-            company_id,
-            user_id,
-            project_id,
-            job,
-            time,
-            labor,
-            material,
-            evidence,
-            scope_description,
-            status,
-            potential_change
-        ) VALUES (
-            ${bucketId},
-            ${bucket.node_id},
-            ${bucket.member_id},
-            ${bucket.project_id},
-            ${bucket.projectNameRaw || bucket.project_name_raw || null},
-            ${time},
-            ${labor},
-            ${material},
-            ${evidence},
-            ${bucket.raw_text || null},
-            'COMPLETED',
-            ${bucket.potential_change || false}
-        )
-    `;
-
-    console.log(`[TxnExtraction] Created transaction for bucket #${bucketId} - time: ${time}, materials: ${material}`);
+    // Upsert transaction (avoid duplicates if bucket was already submitted and then edited/re-approved)
+    const existing = await sql`SELECT id FROM txns WHERE bucket_id = ${bucketId} LIMIT 1`;
+    if (existing.length > 0) {
+        await sql`
+            UPDATE txns
+            SET project_id = ${bucket.project_id},
+                job = ${jobTitle},
+                time = ${time},
+                labor = ${labor},
+                material = COALESCE(${material}, material),
+                evidence = COALESCE(${evidence}, evidence),
+                scope_description = ${scopeDescription},
+                status = 'COMPLETED',
+                potential_change = ${bucket.potential_change || false}
+            WHERE bucket_id = ${bucketId}
+        `;
+        console.log(`[TxnExtraction] Updated transaction for bucket #${bucketId} - time: ${time}`);
+    } else {
+        await sql`
+            INSERT INTO txns (
+                bucket_id,
+                company_id,
+                user_id,
+                project_id,
+                job,
+                time,
+                labor,
+                material,
+                evidence,
+                scope_description,
+                status,
+                potential_change
+            ) VALUES (
+                ${bucketId},
+                ${bucket.node_id},
+                ${bucket.member_id},
+                ${bucket.project_id},
+                ${jobTitle},
+                ${time},
+                ${labor},
+                ${material},
+                ${evidence},
+                ${scopeDescription},
+                'COMPLETED',
+                ${bucket.potential_change || false}
+            )
+        `;
+        console.log(`[TxnExtraction] Created transaction for bucket #${bucketId} - time: ${time}, materials: ${material}`);
+    }
 }

@@ -714,6 +714,13 @@ export interface WorkerRelayInput {
     };
     text: string;
     hasMedia: boolean;
+    mediaCount?: number;
+    /** Allow forwarding even when the worker replied with photo(s) (e.g. quote-reply or #ticket update). */
+    allowMedia?: boolean;
+    /** Ticket ID updated by this worker turn, if any, used to match open relays mentioning #ticketId. */
+    ticketId?: number;
+    /** Optional pre-formatted summary note (e.g. details + photo count + locked hours request). */
+    summaryNote?: string;
     now?: Date;
     replyToProviderId?: string | null;
     source?: SourceRef;
@@ -721,15 +728,29 @@ export interface WorkerRelayInput {
 }
 
 /** Store the answer and enqueue its delivery to the foreman together. */
-export async function maybeForwardWorkerRelay(input: WorkerRelayInput): Promise<{ reply: string; effectKey: string } | null> {
-    if (input.hasMedia || !input.text.trim()) return null;
+export async function maybeForwardWorkerRelay(
+    input: WorkerRelayInput,
+): Promise<{ reply: string; effectKey: string; foremanName: string } | null> {
+    const cleanText = input.text.trim();
+    const allowWithMedia = Boolean(input.allowMedia || input.replyToProviderId);
+    if (input.hasMedia && !allowWithMedia) return null;
+    if (!cleanText && !(allowWithMedia && input.hasMedia) && !input.summaryNote) return null;
 
     const now = input.now ?? new Date();
     const nodeId = input.worker.company_id;
     return new PostgresHarnessStorage(input.sql).withTransaction(async (storage, tx) => {
         const open = await listOpenRelayDeliveries(tx, nodeId, input.worker.id, now, { providerMessageId: input.replyToProviderId });
-        if (open.length !== 1) return null;
-        const [target] = open;
+        if (open.length === 0) return null;
+
+        let target: RelayDeliveryRow | undefined;
+        if (input.ticketId != null) {
+            const ticketRe = new RegExp(`(?:#${input.ticketId}\\b|\\bticket\\s*#?\\s*${input.ticketId}\\b)`, 'i');
+            target = open.find(row => row.question && ticketRe.test(row.question));
+        }
+        if (!target) {
+            if (open.length !== 1) return null;
+            target = open[0];
+        }
 
         const scope = relayScope(nodeId, target.coordinator_id);
         if (!await storage.updateDelivery(scope, target.delivery_id, 'SENT', {
@@ -741,9 +762,24 @@ export async function maybeForwardWorkerRelay(input: WorkerRelayInput): Promise<
         }
 
         const workerName = input.worker.full_name || 'A worker';
-        const note = target.question
-            ? `${workerName} replied to "${target.question}": "${input.text.trim()}"`
-            : `${workerName} replied: "${input.text.trim()}"`;
+        const mediaSuffix = input.hasMedia
+            ? ` (+${input.mediaCount ?? 1} ${(input.mediaCount ?? 1) === 1 ? 'photo' : 'photos'})`
+            : '';
+        let note: string;
+        if (input.summaryNote) {
+            note = target.question
+                ? `${workerName} responded to "${target.question}": ${input.summaryNote}`
+                : `${workerName} updated: ${input.summaryNote}`;
+        } else if (cleanText) {
+            note = target.question
+                ? `${workerName} replied to "${target.question}": "${cleanText}"${mediaSuffix}`
+                : `${workerName} replied: "${cleanText}"${mediaSuffix}`;
+        } else {
+            note = target.question
+                ? `${workerName} replied to "${target.question}" with a photo${mediaSuffix}`
+                : `${workerName} sent a photo reply${mediaSuffix}`;
+        }
+
         const effectKey = `relay-reply:${target.job_id}:${target.delivery_id}`;
         await storage.enqueue({
             ...scope, effectKey, version: 1, goal: null,
@@ -756,7 +792,7 @@ export async function maybeForwardWorkerRelay(input: WorkerRelayInput): Promise<
         const reply = langOf(input.worker.language_preference) === 'es'
             ? `Listo — dejé tu respuesta en cola para ${boss}.`
             : `Got it — I queued your reply for ${boss}.`;
-        return { reply, effectKey };
+        return { reply, effectKey, foremanName: boss };
     });
 }
 

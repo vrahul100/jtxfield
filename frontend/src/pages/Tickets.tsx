@@ -190,15 +190,25 @@ export function Tickets() {
     const handleSave = async (values: Record<string, any>) => {
         if (!editingBucket) return;
 
+        const payload: Record<string, any> = {
+            projectId: values.projectId ? Number(values.projectId) : null,
+            summary: typeof values.summary === 'string' ? values.summary.trim() : undefined,
+            hours: values.hours === '' || values.hours === null || values.hours === undefined
+                ? null
+                : Number(values.hours),
+        };
+        if (values.status && values.status !== editingBucket.status) {
+            payload.status = values.status;
+        }
+
         await api(`/api/worklog/${editingBucket.id}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                projectId: values.projectId ? Number(values.projectId) : null,
-            }),
+            body: JSON.stringify(payload),
         });
 
         await fetchBuckets();
+        toast.success(`Ticket #${editingBucket.id} updated.`);
     };
 
     const handleSubmit = async (id: number) => {
@@ -277,6 +287,32 @@ export function Tickets() {
                 value: editingBucket.project_id,
                 options: projects.map(p => ({ value: p.id, label: p.name })),
             },
+            {
+                name: 'summary',
+                label: 'Work Summary',
+                type: 'text',
+                value: editingBucket.summary ?? editingBucket.raw_text ?? '',
+            },
+            {
+                name: 'hours',
+                label: 'Logged Hours',
+                type: 'number',
+                value: editingBucket.hours ?? '',
+            },
+            {
+                name: 'status',
+                label: 'Status Override',
+                type: 'select',
+                value: editingBucket.status,
+                options: [
+                    { value: 'submitted', label: 'Submitted (Approve & Sync Timesheet)' },
+                    { value: 'pending_review', label: 'Pending Review' },
+                    { value: 'pending_processing', label: 'Pending Processing' },
+                    { value: 'draft_hours_pending', label: 'Draft — Awaiting Hours' },
+                    { value: 'draft_project', label: 'Draft — Awaiting Project' },
+                    { value: 'rejected', label: 'Rejected (Discard)' },
+                ],
+            },
         ];
     };
 
@@ -322,6 +358,10 @@ export function Tickets() {
             case 'submitted':
                 return 'bg-emerald-100 text-emerald-900 font-bold border-emerald-200';
             case 'pending_review':
+            case 'pending_processing':
+            case 'processing':
+            case 'draft_hours_pending':
+            case 'draft_project':
                 return 'bg-accent-100 text-accent-950 font-bold border-accent-300';
             case 'rejected':
                 return 'bg-rose-600 text-white font-bold border-rose-700 shadow-2xs';
@@ -437,6 +477,9 @@ export function Tickets() {
                             >
                                 <option value="all">All Statuses</option>
                                 <option value="flagged">Needs Review</option>
+                                <option value="pending_processing">Pending Processing</option>
+                                <option value="draft_hours_pending">Draft (Missing Hours)</option>
+                                <option value="draft_project">Draft (Missing Project)</option>
                                 <option value="open">Open</option>
                                 <option value="pending_review">Pending Review</option>
                                 <option value="submitted">Submitted</option>
@@ -570,7 +613,7 @@ export function Tickets() {
                                                 </td>
                                                 <td className="p-3 text-center whitespace-nowrap">
                                                     <span className={`px-2.5 py-1 rounded-md text-xs font-bold uppercase tracking-wide border shadow-2xs ${getStatusColors(bucket.status)}`}>
-                                                        {bucket.status.replace('_', ' ')}
+                                                        {bucket.status.replace(/_/g, ' ')}
                                                     </span>
                                                 </td>
                                             </tr>

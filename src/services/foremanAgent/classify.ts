@@ -90,7 +90,7 @@ export function classifyForemanMessage(text: string, hasMedia: boolean): Foreman
     }
 
     const collectProject = raw.match(
-        /^(?:collect|gather)\s+status\s+(?:from|on|for)\s+(?:the\s+)?([A-Za-z0-9À-ÿ'.-]+(?:\s+[A-Za-z0-9À-ÿ'.-]+)?)(?:\s+crew)?$/i,
+        /^(?:collect|gather)\s+status\s+(?:from|on|for)\s+(?:the\s+)?([A-Za-z0-9À-ÿ'.-]+(?:\s+[A-Za-z0-9À-ÿ'.-]+)?)(?:\s+crew)?[.!?]*$/i,
     );
     if (collectProject) {
         return { kind: 'collect_project_status', projectName: collectProject[1].trim(), question: 'for a status update' };
@@ -146,7 +146,7 @@ export function classifyForemanMessage(text: string, hasMedia: boolean): Foreman
 
     // Project-specific crew status: "status on Downtown", "how's Downtown", "who's on Westside"
     const projectStatus = raw.match(
-        /^(?:status|crew|how(?:'s| is)(?: the crew on)?|who(?:'s| is) on)\s+(?:on\s+|at\s+|for\s+)?(?:the\s+)?([A-Za-z0-9À-ÿ'.-]+(?:\s+[A-Za-z0-9À-ÿ'.-]+)?)(?:\s+project|\s+job)?$/i,
+        /^(?:status|crew|how(?:'s| is)(?: the crew on)?|who(?:'s| is) on)\s+(?:on\s+|at\s+|for\s+)?(?:the\s+)?([A-Za-z0-9À-ÿ'.-]+(?:\s+[A-Za-z0-9À-ÿ'.-]+)?)(?:\s+project|\s+job)?[.!?]*$/i,
     );
     if (projectStatus) {
         const candidate = projectStatus[1].trim();

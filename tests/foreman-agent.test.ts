@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Sql } from 'postgres';
 import { FakeHarnessStorage } from './harness/fakes.js';
 import { classifyForemanMessage } from '../src/services/foremanAgent/classify.js';
+import { parseGoalCommand } from '../src/services/foremanAgent/goals.js';
 import { handleForemanTurn, maybeForwardWorkerRelay } from '../src/services/foremanAgent/handle.js';
 import { isEligibleForForemanQA, type ForemanQACompletionFn } from '../src/services/foremanAgent/qa.js';
 import { isQuietHours, zonedDayBounds } from '../src/services/foremanAgent/time.js';
@@ -507,5 +508,31 @@ describe('maybeForwardWorkerRelay', () => {
         });
         expect(reply).toBeNull();
     });
+});
 
+describe('parseGoalCommand (typed & spoken voice transcripts)', () => {
+    it('accepts both typed colons and spoken Whisper comma/space transcripts without catching questions or own hours', () => {
+        expect(parseGoalCommand('Today: finish electrical work at Westside')).toEqual({
+            kind: 'plan',
+            weekly: false,
+            objective: 'finish electrical work at Westside',
+        });
+        expect(parseGoalCommand('Today, finish electrical work at Westside.')).toEqual({
+            kind: 'plan',
+            weekly: false,
+            objective: 'finish electrical work at Westside',
+        });
+        expect(parseGoalCommand('This week finish Westside framing.')).toEqual({
+            kind: 'plan',
+            weekly: true,
+            objective: 'finish Westside framing',
+        });
+        expect(parseGoalCommand('Goal done 1.')).toEqual({ kind: 'done', id: '1' });
+        expect(parseGoalCommand('Cancel goal number 2.')).toEqual({ kind: 'cancel', id: '2' });
+
+        // Must NOT hijack questions or foreman's own work log
+        expect(parseGoalCommand('Today, who is missing hours?')).toBeNull();
+        expect(parseGoalCommand('Today 4 hours drywall')).toBeNull();
+        expect(parseGoalCommand('Today I worked 5 hours at Westside')).toBeNull();
+    });
 });

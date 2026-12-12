@@ -214,9 +214,19 @@ export async function getWorklogById(c: Context, sql: Sql) {
     }
 }
 
+const ALLOWED_STATUS_OVERRIDES: Record<string, string> = {
+    submitted: 'ACTIVE_TODAY',
+    pending_review: 'FLAGGED_REVIEW',
+    pending_processing: 'DRAFTING',
+    draft_hours_pending: 'PENDING_HOURS',
+    draft_project: 'PENDING_PROJECT',
+    open: 'DRAFTING',
+    rejected: 'SEALED',
+};
+
 /**
  * POST /api/worklog/:id/approve
- * Approve/complete a bucket
+ * Approve/complete a bucket (works for pending_processing, drafts, flagged, and open tickets)
  */
 export async function approveBucket(c: Context, sql: Sql) {
     try {
@@ -236,10 +246,11 @@ export async function approveBucket(c: Context, sql: Sql) {
             return c.json({ error: 'Forbidden' }, 403);
         }
 
-        // Update status to submitted and resolve flag
+        // Update status to submitted, align lifecycle_state, and resolve flag
         await sql`
             UPDATE buckets 
             SET status = 'submitted',
+                lifecycle_state = 'ACTIVE_TODAY',
                 is_flagged = false,
                 reviewed_by = ${user.id},
                 reviewed_at = NOW(),
@@ -249,12 +260,13 @@ export async function approveBucket(c: Context, sql: Sql) {
 
         console.log(`[Tickets] Bucket #${bucketId} approved by user ${user.id}`);
 
-        // Extract transaction asynchronously (don't wait for it)
-        import('../services/transactionService.js').then(({ extractTransactionFromBucket }) => {
-            extractTransactionFromBucket(sql, bucketId).catch((err) => {
-                console.error(`[Tickets] Failed to extract transaction for bucket #${bucketId}:`, err);
-            });
-        });
+        // Sync/extract transaction synchronously so timesheets & reports reflect immediately
+        try {
+            const { extractTransactionFromBucket } = await import('../services/transactionService.js');
+            await extractTransactionFromBucket(sql, bucketId);
+        } catch (err) {
+            console.error(`[Tickets] Failed to extract transaction for bucket #${bucketId}:`, err);
+        }
 
         return c.json({ success: true });
     } catch (error: any) {
@@ -265,14 +277,14 @@ export async function approveBucket(c: Context, sql: Sql) {
 
 /**
  * PUT /api/worklog/:id
- * Update a bucket's raw_text, project_id, and/or potential_change
+ * Update a bucket's raw_text, summary, project_id, hours, status, flags, and/or potential_change
  */
 export async function updateBucket(c: Context, sql: Sql) {
     try {
         const user: User = c.get('user');
         const bucketId = parseInt(c.req.param('id'));
         const body = await getRequestBody(c);
-        const { rawText, summary, projectId, potential_change, hours, is_flagged, flag_type, flag_reason } = body;
+        const { rawText, summary, projectId, potential_change, hours, status, is_flagged, flag_type, flag_reason } = body;
 
         // Get bucket
         const buckets = await sql`SELECT * FROM buckets WHERE id = ${bucketId}`;
@@ -285,6 +297,10 @@ export async function updateBucket(c: Context, sql: Sql) {
         // OM can only update their node's buckets
         if (user.role === 'OM' && bucket.node_id !== user.nodeId) {
             return c.json({ error: 'Forbidden' }, 403);
+        }
+
+        if (status !== undefined && !Object.prototype.hasOwnProperty.call(ALLOWED_STATUS_OVERRIDES, status)) {
+            return c.json({ error: `Invalid status "${status}"` }, 400);
         }
 
         // Build dynamic update based on what's provided
@@ -312,6 +328,22 @@ export async function updateBucket(c: Context, sql: Sql) {
             updates.push(`hours = $${paramIndex++}`);
             values.push(hours);
         }
+        if (status !== undefined) {
+            updates.push(`status = $${paramIndex++}`);
+            values.push(status);
+            updates.push(`lifecycle_state = $${paramIndex++}`);
+            values.push(ALLOWED_STATUS_OVERRIDES[status]);
+            if (status === 'submitted' && is_flagged === undefined) {
+                updates.push(`is_flagged = false`);
+                updates.push(`reviewed_by = $${paramIndex++}`);
+                values.push(user.id);
+                updates.push(`reviewed_at = NOW()`);
+            } else if (status === 'rejected') {
+                updates.push(`reviewed_by = $${paramIndex++}`);
+                values.push(user.id);
+                updates.push(`reviewed_at = NOW()`);
+            }
+        }
         if (is_flagged !== undefined) {
             updates.push(`is_flagged = $${paramIndex++}`);
             values.push(is_flagged);
@@ -331,7 +363,7 @@ export async function updateBucket(c: Context, sql: Sql) {
         }
 
         if (updates.length === 0) {
-            return c.json({ error: 'At least one field (rawText, projectId, potential_change, hours) is required' }, 400);
+            return c.json({ error: 'At least one field (rawText, summary, projectId, potential_change, hours, status) is required' }, 400);
         }
 
         updates.push('updated_at = NOW()');
@@ -339,6 +371,22 @@ export async function updateBucket(c: Context, sql: Sql) {
 
         const query = `UPDATE buckets SET ${updates.join(', ')} WHERE id = $${paramIndex}`;
         await sql.unsafe(query, values);
+
+        // Keep linked txns row in sync with manual overrides
+        const effectiveStatus = status ?? bucket.status;
+        if (effectiveStatus === 'rejected') {
+            await sql`DELETE FROM txns WHERE bucket_id = ${bucketId}`;
+        } else if (
+            effectiveStatus === 'submitted'
+            && (status === 'submitted' || hours !== undefined || projectId !== undefined || summary !== undefined || potential_change !== undefined)
+        ) {
+            try {
+                const { extractTransactionFromBucket } = await import('../services/transactionService.js');
+                await extractTransactionFromBucket(sql, bucketId);
+            } catch (err) {
+                console.warn(`[Tickets] Failed to sync transaction for bucket #${bucketId}:`, err);
+            }
+        }
 
         // If the project was changed on a ticket from today, refresh the worker's 3-hour MRU project cache.
         if (projectId !== undefined && projectId !== null && Number(projectId) !== Number(bucket.project_id) && bucket.member_id) {
@@ -420,13 +468,18 @@ export async function rejectBucket(c: Context, sql: Sql) {
             return c.json({ error: 'Forbidden' }, 403);
         }
 
-        // Update status to rejected
+        // Update status to rejected, seal lifecycle_state, and remove any linked txn
         await sql`
             UPDATE buckets 
             SET status = 'rejected',
+                lifecycle_state = 'SEALED',
+                is_flagged = false,
+                reviewed_by = ${user.id},
+                reviewed_at = NOW(),
                 updated_at = NOW()
             WHERE id = ${bucketId}
         `;
+        await sql`DELETE FROM txns WHERE bucket_id = ${bucketId}`;
 
         console.log(`[Tickets] Bucket #${bucketId} rejected by user ${user.id}`);
 

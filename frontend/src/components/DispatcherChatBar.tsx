@@ -98,9 +98,10 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
         companyIdOverride?: number | null,
         memberIdOverride?: number | null,
         signal?: AbortSignal,
+        silent = false,
     ) => {
         if (!user) return;
-        setLoading(true);
+        if (!silent) setLoading(true);
         try {
             const params = new URLSearchParams();
             const targetCompanyId = user.role === 'SU' ? (companyIdOverride ?? selectedCompanyId) : null;
@@ -133,9 +134,9 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
             setMessages(data.messages);
         } catch (err) {
             if (signal?.aborted) return;
-            toast.error(err instanceof Error ? err.message : 'Failed to load AI Dispatcher chat');
+            if (!silent) toast.error(err instanceof Error ? err.message : 'Failed to load AI Dispatcher chat');
         } finally {
-            if (!signal?.aborted) setLoading(false);
+            if (!signal?.aborted && !silent) setLoading(false);
         }
     }, [user, selectedCompanyId, selectedMemberId, toast]);
 
@@ -159,6 +160,17 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
         window.addEventListener('jentyx:foremen-updated', handleForemenUpdated);
         return () => window.removeEventListener('jentyx:foremen-updated', handleForemenUpdated);
     }, [open, user, selectedCompanyId, selectedMemberId, loadMessages]);
+
+    // Gently refresh open drawer every 10s so incoming WhatsApp worker replies appear live.
+    useEffect(() => {
+        if (!open || !user || sending) return;
+        const id = window.setInterval(() => {
+            if (document.visibilityState === 'visible') {
+                void loadMessages(selectedCompanyId, selectedMemberId, undefined, true);
+            }
+        }, 10_000);
+        return () => window.clearInterval(id);
+    }, [open, user, sending, selectedCompanyId, selectedMemberId, loadMessages]);
 
     useEffect(() => {
         if (!open) return;
@@ -333,7 +345,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                 ) : messages.length === 0 ? (
                     <div className="rounded-lg border border-dashed border-primary-300 bg-white p-4 text-xs text-slate-600 space-y-2">
                         <p className="font-semibold text-slate-800">Ready when you are</p>
-                        <p>
+                        <p className="font-sm italic line-height-2">
                             Ask for crew status, set project goals, reply to blockers, or ask a worker a question. Web chat stays in-app (no Twilio); only outbound crew pings go over WhatsApp/SMS.
                         </p>
                     </div>

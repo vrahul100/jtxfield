@@ -6,6 +6,7 @@ import {
     EXPECTATION_WINDOW_MS,
     UNDO_WINDOW_MS,
     bucketStatusFor,
+    canWorkerModifyHoursDirectly,
     isBurstContinuation,
     isEditable,
     isMediaAnnouncement,
@@ -70,6 +71,8 @@ export interface CrewUndoAction {
     previousHours: number | null;
     previousMediaRefs: string[];
     previousLifecycleState: LifecycleState;
+    previousRawText?: string;
+    previousSummary?: string;
     expiresAt: string;
 }
 
@@ -114,6 +117,11 @@ export interface CrewTicket {
     missingPhoto: boolean;
     blocker: BlockerSignal | null;
     readiness: ReadinessSignal | null;
+    reviewedAt?: string | null;
+    isFlagged?: boolean;
+    flagType?: string | null;
+    flagReason?: string | null;
+    status?: string | null;
     createdAt: string;
     updatedAt: string;
 }
@@ -386,6 +394,33 @@ function escapeRegExp(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+export function extractTicketDetailNote(text: string, projects: readonly CrewProjectInfo[] = []): string {
+    let working = normalizeNumberWords(text)
+        .replace(/\bticket\s*#?\s*(?:number|no\.?|num)?\s*\d+\b/gi, ' ')
+        .replace(/#\d+\b/g, ' ')
+        .replace(/^\s*(?:here\s+are\s+|more\s+|some\s+)?(?:details?|info|information|update|notes?|detalles?|informaci[oó]n|actualizaci[oó]n|nota)\s*(?:on|for|about|de|en|para|sobre)?\s*[:,.\-—]*\s*/i, ' ')
+        .replace(/\b(?:change|set|update|correct|edit|make\s+it|cambia|cambiar|pon|poner|actualiza|actualizar)\s+(?:hours?\s+|horas?\s+)?(?:to|a)\s+\d+(?:\.\d+)?(?:\s*(?:and\s+a\s+half|y\s+media|y\s+medio))?(?:\s*(?:hrs?|hours?|horas?|h)\b)?/gi, ' ')
+        .replace(/(?<![#\w.\d+-])\d+(?:\.\d+)?\s*(?:and\s+a\s+half|y\s+media|y\s+medio)?\s*(?:hrs?|hours?|horas?|h)\b/gi, ' ')
+        .replace(/\b(?:to|a)\s+\d+(?:\.\d+)?\s*$/i, ' ');
+
+    for (const project of projects) {
+        const names = [project.name, ...(project.aliases ?? [])].filter(Boolean);
+        for (const name of names) {
+            working = working.replace(new RegExp(`\\b${escapeRegExp(name)}\\b`, 'gi'), ' ');
+        }
+    }
+
+    working = working
+        .replace(/^[\s,.:;\-—]+|[\s,.:;\-—]+$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    if (!working || /^(?:on|for|about|to|at|in|en|de|a|para|sobre|please|por favor|actually|hours?|horas?)$/i.test(working)) {
+        return '';
+    }
+    return working;
+}
+
 export function extractWorkSummary(text: string, projects: readonly CrewProjectInfo[] = []): string {
     const trimmed = text.trim();
     if (!trimmed) return 'Site photo';
@@ -568,6 +603,8 @@ function asUndoAction(value: JsonValue): CrewUndoAction | null {
         previousLifecycleState: (typeof obj.previousLifecycleState === 'string'
             ? obj.previousLifecycleState
             : 'ACTIVE_TODAY') as LifecycleState,
+        ...(typeof obj.previousRawText === 'string' ? { previousRawText: obj.previousRawText } : {}),
+        ...(typeof obj.previousSummary === 'string' ? { previousSummary: obj.previousSummary } : {}),
         expiresAt: obj.expiresAt,
     };
 }
@@ -868,6 +905,11 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
             missingPhoto: Boolean(meta.missingPhoto),
             blocker: meta.blocker ?? null,
             readiness: meta.readiness ?? null,
+            reviewedAt: row.reviewed_at ? new Date(row.reviewed_at as string | Date).toISOString() : null,
+            isFlagged: Boolean(row.is_flagged),
+            flagType: (row.flag_type as string | null) ?? null,
+            flagReason: (row.flag_reason as string | null) ?? null,
+            status: (row.status as string | null) ?? null,
             createdAt: createdAtDate.toISOString(),
             updatedAt: updatedAtDate.toISOString(),
         };
@@ -1012,6 +1054,9 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
                 message_sids = ${JSON.stringify(ticket.messageSids)},
                 status = ${bucketStatusFor(ticket.lifecycleState)},
                 lifecycle_state = ${ticket.lifecycleState},
+                is_flagged = ${ticket.isFlagged !== undefined ? ticket.isFlagged : this.sql`is_flagged`},
+                flag_type = ${ticket.flagType !== undefined ? ticket.flagType : this.sql`flag_type`},
+                flag_reason = ${ticket.flagReason !== undefined ? ticket.flagReason : this.sql`flag_reason`},
                 extracted_data = ${metaJson},
                 updated_at = ${new Date(ticket.updatedAt)}
             WHERE id = ${ticket.id} AND node_id = ${ticket.nodeId}
@@ -1107,6 +1152,14 @@ export interface CrewTurnInput {
     now?: Date | string;
 }
 
+export interface ExplicitTicketUpdateInfo {
+    ticketId: number;
+    detailNote: string | null;
+    addedMediaCount: number;
+    hoursLockedNote: { requestedHours: number; currentHours: number | null } | null;
+    foremanSummary: string;
+}
+
 export interface CrewTurnResult {
     handled: boolean;
     duplicate?: boolean;
@@ -1116,6 +1169,7 @@ export interface CrewTurnResult {
     lifecycleState?: LifecycleState;
     verdict?: CrewPolicyVerdict;
     evidence?: EvidenceEvent | null;
+    explicitTicketUpdate?: ExplicitTicketUpdateInfo;
 }
 
 export interface CloseBurstInput {
@@ -1590,6 +1644,8 @@ export class CrewCoordinator {
             const restoredToNoHours = undo.previousHours === null && !ticket.isProgressOnly;
             ticket.hours = undo.previousHours;
             ticket.mediaRefs = [...undo.previousMediaRefs];
+            if (typeof undo.previousRawText === 'string') ticket.rawText = undo.previousRawText;
+            if (typeof undo.previousSummary === 'string') ticket.summary = undo.previousSummary;
             ticket.lifecycleState = restoredToNoHours ? 'PENDING_HOURS' : (undo.previousLifecycleState || 'ACTIVE_TODAY');
             ticket.revision += 1;
             ticket.updatedAt = nowIso;
@@ -1737,7 +1793,8 @@ export class CrewCoordinator {
                 });
             }
 
-            if (!isEditable(ticket.lifecycleState)) {
+            const isRejected = ticket.status === 'rejected' || ticket.status === 'cancelled';
+            if (isRejected) {
                 const sealedMsg = formatSealedDenial(lang, ticket.id);
                 return finish({
                     handled: true,
@@ -1750,20 +1807,58 @@ export class CrewCoordinator {
             const mentionedProject = matchProjectInText(text, projects);
             const blocker = extractBlockerSignal(text);
             const readiness = extractReadinessSignal(text);
+            const detailNote = extractTicketDetailNote(text, projects);
+            const hoursAllowed = canWorkerModifyHoursDirectly(ticket, localDate);
+            const wantsHoursChange = statedHours !== null && statedHours !== ticket.hours;
+
+            // Sealed ticket with NO hours note, NO detail text, and NO media -> refuse as sealed
+            if (!isEditable(ticket.lifecycleState) && !wantsHoursChange && !detailNote && mediaRefs.length === 0) {
+                const sealedMsg = formatSealedDenial(lang, ticket.id);
+                return finish({
+                    handled: true,
+                    verdict: { decision: 'DENY', reasonCode: 'ticket_sealed', userMessage: sealedMsg },
+                    reply: sealedMsg,
+                });
+            }
 
             const previousHours = ticket.hours;
             const previousMediaRefs = [...ticket.mediaRefs];
             const previousLifecycleState = ticket.lifecycleState;
+            const previousRawText = ticket.rawText;
+            const previousSummary = ticket.summary;
+
+            let hoursLockedNote: { requestedHours: number; currentHours: number | null } | null = null;
 
             if (mediaRefs.length > 0) {
                 ticket.mediaRefs = Array.from(new Set([...ticket.mediaRefs, ...mediaRefs]));
                 ticket.missingPhoto = false;
             }
-            if (statedHours !== null) {
-                ticket.hours = statedHours;
-                ticket.isProgressOnly = false;
+            if (detailNote) {
+                ticket.rawText = [ticket.rawText, detailNote].filter(Boolean).join('\n');
+                const genericCurrent = !ticket.summary
+                    || /^(?:work|site photo|field photo|field work|photo|work update)$/i.test(ticket.summary.trim());
+                if (genericCurrent) {
+                    ticket.summary = detailNote.charAt(0).toUpperCase() + detailNote.slice(1);
+                } else if (!ticket.summary.toLowerCase().includes(detailNote.toLowerCase())) {
+                    ticket.summary = `${ticket.summary} — ${detailNote}`;
+                }
             }
-            if (mentionedProject) {
+            if (statedHours !== null) {
+                if (hoursAllowed) {
+                    ticket.hours = statedHours;
+                    ticket.isProgressOnly = false;
+                } else if (wantsHoursChange) {
+                    hoursLockedNote = { requestedHours: statedHours, currentHours: ticket.hours };
+                    const currentLabel = ticket.hours !== null ? `${formatHours(ticket.hours)}h` : 'unset';
+                    const requestedLabel = `${formatHours(statedHours)}h`;
+                    const noteLine = `[Hours note from ${actor.name}: requested ${requestedLabel} (current: ${currentLabel}) — foreman/manager override required]`;
+                    ticket.rawText = [ticket.rawText, noteLine].filter(Boolean).join('\n');
+                    ticket.isFlagged = true;
+                    ticket.flagType = 'hours_adjustment_note';
+                    ticket.flagReason = `${actor.name} requested ${requestedLabel} (locked at ${currentLabel}). Review and override hours in Edit if approved.`;
+                }
+            }
+            if (mentionedProject && isEditable(ticket.lifecycleState)) {
                 ticket.scopeRef = mentionedProject.scopeRef;
                 ticket.projectName = mentionedProject.name;
                 await this.domain.updateMemberProjectCache(nodeId, actor.id, mentionedProject.scopeRef, nowIso);
@@ -1774,6 +1869,49 @@ export class CrewCoordinator {
                 ticket.messageSids.push(turn.messageSid);
             }
 
+            const buildForemanSummary = (): string => {
+                const parts: string[] = [];
+                if (detailNote) parts.push(`"${detailNote}"`);
+                if (mediaRefs.length > 0) parts.push(`+${mediaRefs.length} ${mediaRefs.length === 1 ? 'photo' : 'photos'}`);
+                if (hoursLockedNote) {
+                    const cur = hoursLockedNote.currentHours !== null ? `${formatHours(hoursLockedNote.currentHours)}h` : 'unset';
+                    parts.push(`requested ${formatHours(hoursLockedNote.requestedHours)}h (locked at ${cur} — override in Work logs)`);
+                } else if (statedHours !== null && hoursAllowed) {
+                    parts.push(`${formatHours(statedHours)}h`);
+                }
+                if (mentionedProject) parts.push(`moved to ${mentionedProject.name}`);
+                return `updated #${ticket.id}${parts.length > 0 ? `: ${parts.join(' · ')}` : ''}`;
+            };
+            const explicitUpdateInfo: ExplicitTicketUpdateInfo = {
+                ticketId: ticket.id,
+                detailNote: detailNote || null,
+                addedMediaCount: mediaRefs.length,
+                hoursLockedNote,
+                foremanSummary: buildForemanSummary(),
+            };
+
+            // If ticket was SEALED, save the attached note/photo without changing lifecycleState or hours.
+            if (!isEditable(ticket.lifecycleState)) {
+                ticket.updatedAt = nowIso;
+                await this.domain.saveTicket(ticket);
+                const reply = hoursLockedNote
+                    ? (lang === 'es'
+                        ? `Las horas del ticket #${ticket.id} están bloqueadas (${ticket.hours !== null ? `${formatHours(ticket.hours)}h` : 'sin horas'}). Agregué tu nota pidiendo ${formatHours(hoursLockedNote.requestedHours)}h para que el capataz la revise.`
+                        : `Hours on ticket #${ticket.id} are locked (${ticket.hours !== null ? `${formatHours(ticket.hours)}h` : 'unset'}). Attached your note requesting ${formatHours(hoursLockedNote.requestedHours)}h for your foreman to review and override.`)
+                    : (lang === 'es'
+                        ? `Agregué tus detalles al ticket #${ticket.id}.`
+                        : `Attached your details to ticket #${ticket.id}.`);
+                return finish({
+                    handled: true,
+                    reply,
+                    ticketId: ticket.id,
+                    revision: ticket.revision,
+                    lifecycleState: ticket.lifecycleState,
+                    verdict: { decision: 'ALLOW_FREEFORM' },
+                    explicitTicketUpdate: explicitUpdateInfo,
+                });
+            }
+
             const wf = resolveWorkflow(this.config, 'work_log', ticket.workflow);
             const requiresPhoto = wf.template === 'work_log' && wf.additional_required_fields.includes('photo');
             ticket.missingPhoto = !ticket.isProgressOnly && requiresPhoto && ticket.mediaRefs.length === 0;
@@ -1782,11 +1920,16 @@ export class CrewCoordinator {
                 && (ticket.isProgressOnly || (ticket.hours !== null && !ticket.missingPhoto));
 
             if (readyToCommit) {
-                ticket.lifecycleState = 'ACTIVE_TODAY';
+                const keepFlaggedState = ticket.lifecycleState === 'FLAGGED_REVIEW';
+                if (!keepFlaggedState) {
+                    ticket.lifecycleState = 'ACTIVE_TODAY';
+                }
                 ticket.revision += 1;
                 ticket.updatedAt = nowIso;
                 await this.domain.saveTicket(ticket);
-                await this.domain.syncTimesheetForTicket(ticket);
+                if (!keepFlaggedState) {
+                    await this.domain.syncTimesheetForTicket(ticket);
+                }
 
                 const undoAction: CrewUndoAction = {
                     ticketId: ticket.id,
@@ -1795,6 +1938,8 @@ export class CrewCoordinator {
                     previousHours,
                     previousMediaRefs,
                     previousLifecycleState,
+                    previousRawText,
+                    previousSummary,
                     expiresAt: new Date(now.getTime() + UNDO_WINDOW_MS).toISOString(),
                 };
                 await this.commitSession(sessionHolder, (s) => {
@@ -1809,15 +1954,39 @@ export class CrewCoordinator {
                 const evidence = this.buildEvidenceEvent(ticket, source, actor.id, nowIso, correlationKey);
                 await this.storage.appendEvidence(evidence);
 
-                const reply = mediaRefs.length > 0 && statedHours === null
-                    ? (lang === 'es'
+                let reply: string;
+                if (hoursLockedNote) {
+                    const cur = hoursLockedNote.currentHours !== null ? `${formatHours(hoursLockedNote.currentHours)}h` : 'unset';
+                    const req = `${formatHours(hoursLockedNote.requestedHours)}h`;
+                    const extra = mediaRefs.length > 0 && detailNote
+                        ? (lang === 'es' ? ' (y guardé tu foto y detalles)' : ' (and saved your photo & details)')
+                        : mediaRefs.length > 0
+                            ? (lang === 'es' ? ' (y guardé tu foto)' : ' (and saved your photo)')
+                            : detailNote
+                                ? (lang === 'es' ? ' (y guardé tus detalles)' : ' (and saved your details)')
+                                : '';
+                    reply = lang === 'es'
+                        ? `Las horas del ticket #${ticket.id} están bloqueadas en ${cur}. Agregué una nota pidiendo ${req}${extra} para que el capataz la revise y ajuste.`
+                        : `Hours on ticket #${ticket.id} are locked at ${cur}. Attached a note requesting ${req}${extra} for your foreman to review and override.`;
+                } else if (mediaRefs.length > 0 && detailNote && statedHours === null) {
+                    reply = lang === 'es'
+                        ? `Agregué tu foto y detalles al ticket #${ticket.id}. Responde UNDO para revertir.`
+                        : `Added your photo and details to ticket #${ticket.id}. Reply UNDO to revert.`;
+                } else if (mediaRefs.length > 0 && statedHours === null) {
+                    reply = lang === 'es'
                         ? `Foto agregada al ticket #${ticket.id}. Responde UNDO para quitarla.`
-                        : `Added the photo to ticket #${ticket.id}. Reply UNDO to take it off.`)
-                    : (mentionedProject && statedHours === null && mediaRefs.length === 0
-                        ? (lang === 'es'
-                            ? `Moví el ticket #${ticket.id} a ${ticket.projectName}.`
-                            : `Moved ticket #${ticket.id} to ${ticket.projectName}.`)
-                        : formatCommittedWorkReply(lang, ticket));
+                        : `Added the photo to ticket #${ticket.id}. Reply UNDO to take it off.`;
+                } else if (detailNote && statedHours === null && !mentionedProject) {
+                    reply = lang === 'es'
+                        ? `Detalles agregados al ticket #${ticket.id}. Responde UNDO para revertir.`
+                        : `Added details to ticket #${ticket.id}. Reply UNDO to revert.`;
+                } else if (mentionedProject && statedHours === null && mediaRefs.length === 0) {
+                    reply = lang === 'es'
+                        ? `Moví el ticket #${ticket.id} a ${ticket.projectName}.`
+                        : `Moved ticket #${ticket.id} to ${ticket.projectName}.`;
+                } else {
+                    reply = formatCommittedWorkReply(lang, ticket);
+                }
 
                 return finish({
                     handled: true,
@@ -1827,6 +1996,7 @@ export class CrewCoordinator {
                     lifecycleState: ticket.lifecycleState,
                     verdict: { decision: 'ALLOW_FREEFORM' },
                     evidence,
+                    explicitTicketUpdate: explicitUpdateInfo,
                 });
             }
 
@@ -1846,6 +2016,7 @@ export class CrewCoordinator {
                 revision: ticket.revision,
                 lifecycleState: ticket.lifecycleState,
                 verdict: { decision: 'ALLOW_FREEFORM' },
+                explicitTicketUpdate: explicitUpdateInfo,
             });
         }
 
@@ -2549,6 +2720,10 @@ export class CrewCoordinator {
             || audioRefs.length > 0
             || progressOnly;
         if (!hasConcreteWorkSignal && turn.workLogVerified !== true) {
+            if (!replyToProviderId && mediaRefs.length === 0 && audioRefs.length === 0) {
+                const relay = await turn.tryBareRelayReply?.();
+                if (relay) return relay;
+            }
             return finish({
                 handled: true,
                 verdict: { decision: 'ALLOW_FREEFORM' },
@@ -2780,7 +2955,12 @@ export interface CrewWebhookTurn {
     messageSid?: string | null;
     replyToProviderId?: string;
     correlationKey?: string;
-    tryRelayReply?: (sql: TransactionSql, receipt: InboundReceipt) => Promise<{ reply: string; effectKey: string } | null>;
+    tryRelayReply?: (sql: TransactionSql, receipt: InboundReceipt) => Promise<{ reply: string; effectKey: string; foremanName?: string } | null>;
+    onTicketUpdated?: (
+        sql: TransactionSql,
+        receipt: InboundReceipt,
+        info: ExplicitTicketUpdateInfo,
+    ) => Promise<{ reply: string; effectKey: string; foremanName?: string } | null>;
     workLogVerified?: boolean;
     config?: ConstructionConfig;
     now?: Date;
@@ -2927,7 +3107,10 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
             });
             return { handled: true, reply };
         };
-        if (effectiveReceipt.replyToProviderId) {
+        // Pure quote-replies (without an explicit #ticket update) forward straight to the foreman.
+        // If the worker referenced a #ticket (e.g. "details on #2, added rebars" + photo), let
+        // processTurn apply the ticket update first and then forward the update to the foreman below.
+        if (effectiveReceipt.replyToProviderId && ticketIdFromText(effectiveReceipt.text) === null) {
             const relay = await finishRelayReply();
             if (relay) {
                 capturedResult = relay;
@@ -2967,6 +3150,19 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
             now: new Date(effectiveReceipt.receivedAt),
             tryBareRelayReply: input.tryRelayReply ? finishRelayReply : undefined,
         });
+        if (capturedResult.handled && capturedResult.explicitTicketUpdate && input.onTicketUpdated) {
+            const forwarded = await input.onTicketUpdated(tx, effectiveReceipt, capturedResult.explicitTicketUpdate);
+            if (forwarded) {
+                const boss = forwarded.foremanName || (actor.language === 'es' ? 'tu capataz' : 'your foreman');
+                const suffix = actor.language === 'es'
+                    ? ` También le avisé a ${boss}.`
+                    : ` Also let ${boss} know.`;
+                capturedResult = {
+                    ...capturedResult,
+                    reply: capturedResult.reply ? `${capturedResult.reply}${suffix}` : forwarded.reply,
+                };
+            }
+        }
         if (capturedResult.ticketId && input.transcripts && input.transcripts.length > 0) {
             const [bucketRow] = await tx<{ transcripts: string | null }[]>`
                 SELECT transcripts FROM buckets WHERE id = ${capturedResult.ticketId} AND node_id = ${nodeId}

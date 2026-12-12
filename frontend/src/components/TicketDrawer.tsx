@@ -145,6 +145,10 @@ export function TicketDrawer({
             case 'submitted':
                 return 'bg-emerald-100 text-emerald-900 font-bold border-emerald-200';
             case 'pending_review':
+            case 'pending_processing':
+            case 'processing':
+            case 'draft_hours_pending':
+            case 'draft_project':
                 return 'bg-accent-100 text-accent-950 font-bold border-accent-300';
             case 'rejected':
                 return 'bg-rose-600 text-white font-bold border-rose-700 shadow-2xs';
@@ -190,7 +194,8 @@ export function TicketDrawer({
         setLightboxOpen(true);
     };
 
-    const showReviewActions = ['pending_review', 'processing', 'open', 'flagged'].includes(bucket.status);
+    const isStuckOrDraft = ['pending_processing', 'processing', 'draft_hours_pending', 'draft_project'].includes(bucket.status);
+    const showReviewActions = ['pending_review', 'pending_processing', 'processing', 'draft_hours_pending', 'draft_project', 'open', 'flagged'].includes(bucket.status);
     const integrity = getTimeIntegrity();
     const rate = bucket.worker_rate || bucket.node_rate || 85;
     const hours = bucket.hours || 0;
@@ -210,7 +215,7 @@ export function TicketDrawer({
                                 {formatTicketCode(bucket.node_name, bucket.id)}
                             </span>
                             <span className={`px-2.5 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide border ${getStatusColor(bucket.status)}`}>
-                                {bucket.status?.replace('_', ' ')}
+                                {bucket.status?.replace(/_/g, ' ')}
                             </span>
                             {bucket.potential_change && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-extrabold bg-accent-100 text-accent-950 border border-accent-300">
@@ -237,10 +242,10 @@ export function TicketDrawer({
                                     <button
                                         onClick={onSubmit}
                                         className="inline-flex items-center gap-1 px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-bold shadow-xs transition-colors cursor-pointer"
-                                        title="Approve & Submit Transaction"
+                                        title="Approve & Submit Ticket"
                                     >
                                         <Check className="w-3.5 h-3.5 stroke-[3]" />
-                                        Submit CO
+                                        Approve & Submit
                                     </button>
                                     <button
                                         onClick={onReject}
@@ -317,6 +322,42 @@ export function TicketDrawer({
                 {/* 3. Drawer Scrollable Body */}
                 <div className="flex-1 min-h-0 overflow-y-auto p-3.5 bg-white space-y-3.5">
 
+                    {/* Manual Override Banner for Pending Processing / Draft Tickets */}
+                    {isStuckOrDraft && !bucket.is_flagged && (
+                        <div className="p-3 bg-slate-50 border border-slate-300 rounded-xl space-y-2">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <div>
+                                    <span className="text-xs font-black uppercase tracking-wider text-slate-900 block">
+                                        {bucket.status.replace(/_/g, ' ')} — Manual Override Available
+                                    </span>
+                                    <p className="text-xs text-slate-600 mt-0.5">
+                                        Waiting on worker follow-up or processing. You can set hours/project/summary or override status now.
+                                    </p>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                    <button
+                                        onClick={onEdit}
+                                        className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded text-xs font-bold cursor-pointer"
+                                    >
+                                        Edit / Override
+                                    </button>
+                                    <button
+                                        onClick={onSubmit}
+                                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold cursor-pointer"
+                                    >
+                                        Approve & Submit
+                                    </button>
+                                    <button
+                                        onClick={onReject}
+                                        className="px-2.5 py-1 bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 rounded text-xs font-bold cursor-pointer"
+                                    >
+                                        Reject
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     {/* Inconsistency & Flagged Alert Card (Only while actively flagged) */}
                     {bucket.is_flagged && (
                         <div className="p-3.5 bg-amber-50/90 border-2 border-amber-300 rounded-xl shadow-xs space-y-2.5 animate-in fade-in slide-in-from-top-1 duration-150">
@@ -330,7 +371,7 @@ export function TicketDrawer({
                                             Inconsistency Flagged
                                         </span>
                                         <span className="inline-block px-2 py-0.2 rounded text-[10px] font-bold uppercase bg-amber-200/70 text-amber-900 border border-amber-300 mt-0.5">
-                                            {bucket.flag_type ? bucket.flag_type.replace('_', ' ') : 'Review Required'}
+                                            {bucket.flag_type ? bucket.flag_type.replace(/_/g, ' ') : 'Review Required'}
                                         </span>
                                     </div>
                                 </div>
