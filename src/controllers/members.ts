@@ -77,18 +77,36 @@ export async function getMembers(c: Context, sql: Sql) {
                 n.name as node_name,
                 n.default_hourly_rate as base_rate,
                 COALESCE(rc.hourly_rate, n.default_hourly_rate, 85.00)::numeric as effective_rate,
-                rc.position_name as matched_rate_role
+                rc.position_name as matched_rate_role,
+                fm.full_name as foreman_name
             FROM members m
             LEFT JOIN nodes n ON COALESCE(m.company_id, m.pending_node_id) = n.id
             LEFT JOIN rate_cards rc ON rc.company_id = COALESCE(m.company_id, m.pending_node_id) 
                 AND LOWER(rc.position_name) = LOWER(COALESCE(m.role, 'General Labor'))
+            LEFT JOIN members fm ON m.foreman_member_id = fm.id
             ${whereClause}
             ORDER BY m.created_at DESC
             LIMIT ${limit} OFFSET ${offset}
         `);
 
+        // Also return all non-inactive foremen in scope so assignment dropdowns are complete across pagination
+        const foremanScope = user.role === 'OM'
+            ? `AND COALESCE(company_id, pending_node_id) = ${user.nodeId}`
+            : nodeId
+                ? `AND COALESCE(company_id, pending_node_id) = ${parseInt(nodeId)}`
+                : '';
+        const foremen = await sql.unsafe(`
+            SELECT id, full_name, COALESCE(company_id, pending_node_id) as company_id, status
+            FROM members
+            WHERE member_kind = 'foreman'
+              AND status != 'inactive'
+              ${foremanScope}
+            ORDER BY full_name ASC NULLS LAST, id ASC
+        `);
+
         return c.json({
             members,
+            foremen,
             total,
             page,
             limit,
@@ -211,19 +229,35 @@ export async function inviteMember(c: Context, sql: Sql) {
         const fullName = typeof name === 'string' ? name.trim() || null : null;
         const role = typeof body.role === 'string' ? body.role.trim() || null : null;
         const language = body.language === 'es' || body.language === 'en' ? body.language : null;
+        const memberKind = body.memberKind === 'foreman' ? 'foreman' : 'worker';
+        const rawForemanId = body.foremanMemberId != null && body.foremanMemberId !== ''
+            ? Number(body.foremanMemberId)
+            : null;
+        const foremanMemberId = memberKind === 'worker' && rawForemanId && Number.isSafeInteger(rawForemanId) && rawForemanId > 0
+            ? rawForemanId
+            : null;
         const [workspace] = await sql`SELECT name FROM nodes WHERE id = ${targetNodeId}`;
         if (!workspace) return c.json({ error: 'Workspace unavailable' }, 404);
 
         const [member] = await sql`
-            INSERT INTO members (phone_number, full_name, role, language_preference, pending_node_id, invited_by, status, domain)
-            VALUES (${phone}, ${fullName}, COALESCE(${role}, 'General Labor'), COALESCE(${language}, 'en'),
-                ${targetNodeId}, ${user.id}, 'pending', 'construction')
+            INSERT INTO members (
+                phone_number, full_name, role, language_preference,
+                pending_node_id, invited_by, status, domain,
+                member_kind, foreman_member_id
+            )
+            VALUES (
+                ${phone}, ${fullName}, COALESCE(${role}, 'General Labor'), COALESCE(${language}, 'en'),
+                ${targetNodeId}, ${user.id}, 'pending', 'construction',
+                ${memberKind}, ${foremanMemberId}
+            )
             ON CONFLICT (phone_number) DO UPDATE
             SET full_name = COALESCE(EXCLUDED.full_name, members.full_name),
                 role = COALESCE(${role}, members.role),
                 language_preference = COALESCE(${language}, members.language_preference, 'en'),
                 pending_node_id = EXCLUDED.pending_node_id,
                 invited_by = EXCLUDED.invited_by,
+                member_kind = EXCLUDED.member_kind,
+                foreman_member_id = EXCLUDED.foreman_member_id,
                 status = 'pending'
             WHERE members.status IS DISTINCT FROM 'active'
                 AND COALESCE(members.pending_node_id, members.company_id, EXCLUDED.pending_node_id) = EXCLUDED.pending_node_id
@@ -290,20 +324,29 @@ export async function updateMember(c: Context, sql: Sql) {
         if (setKind) {
             await sql`
                 UPDATE members
-                SET member_kind = ${body.memberKind}
+                SET member_kind = ${body.memberKind},
+                    foreman_member_id = CASE WHEN ${body.memberKind} = 'foreman' THEN NULL ELSE foreman_member_id END
                 WHERE id = ${memberId}
-                ${user.role === 'OM' ? sql`AND company_id = ${user.nodeId}` : sql``}
+                ${user.role === 'OM' ? sql`AND COALESCE(company_id, pending_node_id) = ${user.nodeId}` : sql``}
             `;
         }
-        if (setForeman) {
+        if (setForeman && body.memberKind !== 'foreman') {
             const foremanMemberId = body.foremanMemberId == null || body.foremanMemberId === ''
                 ? null
                 : Number(body.foremanMemberId);
+            if (foremanMemberId !== null) {
+                if (!Number.isSafeInteger(foremanMemberId) || foremanMemberId < 1) {
+                    return c.json({ error: 'Invalid foreman selection' }, 400);
+                }
+                if (foremanMemberId === memberId) {
+                    return c.json({ error: 'A member cannot be assigned as their own foreman' }, 400);
+                }
+            }
             await sql`
                 UPDATE members
                 SET foreman_member_id = ${foremanMemberId}
                 WHERE id = ${memberId}
-                ${user.role === 'OM' ? sql`AND company_id = ${user.nodeId}` : sql``}
+                ${user.role === 'OM' ? sql`AND COALESCE(company_id, pending_node_id) = ${user.nodeId}` : sql``}
             `;
         }
         if (setKind || setForeman) {

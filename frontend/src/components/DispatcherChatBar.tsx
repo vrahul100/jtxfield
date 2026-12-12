@@ -150,6 +150,17 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
     }, [open, user, company?.id, selectedCompanyId, selectedMemberId, loadMessages]);
 
     useEffect(() => {
+        const handleForemenUpdated = () => {
+            loadedKeyRef.current = null;
+            if (open && user) {
+                void loadMessages(selectedCompanyId, selectedMemberId);
+            }
+        };
+        window.addEventListener('jentyx:foremen-updated', handleForemenUpdated);
+        return () => window.removeEventListener('jentyx:foremen-updated', handleForemenUpdated);
+    }, [open, user, selectedCompanyId, selectedMemberId, loadMessages]);
+
+    useEffect(() => {
         if (!open) return;
         bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, [open, messages.length]);

@@ -1058,4 +1058,118 @@ Approvals → Payroll/Billing):
 | 2    | Property Management / Commercial Maintenance & Landscaping (HOA, multifamily, commercial facilities) | One supervisor runs roving bilingual crews across 15–40 properties/week; work-order hours per property, proof-of-completion photos, owner approvals on extra repairs. | Highest recurring predictability: year-round multi-property contracts (no boom/bust project gaps).                                                 |
 | 3    | Solar / Roofing / HVAC / EV Field Installers                                                         | Site lead + install crew, inspection-readiness milestones (already built!), permit/material blockers, install proof photos, hours per address.                        | High ticket value and near-identical milestone/inspection vocabulary to Construction.                                                              |
 
-## Tools
+## 12. Tools Catalog
+
+Every capability in the coordination harness follows the unified `ToolRiskTier` contract (`read`, `effect_auto`, `effect_undoable`, `effect_confirm`) and flows through authorization, scope validation, and the Policy Gate. Outbound messages never bypass the durable outbox.
+
+### 12.1 System 2 — Foreman AI Dispatcher Function Tools (`src/services/foremanAgent/qa.ts`)
+
+Invoked by the narrow System 2 assistant (`GENERAL_MODEL=openai/gpt-oss-20b`, max 3 tool-call rounds, 8s timeout) when a foreman asks a freeform question or uses natural phrasing that falls through deterministic System 0 rules.
+
+| Tool Name | Risk Tier | Allowed Roles | Parameters | Purpose & Policy Constraints |
+| :--- | :--- | :--- | :--- | :--- |
+| `list_crew` | `read` | `foreman` | `{}` | Lists active crew members assigned to this foreman (or unassigned in the company): name, language, today's logged hours, and projects. |
+| `get_crew_status` | `read` | `foreman` | `{ project_name?, worker_name? }` | Returns today's crew hours, ticket counts, projects, and missing-hours drafts (`PENDING_HOURS`). Optional project/worker substring filters. |
+| `list_projects` | `read` | `foreman` | `{}` | Lists active non-inbox projects for the foreman's company. |
+| `get_goals` | `read` | `foreman` | `{}` | Reads active daily/weekly `coordination_goals` and progress across the foreman's supervised projects. |
+| `get_recent_tickets` | `read` | `foreman` | `{ project_name?, worker_name? }` | Lists today's work-log tickets (`buckets`) with summary, hours, project, worker, and lifecycle status. |
+| `relay_to_worker` | `effect_auto` | `foreman` | `{ worker_name, question }` | Sends a policy-gated message, question, or ticket-update instruction (e.g., *"add more details to #12"*) to one crew member via the durable outbox. Enforces quiet hours, 1-relay/shift cap, snooze, 24h WhatsApp window, and auto-translation. |
+| `relay_to_project_crew` | `effect_auto` | `foreman` | `{ project_name, question }` | Fans out a policy-gated message/question to crew on a named project, or pass `project_name: "all"` to broadcast to the entire active crew. |
+| `create_goal` | `effect_auto` | `foreman` | `{ timeframe: "today" \| "this_week", objective }` | Creates a tracked `coordination_goals` record through the policy-gated goal planner (`goalTurn`). Produces zero unsolicited crew messages. |
+| `handoff_to_work_log` | `read` | `foreman` | `{ reason? }` | Signals that the foreman is logging their **own** field work rather than asking a question or dispatching crew, handing the turn back to the crew work-log pipeline. |
+
+---
+
+### 12.2 System 0 — Deterministic Coordinator Commands (Zero-LLM)
+
+Matched before any model call with zero AI token cost (`src/services/foremanAgent/classify.ts`, `goals.ts`, `crewOnboarding.ts`, `handle.ts`).
+
+| Command / Tool | Risk Tier | Allowed Roles | Trigger Examples (EN / ES) | Behavior |
+| :--- | :--- | :--- | :--- | :--- |
+| `crew_status` | `read` | `foreman` | `"status"`, `"who's missing hours"`, `"how's Westside"`, `"quién falta"` | Formats today's crew hours, active projects, and missing-hours drafts from Postgres. |
+| `end_of_day` | `read` | `foreman` | `"wrap up"`, `"eod"`, `"cierre"` | Renders end-of-day crew summary with explicit disclaimer that payroll is not locked until seal. |
+| `ask_worker` | `effect_auto` | `foreman` | `"ask Carlos ..."`, `"tell rv to update #12"`, `"@rv ..."`, `"rv: ..."`, `"let Carlos know ..."` | Creates a `coordination_jobs` (`relay_one`) + `coordination_deliveries` + `OutboundIntent` through the Policy Gate and auto-translator. |
+| `collect_project_status` | `effect_auto` | `foreman` | `"ask the Westside crew ..."`, `"let the team know ..."`, `"tell everyone ..."` | Creates a `fan_out` job targeting workers on the named project or the full active company crew (`projectName = 'all'`). |
+| `plan_goal` | `effect_auto` | `foreman` | `"Today: finish east wall"`, `"This week: Westside ready Thu"`, `"Hoy: ..."`, `"Esta semana: ..."` | Creates/reconciles a scoped `coordination_goals` entry with local deadline & checkpoint; silent to crew. |
+| `view_goals` | `read` | `foreman` | `"goals"`, `"projects"`, `"where do things stand"`, `"mis metas"`, `"proyectos"` | Returns portfolio summary of active goals, blockers, and today's project hours. |
+| `complete_goal` | `effect_auto` | `foreman` | `"goal done #3"`, `"meta cumplida #3"` | Marks goal `#3` completed and cancels obsolete follow-ups. |
+| `cancel_goal` | `effect_auto` | `foreman` | `"cancel goal #3"`, `"cancelar meta #3"` | Marks goal `#3` cancelled and invalidates queued outreach. |
+| `onboard_crew_member` | `effect_auto` | `foreman` | `"Add Juan Perez +12025550123 to Westside"`, vCard attachment, `"Job: #2"` | Activates/assigns a worker to the foreman & active project (transactional `members` upsert + 30-min `foreman_contact_drafts` when project is omitted). |
+| `greeting` / `help` | `read` | `foreman` | `"hi"`, `"hola"`, `"help"`, `"ayuda"` | Returns localized greeting/planning prompt or concise command reference. |
+| `refuse_payroll_edit` | `DENY` | `foreman` | `"change Carlos's hours to 6"` | Hard-refuses editing another worker's hours from chat; directs the worker to text their own correction or OM to edit in the web app. |
+
+---
+
+### 12.3 System 0 — Deterministic Crew & Working-Foreman Tools (`src/harness/system0.ts`, `src/harness/crew.ts`)
+
+Available to every active crew member and to working foremen logging their own labor.
+
+| Command / Tool | Risk Tier | Allowed Roles | Trigger / Condition | Behavior |
+| :--- | :--- | :--- | :--- | :--- |
+| `single_scope_work_log` | `effect_auto` | `crew`, `foreman` | Text/media with explicit hours (`"4 hours drywall"`, `"3.5h framing"`) or progress/blocker update | Creates or updates own `buckets` ticket and syncs `txns` timesheet. Resolves project via explicit mention → single assigned project → **3-hour MRU project cache** (`project_confirmed_at`) → project picker prompt (`PENDING_PROJECT`). |
+| `photo_burst` | `effect_auto` | `crew`, `foreman` | Media arriving within 60–90s of an open `DRAFTING` bucket | Appends media directly to the active draft without creating duplicate tickets; burst close prompts for hours if still missing. |
+| `open_hours_draft` | `effect_auto` | `crew`, `foreman` | Bare/stated hours (`"3.5"`, `"4 hours"`) with one open `PENDING_HOURS` draft | Attaches hours to the open draft, transitions to `ACTIVE_TODAY`, and syncs timesheet. |
+| `explicit_ticket_edit` | `effect_undoable` | `crew`, `foreman` | `"#11 change to 4 hours"`, `"ticket 11 5h"` | Verifies ownership & editable state inside the write transaction, updates hours, and stores a short-lived `last_undoable_action` receipt. Refuses edits on another worker's ticket or sealed tickets. |
+| `explicit_ticket_media` | `effect_auto` | `crew`, `foreman` | Photo/audio referencing `#11` | Attaches media directly to owned editable ticket `#11` and queues async media copy/vision validation. |
+| `arm_media_expectation` | `effect_auto` | `crew`, `foreman` | `"sending a photo for #11"` | Arms a 3-minute `expectation` (`MEDIA`) in `actor_sessions.pending_turn` so the next photo binds directly to `#11`. |
+| `undo` | `effect_auto` | `crew`, `foreman` | `"UNDO"` / `"deshacer"` within undo window | Restores previous hours/state only if the ticket's post-edit revision still matches; consumes receipt. |
+| `confirm_yes` / `confirm_no` | `effect_confirm` | `crew`, `foreman` | `"YES"` / `"NO"` / `"SÍ"` on a single pending `effect_confirm` | Executes or cancels the bound action (e.g., dual-purpose hours logging after a quoted relay reply) after revalidating revision & ownership. |
+| `disambiguation_resolved` | `effect_auto` | `crew`, `foreman` | `"1"`, `"the second one"`, `"el primero"`, or project name on an active `disambiguation` / `PENDING_PROJECT` prompt | Resumes the preserved original text/media/hours against the selected candidate without making the worker repeat themselves. |
+| `quoted_delivery` | `effect_auto` | `crew`, `foreman` | WhatsApp quote-reply matching `coordination_deliveries.provider_message_id` | Marks delivery `ANSWERED`, translates reply if needed, forwards to coordinator, and optionally arms `effect_confirm` if hours were also stated. |
+| `snooze` | `effect_auto` | `crew`, `foreman` | `"busy"`, `"driving"`, `"stop"`, `"ocupado"`, `"manejando"` | Sets `actor_sessions.snooze_nudges_until = now + 8h` so automated nudges/relays pause cleanly. |
+| Deterministic Signal Extractors | `read` | internal | Every inbound crew turn | Zero-LLM parsers for EN/ES hours (`extractStatedHours`), blockers (`extractBlockerSignal` — reported & resolved), milestone readiness (`extractReadinessSignal`), and clean task summaries (`extractWorkSummary`). |
+
+---
+
+### 12.4 System 1 & Specialist AI Tools (Metered via `costTracker`)
+
+Only the 4 active Groq models plus OpenRouter Jev and Twilio channels are metered in `usage_events` (`src/services/costTracker.ts`).
+
+| Specialist Tool | Provider & Model (Env Var) | Implementation | Purpose & Guardrails |
+| :--- | :--- | :--- | :--- |
+| **Jev Ambiguity Router** | OpenRouter (`typesafe/jev-latest`, `OPENROUTER_API_KEY`) | `src/harness/jevOpenRouter.ts`, `src/harness/routing.ts` | Evaluates scoped candidate lists (`targetCandidate` choice + `attemptsForbiddenWrite`, `isCompoundIntent`, `needsStructuredExtraction`, `isWorkLogReport` nouls). 800ms timeout; falls back to targeted clarification on timeout/outage/abstention. Never invents targets outside the server-built candidate list. |
+| **Vision & Evidence Validator** | Groq (`VISION_MODEL=qwen/qwen3.6-27b`) | `src/harness/media.ts`, `src/services/fastIntakeService.ts` | Copies Twilio media to durable storage, extracts non-generic work summary when caption is blank/generic, and cross-checks photo vs. worker text. Flags discrepancies (`is_flagged = true`, `flag_type = 'media_mismatch'`) for manager review without altering worker-stated hours or falsely marking Change Orders. |
+| **Voice Note Transcription** | Groq (`WHISPER_MODEL=whisper-large-v3`) | `src/services/transcribe.ts` | Downloads Twilio audio with Basic auth and transcribes via Whisper (`verbose_json` for exact duration metering), feeding the transcript into the standard text routing path. |
+| **Edge Auto-Translation** | Groq (`GENERAL_MODEL=openai/gpt-oss-20b`) | `src/harness/translate.ts` | `translateOutbound` & `translateInboundReply` — runs only when `sourceLang !== targetLang`, preserves `#ticket` IDs and proper nouns, attaches original quote on inbound relays, and degrades gracefully to original text on timeout. |
+| **Text-to-Speech (Reserved)** | Groq (`TTS_MODEL=canopylabs/orpheus-v1-english`) | `src/services/costTracker.ts` (`per_1m_chars`) | Registered in `provider_rates` for optional voice-reply workflows. |
+
+---
+
+### 12.5 Ambient Concierge Processes & Cron Tick Sweeps
+
+Registered per `DomainPack` (`src/harness/pack.ts`) and executed by `runHarnessTick` (`POST /api/internal/harness/tick`, protected by `CRON_SECRET`, `src/harness/tick.ts`).
+
+| Process / Sweep | Implementation | Trigger | Behavior |
+| :--- | :--- | :--- | :--- |
+| `daily_goals` | `src/harness/processes/construction.ts` | Live evidence (`onSignal`) & cron (`scrub`) | Silently re-evaluates affected `coordination_goals` (`collect_crew_hours`, `inspection_readiness`), completes satisfied goals, suppresses obsolete nudges, and reports overdue gaps. |
+| `timesheet_hygiene` | `src/harness/processes/construction.ts` | Cron (`16:30–18:00` local) | Consolidates all active labor tickets committed today per worker into **one** end-of-day verification receipt (`nudge_batched`, `$0` extra messages per ticket). |
+| `blocker_mediation` | `src/harness/processes/construction.ts` | Foreman reply (`onDecision`) | When a foreman replies with instructions while a supervised goal is `blocked`, automatically relays the authorization back to the blocked worker without requiring an explicit `"ask <name>"` command. |
+| **Drain Held Deliveries** | `src/harness/tick.ts`, `src/harness/delivery.ts` | Every tick | Claims due `HELD` intents atomically with lease, skips expired jobs, re-runs Policy Gate (quiet hours / 24h template check), and dispatches via channel adapter. |
+| **SLA & Job Expiry Sweep** | `src/harness/tick.ts` | Every tick | Fires idempotent SLA notifications (`silent \| notify_coordinator \| escalate`), marks expired deliveries `TIMED_OUT`, closes expired jobs, and routes 4h-unresolved `PENDING_PROJECT` tickets to Inbox. |
+| **Async Media Worker** | `src/harness/media.ts` (`processDueMediaJobsFromSql`) | Webhook async / tick | Claims leased `media_jobs` (max 3 attempts), copies media to Supabase Storage, runs Vision summary/mismatch check, and enriches `EvidenceEvent` without mutating hours. |
+| **Scheduled Prompts & Digests** | `src/harness/tick.ts`, `src/harness/concierge.ts` | Node local time (`nodes.timezone`) | Morning planning prompt (`08:00`), missing-hours check (`09:30`), afternoon foreman portfolio digest (`16:00`, aggregating `ConciergeProcess.summarizeForDigest`), and crew daily receipt (`16:30`). |
+
+---
+
+### 12.6 Surface, Admin & Observability Endpoints (`src/app.ts`)
+
+| Endpoint Group | Auth Scope | Purpose |
+| :--- | :--- | :--- |
+| `POST /twhook`, `POST /api/twilio/status` | Twilio webhook | Inbound WhatsApp/SMS webhook intake and delivery status/cost callback reconciliation. |
+| `GET/POST /api/dispatcher/messages`, `/api/dispatcher/chat` | `OM` / `SU` | In-app Web Chat Bar surface (`channel = 'web_chat'`, `$0` Twilio spend) sharing session & goal state with WhatsApp. |
+| `GET /api/projects/:id/coordination`, `GET /api/crew/overview` | `OM` / `SU` | Read-only project goal/evidence coordination view and crew activity overview. |
+| `GET/POST/PUT/DELETE /api/members` | `OM` / `SU` | Crew directory CRUD including `memberKind` (`foreman \| worker`) promotion and `foremanMemberId` assignment. |
+| `GET/PUT/POST /api/worklog/*`, `/api/timesheets/*`, `/api/copackets/*`, `/api/rate-cards/*` | `OM` / `SU` | Ticket review/flag resolution, timesheet approval & CSV export, Change Order PDF packet generation, and rate card management. |
+| `GET/PUT/POST /api/costs/*` | `SU` only | Per-conversation and per-interaction COGS dashboard, provider rate card editor, and Twilio spend reconciliation. |
+| `GET/POST /api/internal/harness/tick` | `CRON_SECRET` | Idempotent cron entry point running all sweeps, concierge scrubs, and scheduled dispatches. |
+
+---
+
+### 12.7 Intentionally Absent Tools (Hard Safety Invariants)
+
+The harness deliberately exposes **no** tool for any of the following operations:
+
+1. **Cross-worker payroll edits from chat:** Neither System 0, Jev System 1, nor System 2 QA has a tool to edit another worker's hours (`refuse_payroll_edit` + write-transaction ownership check).
+2. **Defaulting or guessing hours:** No tool may invent or default `8h` when a worker omits hours; tickets stay `PENDING_HOURS` until worker-stated hours arrive.
+3. **Un-gated outbound sends:** No process, LLM tool, or controller sends operational follow-ups straight to Twilio without an `OutboundIntent`, idempotency `effectKey`, and Policy Gate verdict.
+4. **Auto-approving Change Orders or payroll:** AI vision validation and foreman EOD wrap-ups can flag inconsistencies (`media_mismatch`) or summarize hours, but final approval remains a human Office Manager action.

@@ -24,6 +24,16 @@ const RESERVED_COLON_PREFIXES = new Set([
     'metas',
 ]);
 
+const NON_WORKER_NAMES = new Set([
+    'me', 'us', 'the', 'a', 'an', 'my', 'our', 'all', 'any', 'some', 'someone', 'everyone',
+    'status', 'update', 'progress', 'report', 'summary', 'hours', 'time', 'ticket', 'tickets',
+    'project', 'projects', 'crew', 'team', 'work', 'job', 'site', 'goal', 'goals',
+    'for', 'about', 'on', 'to', 'at', 'in', 'of', 'from', 'with', 'if', 'whether',
+    'what', 'who', 'where', 'when', 'why', 'how', 'which',
+    'estado', 'resumen', 'horas', 'avance', 'equipo', 'cuadrilla', 'proyecto',
+    'por', 'sobre', 'de', 'el', 'la', 'los', 'las', 'un', 'una', 'si', 'que',
+]);
+
 function stripLeadingConnector(text: string): string {
     return text.replace(/^(?:to|that|about|que)\s+/i, '').trim() || text.trim();
 }
@@ -93,7 +103,7 @@ export function classifyForemanMessage(text: string, hasMedia: boolean): Foreman
     const letWorkerKnow = raw.match(
         /^(?:please\s+)?let\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'.-]{0,40})\s+know(?:\s+that)?\s+([\s\S]+)$/i,
     );
-    if (letWorkerKnow && !/^(?:me|us|the)$/i.test(letWorkerKnow[1])) {
+    if (letWorkerKnow && !NON_WORKER_NAMES.has(letWorkerKnow[1].toLowerCase())) {
         const msg = letWorkerKnow[2].trim();
         if (msg) return { kind: 'ask_worker', workerName: letWorkerKnow[1], question: msg.slice(0, 500) };
     }
@@ -115,7 +125,7 @@ export function classifyForemanMessage(text: string, hasMedia: boolean): Foreman
     if (ask) {
         const verb = ask[1].toLowerCase();
         const workerName = ask[2];
-        if (!/^(?:me|us|the)$/i.test(workerName)) {
+        if (!NON_WORKER_NAMES.has(workerName.toLowerCase())) {
             const rawQuestion = ask[3].trim();
             const shouldStripConnector = /^(?:tell|remind|notify|have|dile|av[ií]sale|recu[eé]rdale)/.test(verb);
             const question = shouldStripConnector ? stripLeadingConnector(rawQuestion) : rawQuestion;

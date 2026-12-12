@@ -96,6 +96,8 @@ describe('classifyForemanMessage', () => {
             question: 'log hours before 5pm',
         });
         expect(classifyForemanMessage('tell me who is missing hours', false).kind).toBe('crew_status');
+        expect(classifyForemanMessage('ask status on rv', false).kind).toBe('fall_through');
+        expect(classifyForemanMessage('ask for an update from rv', false).kind).toBe('fall_through');
     });
 });
 
@@ -136,6 +138,46 @@ describe('handleForemanTurn', () => {
     };
 
     it('reports logged hours and open drafts without inventing time', async () => {
+        const unassignedWorker = {
+            id: 4,
+            full_name: 'rv',
+            phone_number: '+15550004',
+            language_preference: 'en',
+            last_inbound_at: new Date('2026-09-26T17:00:00.000Z'),
+            member_kind: 'worker',
+            foreman_member_id: null,
+        };
+        const otherForemanWorker = {
+            id: 5,
+            full_name: 'Other Crew',
+            phone_number: '+15550005',
+            language_preference: 'en',
+            last_inbound_at: new Date('2026-09-26T17:00:00.000Z'),
+            member_kind: 'worker',
+            foreman_member_id: 99,
+        };
+        const { sql } = fakeSql({
+            members: [carlos, mike, unassignedWorker, otherForemanWorker],
+            txns: [{ user_id: 2, time: '6.0', project_name: 'Downtown' }],
+            drafts: [{ member_id: 3, summary: 'Framing', project_name: 'Downtown' }],
+        });
+        const result = await handleForemanTurn({
+            sql,
+            foreman,
+            text: "who's missing hours",
+            hasMedia: false,
+            now: midday,
+            harnessStorage: new FakeHarnessStorage(),
+        });
+        expect(result.handled).toBe(true);
+        if (result.handled) {
+            expect(result.reply).toContain('Carlos Diaz');
+            expect(result.reply).toContain('rv');
+            expect(result.reply).not.toContain('Other Crew');
+        }
+    });
+
+    it('reports logged hours and open drafts (original fixture)', async () => {
         const { sql } = fakeSql({
             members: [carlos, mike],
             txns: [{ user_id: 2, time: '6.0', project_name: 'Downtown' }],

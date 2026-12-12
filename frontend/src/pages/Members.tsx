@@ -12,21 +12,43 @@ interface Member {
     full_name: string;
     phone_number: string;
     status: 'active' | 'pending' | 'inactive';
-    company_id: number;
+    company_id: number | null;
+    pending_node_id?: number | null;
     node_name?: string;
     language_preference?: string;
     domain?: string;
     role?: string;
+    member_kind?: 'foreman' | 'worker' | null;
+    foreman_member_id?: number | null;
+    foreman_name?: string | null;
     effective_rate?: number;
     base_rate?: number;
     created_at: string;
 }
+
+interface ForemanOption {
+    id: number;
+    full_name: string | null;
+    company_id: number | null;
+    status: string;
+}
+
+const EMPTY_FORM = {
+    name: '',
+    phone: '',
+    language: 'en',
+    domain: 'construction',
+    role: 'General Labor',
+    memberKind: 'worker' as 'worker' | 'foreman',
+    foremanMemberId: '',
+};
 
 export function Members() {
     const { user } = useAuth();
     const { toast } = useToast();
     const confirm = useConfirm();
     const [members, setMembers] = useState<Member[]>([]);
+    const [foremen, setForemen] = useState<ForemanOption[]>([]);
     const [loading, setLoading] = useState(true);
     const [params, setParams] = useSearchParams();
     const status = params.get('status');
@@ -35,7 +57,7 @@ export function Members() {
     const [sortBy, setSortBy] = useState('name');
     const [showAddForm, setShowAddForm] = useState(false);
     const [editingMember, setEditingMember] = useState<Member | null>(null);
-    const [formData, setFormData] = useState({ name: '', phone: '', language: 'en', domain: 'construction', role: 'General Labor' });
+    const [formData, setFormData] = useState(EMPTY_FORM);
     const [formError, setFormError] = useState('');
     const [actionLoading, setActionLoading] = useState<number | null>(null);
     const [search, setSearch] = useState('');
@@ -62,15 +84,17 @@ export function Members() {
             params.append('page', page.toString());
             params.append('limit', '10');
 
-            const data = await api<{ members?: Member[]; totalPages?: number; total?: number }>(
+            const data = await api<{ members?: Member[]; foremen?: ForemanOption[]; totalPages?: number; total?: number }>(
                 `/api/members?${params.toString()}`
             );
             if (data?.members && Array.isArray(data.members)) {
                 setMembers(data.members);
+                setForemen(Array.isArray(data.foremen) ? data.foremen : []);
                 setTotalPages(data.totalPages || 1);
                 setTotal(data.total || 0);
             } else {
                 setMembers([]);
+                setForemen([]);
             }
         } catch (error) {
             console.error('Failed to fetch members:', error);
@@ -142,13 +166,18 @@ export function Members() {
                     fullName: formData.name,
                     role: formData.role,
                     language: formData.language,
+                    memberKind: formData.memberKind,
+                    foremanMemberId: formData.memberKind === 'worker' && formData.foremanMemberId
+                        ? Number(formData.foremanMemberId)
+                        : null,
                     nodeId,
                 }),
             });
 
-            setFormData({ name: '', phone: '', language: 'en', domain: 'construction', role: 'General Labor' });
+            setFormData(EMPTY_FORM);
             setShowAddForm(false);
             fetchMembers();
+            window.dispatchEvent(new Event('jentyx:foremen-updated'));
             if (data.sent) toast.success(data.message);
             else toast.info(data.message);
         } catch (error) {
@@ -171,12 +200,17 @@ export function Members() {
                     language: formData.language,
                     domain: formData.domain,
                     role: formData.role,
+                    memberKind: formData.memberKind,
+                    foremanMemberId: formData.memberKind === 'worker' && formData.foremanMemberId
+                        ? Number(formData.foremanMemberId)
+                        : null,
                 }),
             });
 
-            setFormData({ name: '', phone: '', language: 'en', domain: 'construction', role: 'General Labor' });
+            setFormData(EMPTY_FORM);
             setEditingMember(null);
             fetchMembers();
+            window.dispatchEvent(new Event('jentyx:foremen-updated'));
             toast.success('Member updated successfully!');
         } catch (error) {
             console.error('Failed to update member:', error);
@@ -192,10 +226,22 @@ export function Members() {
             language: member.language_preference || 'en',
             domain: member.domain || 'construction',
             role: member.role || 'General Labor',
+            memberKind: member.member_kind === 'foreman' ? 'foreman' : 'worker',
+            foremanMemberId: member.foreman_member_id ? String(member.foreman_member_id) : '',
         });
         setShowAddForm(false);
         window.scrollTo(0, 0);
     };
+
+    const targetCompanyIdForForm = editingMember
+        ? (editingMember.company_id ?? editingMember.pending_node_id ?? null)
+        : (nodeId ? Number(nodeId) : (user?.nodeId ?? null));
+
+    const availableForemen = foremen.filter((f) => {
+        if (editingMember && f.id === editingMember.id) return false;
+        if (targetCompanyIdForForm && f.company_id && f.company_id !== targetCompanyIdForForm) return false;
+        return true;
+    });
 
     const getStatusBadge = (status: string) => {
         switch (status) {
@@ -267,7 +313,16 @@ export function Members() {
                                 {refreshing ? 'Loading...' : 'Refresh'}
                             </button>
                             <button
-                                onClick={() => setShowAddForm(!showAddForm)}
+                                onClick={() => {
+                                    if (showAddForm) {
+                                        setShowAddForm(false);
+                                    } else {
+                                        setEditingMember(null);
+                                        setFormData(EMPTY_FORM);
+                                        setFormError('');
+                                        setShowAddForm(true);
+                                    }
+                                }}
                                 className="btn-primary btn-sm"
                             >
                                 {showAddForm ? 'Cancel' : '+ Invite worker'}
@@ -287,7 +342,7 @@ export function Members() {
                                 onClick={() => {
                                     setShowAddForm(false);
                                     setEditingMember(null);
-                                    setFormData({ name: '', phone: '', language: 'en', domain: 'construction', role: 'General Labor' });
+                                    setFormData(EMPTY_FORM);
                                 }}
                                 className="text-gray-500 hover:text-gray-700"
                             >
@@ -391,13 +446,61 @@ export function Members() {
                                     Worker rate will automatically calculate from the node's <a href="/rate-card" className="text-sky-600 font-semibold hover:underline">Rate Card</a>.
                                 </p>
                             </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-gray-100">
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                                        Crew Access Role
+                                    </label>
+                                    <select
+                                        value={formData.memberKind}
+                                        onChange={(e) => {
+                                            const nextKind = e.target.value === 'foreman' ? 'foreman' : 'worker';
+                                            setFormData({
+                                                ...formData,
+                                                memberKind: nextKind,
+                                                foremanMemberId: nextKind === 'foreman' ? '' : formData.foremanMemberId,
+                                            });
+                                        }}
+                                        className="input-field w-full"
+                                    >
+                                        <option value="worker">Worker (Crew Member)</option>
+                                        <option value="foreman">Foreman (Crew Lead)</option>
+                                    </select>
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        Foremen can use the AI Dispatcher, view crew status, relay instructions, and receive daily digests.
+                                    </p>
+                                </div>
+                                {formData.memberKind === 'worker' && (
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                                            Assigned Foreman
+                                        </label>
+                                        <select
+                                            value={formData.foremanMemberId}
+                                            onChange={(e) => setFormData({ ...formData, foremanMemberId: e.target.value })}
+                                            className="input-field w-full"
+                                        >
+                                            <option value="">Default (Any company foreman)</option>
+                                            {availableForemen.map((f) => (
+                                                <option key={f.id} value={String(f.id)}>
+                                                    {f.full_name || `Foreman #${f.id}`}
+                                                    {f.status === 'pending' ? ' (Pending)' : ''}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <p className="text-xs text-gray-500 mt-1">
+                                            Optional. Leave default so any company foreman can coordinate this worker.
+                                        </p>
+                                    </div>
+                                )}
+                            </div>
                             <div className="flex gap-2 justify-end">
                                 <button
                                     type="button"
                                     onClick={() => {
                                         setShowAddForm(false);
                                         setEditingMember(null);
-                                        setFormData({ name: '', phone: '', language: 'en', domain: 'construction', role: 'General Labor' });
+                                        setFormData(EMPTY_FORM);
                                     }}
                                     className="btn-secondary btn-sm"
                                 >
@@ -501,9 +604,21 @@ export function Members() {
                                 {sortedMembers.map((member: Member) => (
                                     <tr key={member.id} className="hover:bg-gray-50">
                                         <td className="px-6 py-4 whitespace-nowrap">
-                                            <div className="text-sm font-medium text-gray-900">
-                                                {member.full_name || '(No name)'}
+                                            <div className="flex items-center gap-2">
+                                                <span className="text-sm font-medium text-gray-900">
+                                                    {member.full_name || '(No name)'}
+                                                </span>
+                                                {member.member_kind === 'foreman' && (
+                                                    <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                                                        Foreman
+                                                    </span>
+                                                )}
                                             </div>
+                                            {member.member_kind !== 'foreman' && member.foreman_name && (
+                                                <div className="text-xs text-gray-500 mt-0.5">
+                                                    Foreman: {member.foreman_name}
+                                                </div>
+                                            )}
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap">
                                             <div className="text-sm text-gray-500">{member.phone_number}</div>

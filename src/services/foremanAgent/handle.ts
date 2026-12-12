@@ -343,6 +343,32 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
                 reply: await collectProjectStatus(input, intent, crew, timeZone, now, lang),
             };
         }
+        // If regex-parsed workerName doesn't match anyone on the crew (e.g. natural phrasing),
+        // give System 2 QA a chance to interpret the foreman's intent before replying "can't find".
+        if (matchCrewMember(crew, intent.workerName).length === 0) {
+            const { session } = await loadForemanSession(input.sql, input.harnessStorage, input.foreman, now);
+            const qa = await runForemanQA({
+                sql: input.sql,
+                foreman: input.foreman,
+                text: input.text,
+                hasMedia: input.hasMedia,
+                now,
+                harnessStorage: input.harnessStorage,
+                recentTurns: parseRecentMemoryTurns(session?.recentTurns),
+                actions: {
+                    askWorker: (workerName, question) =>
+                        askWorker(input, { kind: 'ask_worker', workerName, question }, crew, timeZone, now, lang),
+                    collectProjectStatus: (projectName, question) =>
+                        collectProjectStatus(input, { kind: 'collect_project_status', projectName, question }, crew, timeZone, now, lang),
+                    createGoal: (weekly, objective) =>
+                        goalTurn(input.sql, input.foreman, { kind: 'plan', weekly, objective }, now, input.messageSid, { storage: input.harnessStorage }),
+                },
+                options: input.qaOptions,
+            });
+            if (qa.handled) {
+                return { handled: true, reply: qa.reply };
+            }
+        }
         return {
             handled: true,
             reply: await askWorker(input, intent, crew, timeZone, now, lang),
@@ -630,10 +656,13 @@ export async function loadCrewDay(
           AND m.id <> ${foreman.id}
     ` as MemberRow[];
 
-    const assigned = people.filter((p) => p.foreman_member_id === foreman.id && p.member_kind !== 'foreman');
-    const roster = assigned.length > 0
-        ? assigned
-        : people.filter((p) => p.member_kind !== 'foreman');
+    // Include workers explicitly assigned to this foreman AND unassigned company workers
+    // (foreman_member_id IS NULL); only exclude workers explicitly assigned to a different foreman.
+    const workers = people.filter((p) => p.member_kind !== 'foreman');
+    const myOrUnassigned = workers.filter(
+        (p) => p.foreman_member_id === foreman.id || p.foreman_member_id == null,
+    );
+    const roster = myOrUnassigned.length > 0 ? myOrUnassigned : workers;
 
     const txns = await sql`
         SELECT t.user_id, t.time, p.name AS project_name
