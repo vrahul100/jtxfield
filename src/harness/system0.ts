@@ -630,12 +630,18 @@ export function revalidateCandidate(
     const activeDeliveries = context.activeDeliveries ?? [];
     const activeGoals = context.activeGoals ?? [];
 
-    if (!context.actor.scopeRefs.includes(candidate.scopeRef) && candidate.scopeRef !== 'unassigned') {
+    if (
+        !context.actor.scopeRefs.includes(candidate.scopeRef)
+        && candidate.scopeRef !== 'unassigned'
+        && candidate.scopeRef !== '0'
+    ) {
+        const scopeName = context.scopes?.find(s => s.scopeRef === candidate.scopeRef)?.name;
+        const label = scopeName ? `"${scopeName}"` : `project #${candidate.scopeRef}`;
         return {
             valid: false,
             reason: {
                 reasonCode: 'STALE_OR_UNAUTHORIZED_TARGET',
-                message: `Scope ${candidate.scopeRef} is no longer authorized for ${context.actor.name}.`,
+                message: `You are no longer assigned to ${label}.`,
             },
         };
     }
@@ -1287,6 +1293,44 @@ export function resolveDeterministicRoute(
                         nextPendingTurn: null,
                     });
                 }
+            }
+        }
+    }
+
+    // 8a. Correlate project-selection replies ("1", "2", "Westside") to an open PENDING_PROJECT
+    //     ticket from today even after the short pendingTurn timeout has elapsed.
+    const hasExplicitHoursUnit = /\d+(?:[.,]\d+)?\s*(?:h|hr|hrs|hour|hours|horas)\b/i.test(text);
+    if (receipt.mediaRefs.length === 0 && text.trim().length > 0 && !hasExplicitHoursUnit) {
+        const openPendingProject = openTickets
+            .filter(t => t.ownerId === context.actor.id && t.lifecycleState === 'PENDING_PROJECT')
+            .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+        if (openPendingProject) {
+            const folded = normalizeFold(text).replace(/[.!?]+$/g, '');
+            const isNumericChoice = /^\d+$/.test(folded)
+                && Number(folded) >= 1
+                && Number(folded) <= Math.max(scopes.length, 1);
+            const isOrdinalChoice = parseOrdinalIndex(text) !== null;
+            const matchesScopeName = scopes.some(s => {
+                const nameFold = normalizeFold(s.name);
+                return nameFold === folded
+                    || (folded.length >= 3 && (nameFold.includes(folded) || folded.includes(nameFold)))
+                    || Boolean(s.aliases?.some(a => normalizeFold(a) === folded));
+            });
+            if (isNumericChoice || isOrdinalChoice || matchesScopeName) {
+                const candidate = makeTicketCandidate(receipt, openPendingProject, 'provide_hours', config);
+                return baseOutcome(receipt, {
+                    handled: true,
+                    status: 'matched',
+                    command: 'armed_expectation_consumed',
+                    proposal: makeProposal(receipt, {
+                        kind: 'matched',
+                        candidateKey: candidate.candidateKey,
+                        source: 'rules',
+                    }),
+                    matchedCandidate: candidate,
+                    candidates: [candidate],
+                    nextPendingTurn: null,
+                });
             }
         }
     }

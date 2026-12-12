@@ -167,6 +167,61 @@ describe('System 0 production entry (system0.ts)', () => {
         expect(gated.outcome.command).toBe('armed_expectation_consumed');
     });
 
+    it('gateSystem0 still correlates "1" to an open PENDING_PROJECT ticket after pendingTurn expires (e.g. 7+ minutes later)', () => {
+        const laterReceipt = {
+            ...receipt('1'),
+            actorId: mike.id,
+            receivedAt: '2026-09-26T20:07:00.000Z',
+        };
+        const gated = gateSystem0(laterReceipt, {
+            actor: mike,
+            roster: [sam, mike],
+            scopes: [
+                { scopeKind: 'project', scopeRef: '5', name: 'Westside Mall Expansion' },
+                { scopeKind: 'project', scopeRef: '6', name: 'Residential Complex Phase 2' },
+            ],
+            openTickets: [{
+                id: 3,
+                ownerId: mike.id,
+                scopeKind: 'project',
+                scopeRef: '0',
+                summary: 'Tilling work',
+                hours: 3,
+                lifecycleState: 'PENDING_PROJECT',
+                revision: 0,
+                updatedAt: '2026-09-26T19:52:00.000Z',
+            }],
+            session: {
+                nodeId: 1,
+                packId: 'construction',
+                memberId: mike.id,
+                sessionDate: '2026-09-26',
+                revision: 1,
+                context: null,
+                pendingTurn: {
+                    kind: 'expectation',
+                    expecting: 'PROJECT',
+                    targetTicketId: 3,
+                    targetRevision: 0,
+                    scopeKind: 'project',
+                    scopeRef: '',
+                    // Already expired 4 minutes before the worker replied!
+                    expiresAt: '2026-09-26T19:55:00.000Z',
+                },
+                lastUndoableAction: null,
+                recentTurns: [],
+                recentTargets: [],
+                nudgeCount: 0,
+                lastNudgeAt: null,
+                snoozeNudgesUntil: null,
+                shiftReconciled: false,
+            },
+        });
+        expect(gated.kind).toBe('continue');
+        expect(gated.outcome.handled).toBe(true);
+        expect(gated.outcome.command).toBe('armed_expectation_consumed');
+    });
+
     it('keeps system0 standalone from routing.ts and vercel.json on a single harness scheduler', async () => {
         const fs = await import('node:fs');
         const system0Src = fs.readFileSync(new URL('../../src/harness/system0.ts', import.meta.url), 'utf8');

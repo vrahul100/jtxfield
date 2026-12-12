@@ -3,7 +3,7 @@ import { getOpenRouterJevClientFromEnv } from '../harness/jevOpenRouter.js'
 import { PostgresHarnessStorage } from '../harness/postgres.js'
 import { isHarnessNodeEnabled } from '../harness/rollout.js'
 import { routeWithJev } from '../harness/routing.js'
-import { gateSystem0, type OpenTicket, type RosterMember } from '../harness/system0.js'
+import { extractHoursFromText, gateSystem0, type OpenTicket, type RosterMember } from '../harness/system0.js'
 import { recordTurnCommitment } from '../harness/turnLog.js'
 import type { InboundReceipt, SourceRef, Tenant } from '../harness/types.js'
 import { lifecycleFromStatus } from '../services/ticketLifecycle.js'
@@ -573,12 +573,15 @@ export async function evaluateSystem0AndJev(input: {
     storage.getSession({ ...tenant, memberId: member.id, sessionDate: dayBounds.label }),
   ]);
 
+  const allActiveScopeRefs = projectRows.map(project => String(project.id));
   const roster: RosterMember[] = rosterRows.map(row => ({
     id: row.id,
     name: row.full_name || `Member #${row.id}`,
     role: rosterRole(row.member_kind),
     language: row.language_preference === 'es' ? 'es' : 'en',
-    scopeRefs: projectRows.some(project => project.id === row.assigned_project_id) ? [String(row.assigned_project_id)] : [],
+    scopeRefs: projectRows.some(project => project.id === row.assigned_project_id)
+      ? [String(row.assigned_project_id)]
+      : allActiveScopeRefs,
   }));
   const openTickets: OpenTicket[] = bucketRows.map(row => ({
     id: row.id,
@@ -601,7 +604,7 @@ export async function evaluateSystem0AndJev(input: {
     name: member.full_name || `Member #${member.id}`,
     role: rosterRole(member.member_kind),
     language: getLang(member) === 'es' ? 'es' as const : 'en' as const,
-    scopeRefs: [],
+    scopeRefs: allActiveScopeRefs,
   };
   const routingReceipt: InboundReceipt = {
     ...tenant,
@@ -643,8 +646,16 @@ export async function evaluateSystem0AndJev(input: {
     && pendingObj.kind === 'expectation'
     && (typeof pendingObj.expiresAt !== 'string' || Date.parse(pendingObj.expiresAt) > Date.parse(turnAt)),
   );
+  const hasOpenDrafts = openTickets.some(
+    t => t.ownerId === member.id
+      && (t.lifecycleState === 'DRAFTING' || t.lifecycleState === 'PENDING_HOURS' || t.lifecycleState === 'PENDING_PROJECT'),
+  );
+  const looksLikeTicketEdit =
+    /\b(?:change|update|correct|fix|edit|actually|make it|bump|instead|wrong|cambia|actualiza|corrige|en vez)\b/i.test(intentText)
+    || /#\d+\b|\bticket\s*#?\s*\d+/i.test(intentText);
+  const isCleanNewWorkLog = extractHoursFromText(intentText) !== null && !hasOpenDrafts && !looksLikeTicketEdit;
 
-  if (!system0.outcome.handled && !hasActiveCrewExpectation) {
+  if (!system0.outcome.handled && !hasActiveCrewExpectation && !isCleanNewWorkLog) {
     const jevClient = getOpenRouterJevClientFromEnv();
     if (jevClient) {
       const jevOutcome = await routeWithJev(routingReceipt, routingContext, jevClient);
@@ -661,12 +672,13 @@ export async function evaluateSystem0AndJev(input: {
         }
       }
 
+      const isForemanOnlyClarify =
+        jevOutcome.promptKey === 'clarify_recipient' || jevOutcome.promptKey === 'clarify_compound_intent';
       const canClarify = jevOutcome.status === 'clarify'
         && Boolean(jevOutcome.promptText)
         && (jevOutcome.candidates.length !== 1)
-        && (!isForemanMember(member)
-          || jevOutcome.promptKey === 'clarify_recipient'
-          || jevOutcome.promptKey === 'clarify_compound_intent');
+        && (isForemanOnlyClarify || hasOpenDrafts || looksLikeTicketEdit)
+        && (!isForemanMember(member) || isForemanOnlyClarify);
 
       const terminalReply =
         jevOutcome.status === 'refused' && jevOutcome.refusal?.message

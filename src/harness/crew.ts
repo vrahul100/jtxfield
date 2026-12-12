@@ -794,7 +794,14 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
     async getMember(nodeId: number, memberId: number): Promise<CrewMemberProfile | null> {
         const rows = await this.sql`
             SELECT m.id, m.company_id, m.full_name, m.phone_number, m.role, m.member_kind, m.language_preference,
-                   m.last_confirmed_project_id, m.project_confirmed_at, p.id AS assigned_project_id
+                   m.last_confirmed_project_id,
+                   CASE
+                       WHEN m.project_confirmed_at IS NULL THEN NULL
+                       WHEN pg_typeof(m.project_confirmed_at) = 'timestamp without time zone'::regtype
+                           THEN (m.project_confirmed_at AT TIME ZONE 'UTC')
+                       ELSE m.project_confirmed_at
+                   END AS project_confirmed_at,
+                   p.id AS assigned_project_id
             FROM members m
             LEFT JOIN projects p ON p.id = m.assigned_project_id AND p.node_id = m.company_id
                 AND p.is_active IS TRUE AND p.is_inbox IS NOT TRUE
@@ -1465,8 +1472,8 @@ export class CrewCoordinator {
             ...turn.actor,
             nodeId,
             assignedScopeRefs: turn.actor.assignedScopeRefs ?? storedMember?.assignedScopeRefs,
-            lastConfirmedScopeRef: turn.actor.lastConfirmedScopeRef ?? storedMember?.lastConfirmedScopeRef,
-            projectConfirmedAt: turn.actor.projectConfirmedAt ?? storedMember?.projectConfirmedAt,
+            lastConfirmedScopeRef: storedMember?.lastConfirmedScopeRef ?? turn.actor.lastConfirmedScopeRef,
+            projectConfirmedAt: storedMember?.projectConfirmedAt ?? turn.actor.projectConfirmedAt,
         };
         const lang = langOf(actor.language);
         const timeZone = await this.domain.getNodeTimeZone(nodeId);
