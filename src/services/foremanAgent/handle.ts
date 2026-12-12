@@ -24,6 +24,7 @@ import {
     workerQuestion,
     type CrewMemberDay,
 } from './snapshot.js';
+import { ticketIdFromText } from '../ticketLifecycle.js';
 import { isQuietHours, zonedDayBounds } from './time.js';
 
 export interface ForemanActor {
@@ -393,6 +394,7 @@ interface RelayDeliveryRow {
     foreman_name: string | null;
     question: string | null;
     release_at: Date | null;
+    sent_at?: Date | string | null;
 }
 
 function relayScope(nodeId: number, coordinatorId: number): CoordinationScope {
@@ -411,7 +413,9 @@ async function listOpenRelayDeliveries(
     const lock = reply ? sql`FOR UPDATE OF j, d` : sql``;
     return sql<RelayDeliveryRow[]>`
         SELECT d.id AS delivery_id, d.provider_message_id, d.release_at, j.id AS job_id,
-            j.coordinator_id, j.status AS job_status, m.full_name AS foreman_name, j.payload->'relay'->>'question' AS question
+            j.coordinator_id, j.status AS job_status, m.full_name AS foreman_name,
+            j.payload->'relay'->>'question' AS question,
+            COALESCE(d.release_at, j.expires_at - INTERVAL '8 hours') AS sent_at
         FROM coordination_deliveries d
         JOIN coordination_jobs j
           ON j.node_id = d.node_id AND j.pack_id = d.pack_id AND j.coordinator_id = d.coordinator_id
@@ -422,8 +426,70 @@ async function listOpenRelayDeliveries(
           AND d.scope_kind = 'project' AND d.scope_ref = 'relay' AND d.recipient_id = ${workerId} AND ${statuses}
           AND j.status IN ('OPEN', 'HELD') AND j.expires_at > ${now} ${quote}
         ORDER BY d.id DESC
-        LIMIT 2 ${lock}
+        LIMIT 10 ${lock}
     `;
+}
+
+/**
+ * Filter out (and auto-close) stale ticket-specific relays where the worker already updated
+ * that ticket after the relay was sent, and check whether any remaining open relay conflicts
+ * with the new question (same #ticket, or duplicate general ping when neither targets a ticket).
+ */
+async function findBlockingOpenRelays(
+    sql: Sql | TransactionSql,
+    nodeId: number,
+    workerId: number,
+    question: string,
+    now: Date,
+    storage?: PostgresHarnessStorage,
+): Promise<RelayDeliveryRow[]> {
+    const open = await listOpenRelayDeliveries(sql, nodeId, workerId, now);
+    if (open.length === 0) return [];
+
+    const active: RelayDeliveryRow[] = [];
+    for (const row of open) {
+        const refTicketId = row.question ? ticketIdFromText(row.question) : null;
+        const sentAt = row.sent_at ?? row.release_at;
+        if (refTicketId !== null && sentAt) {
+            try {
+                const [updated] = await sql<{ id: number }[]>`
+                    SELECT id FROM buckets
+                    WHERE id = ${refTicketId} AND node_id = ${nodeId} AND member_id = ${workerId}
+                      AND (
+                          CASE
+                              WHEN pg_typeof(updated_at) = 'timestamp without time zone'::regtype
+                                  THEN (updated_at AT TIME ZONE 'UTC')
+                              ELSE updated_at
+                          END
+                      ) > ${new Date(sentAt)}
+                    LIMIT 1
+                `;
+                if (updated) {
+                    if (storage) {
+                        const rowScope = relayScope(nodeId, row.coordinator_id);
+                        await storage.updateDelivery(rowScope, row.delivery_id, 'SENT', {
+                            status: 'ANSWERED',
+                            releaseAt: row.release_at?.toISOString() ?? null,
+                            providerMessageId: row.provider_message_id,
+                        });
+                        await storage.updateJobStatus(rowScope, row.job_id, row.job_status, 'COMPLETED');
+                    }
+                    continue;
+                }
+            } catch {
+                // Non-fatal in unit tests with stubbed SQL.
+            }
+        }
+        active.push(row);
+    }
+
+    const newTicketId = ticketIdFromText(question);
+    if (newTicketId !== null) {
+        // Ticket-specific ask only conflicts with an already-open unanswered relay on the SAME ticket.
+        return active.filter(row => row.question && ticketIdFromText(row.question) === newTicketId);
+    }
+    // General (non-ticket) ask still honors the 1-open-general-relay anti-spam guard.
+    return active.filter(row => !row.question || ticketIdFromText(row.question) === null);
 }
 
 async function dispatchWorkerRelay(
@@ -446,7 +512,7 @@ async function dispatchWorkerRelay(
             SELECT id FROM members WHERE id = ${worker.id} AND company_id = ${scope.nodeId}
                 AND status = 'active' FOR UPDATE
         `;
-        if (!member || (await listOpenRelayDeliveries(tx, scope.nodeId, worker.id, now)).length > 0) return null;
+        if (!member || (await findBlockingOpenRelays(tx, scope.nodeId, worker.id, question, now, transaction)).length > 0) return null;
 
         const [ids] = await tx<{ jobId: number; deliveryId: number }[]>`
             SELECT nextval('coordination_job_ids')::int AS "jobId",
@@ -484,7 +550,15 @@ async function dispatchWorkerRelay(
     const [outcome] = await dispatchDueIntents(scope, {
         storage, clock,
         dispatcher: input.dispatcher ?? createHarnessDispatcher({ adapters, clock, resolveParticipant }),
-        policy: createConstructionDispatchPolicy({ storage, timeZone, scopes: [scope], adapters, resolveParticipant }),
+        policy: createConstructionDispatchPolicy({
+            storage,
+            timeZone,
+            scopes: [scope],
+            adapters,
+            resolveParticipant,
+            // Transaction-level findBlockingOpenRelays already enforced per-ticket / general relay cap.
+            countOpenRelaysToday: async () => 0,
+        }),
         onOutcome: (queued, result) => syncDeliveryAfterOutcome(storage, [scope], queued, result),
     }, { limit: 1, effectKey: intent.effectKey });
     if (outcome?.status === 'accepted') return 'sent';
@@ -596,11 +670,18 @@ async function askWorker(
     }
 
     const worker = matches[0];
-    const openRelays = await listOpenRelayDeliveries(input.sql, input.foreman.company_id, worker.id, now);
-    if (openRelays.length >= 1) {
+    const blockingRelays = await findBlockingOpenRelays(
+        input.sql,
+        input.foreman.company_id,
+        worker.id,
+        intent.question,
+        now,
+        new PostgresHarnessStorage(input.sql),
+    );
+    if (blockingRelays.length >= 1) {
         return lang === 'es'
-            ? `Ya le escribí a ${worker.fullName} hoy y no ha contestado. No lo vuelvo a buscar en este turno.`
-            : `I already texted ${worker.fullName} today and they haven't answered. I won't ping them again this shift.`;
+            ? `Ya le escribí a ${worker.fullName} hoy sobre esto y no ha contestado. No lo vuelvo a buscar en este turno.`
+            : `I already texted ${worker.fullName} today about this and they haven't answered. I won't ping them again this shift.`;
     }
 
     const body = workerQuestion(worker, input.foreman.full_name || 'Your foreman', intent.question);

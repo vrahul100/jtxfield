@@ -92,14 +92,18 @@ function lineFor(m: CrewMemberDay, lang: 'en' | 'es'): string {
 
 export function workerQuestion(worker: CrewMemberDay, foremanName: string, question: string): string {
     const workerFirst = firstName(worker.fullName);
-    const boss = firstName(foremanName);
+    const cleanedForeman = foremanName.trim();
+    const isGeneric = !cleanedForeman || /^your foreman$/i.test(cleanedForeman);
+    const boss = isGeneric ? '' : firstName(cleanedForeman);
     const isQuestion = question.trim().endsWith('?') || /^(?:if|whether|is|are|did|do|does|can|could|how|when|where|what|who|si|c[oó]mo|cu[aá]ndo|d[oó]nde|qu[eé])\b/i.test(question.trim());
     if (worker.language === 'es') {
+        const sender = boss ? `el capataz ${boss}` : 'tu capataz';
         return isQuestion
-            ? `Hola ${workerFirst} — ${boss} tiene una pregunta del trabajo de hoy: ${question}`
-            : `Hola ${workerFirst} — mensaje de ${boss}: ${question}`;
+            ? `Hola ${workerFirst} — ${sender} tiene una pregunta: ${question}`
+            : `Hola ${workerFirst} — mensaje de ${sender}: ${question}`;
     }
+    const sender = boss ? `Foreman ${boss}` : 'your Foreman';
     return isQuestion
-        ? `Hey ${workerFirst} — ${boss} has a question on today's work: ${question}`
-        : `Hey ${workerFirst} — note from ${boss}: ${question}`;
+        ? `Hey ${workerFirst} — ${sender} asks: ${question}`
+        : `Hey ${workerFirst} — message from ${sender}: ${question}`;
 }
