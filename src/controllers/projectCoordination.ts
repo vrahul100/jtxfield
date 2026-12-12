@@ -15,7 +15,7 @@ export async function getProjectCoordination(c: Context, sql: Sql) {
 
     const reports = await sql`
         SELECT b.id, b.created_at, COALESCE(NULLIF(b.summary, ''), b.raw_text) AS summary,
-               b.hours, b.status, b.flag_reason, m.full_name AS worker
+               b.hours, b.status, b.is_flagged, b.flag_reason, m.full_name AS worker
         FROM buckets b LEFT JOIN members m ON m.id = b.member_id AND m.company_id = b.node_id
         WHERE b.project_id = ${id} AND b.node_id = ${project.node_id}
         ORDER BY b.created_at DESC, b.id DESC LIMIT 20

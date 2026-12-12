@@ -16,6 +16,7 @@ vi.mock('../src/services/transactionService.js', () => ({
 }));
 
 import { createApp } from '../src/app.js';
+import { PostgresMediaJobQueue, processDueMediaJobsFromSql } from '../src/harness/media.js';
 import { createUser } from '../src/services/auth.js';
 import {
     buildSessionConversationId,
@@ -913,5 +914,47 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         });
         expect(updRate.status).toBe(200);
         expect(updRate.json.rate.notes).toBe('Verified in CRUD test');
+
+        // Async media_jobs SQL pipeline: verifies media_jobs columns + mismatch flag without setting potential_change
+        const [mismatchBucket] = await sql`
+            INSERT INTO buckets (
+                member_id, node_id, project_id, source, from_phone, raw_text, summary,
+                hours, status, lifecycle_state, potential_change, is_flagged
+            ) VALUES (
+                ${rv.id}, ${nodeId}, ${bucket.project_id}, 'whatsapp', '+15551110003',
+                'electrical work, 3 hours', 'Electrical work',
+                3.0, 'submitted', 'ACTIVE_TODAY', false, false
+            ) RETURNING id
+        `;
+        await new PostgresMediaJobQueue(sql).enqueue({
+            nodeId,
+            packId: 'construction',
+            scopeKind: 'project',
+            scopeRef: String(bucket.project_id),
+            source: { provider: 'twilio', accountId: 'AC_TEST', eventId: 'MM_MEDIA_TEST_1' },
+            bucketId: mismatchBucket.id,
+            actorId: rv.id,
+            rawText: 'electrical work, 3 hours',
+            imageUrls: ['https://example.test/dirt.jpg'],
+            audioUrls: [],
+        });
+        const mediaOutcomes = await processDueMediaJobsFromSql(sql, { nodeId, packId: 'construction' }, {
+            copyMedia: async (job) => ({ imageUrls: job.imageUrls, audioUrls: [] }),
+            interpretImage: async () => ({
+                theme: 'Landscaping — Soil trench',
+                isMismatch: true,
+                mismatchReason: 'Photo shows outdoor dirt/mulch, but text says electrical work',
+            }),
+        });
+        expect(mediaOutcomes).toHaveLength(1);
+        expect(mediaOutcomes[0].status).toBe('completed');
+        const [flaggedRow] = await sql`
+            SELECT is_flagged, flag_type, flag_reason, potential_change
+            FROM buckets WHERE id = ${mismatchBucket.id}
+        `;
+        expect(flaggedRow.is_flagged).toBe(true);
+        expect(flaggedRow.flag_type).toBe('media_mismatch');
+        expect(flaggedRow.flag_reason).toContain('dirt/mulch');
+        expect(flaggedRow.potential_change).toBe(false);
     });
 });

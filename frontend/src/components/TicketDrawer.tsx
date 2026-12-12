@@ -317,8 +317,8 @@ export function TicketDrawer({
                 {/* 3. Drawer Scrollable Body */}
                 <div className="flex-1 min-h-0 overflow-y-auto p-3.5 bg-white space-y-3.5">
 
-                    {/* Inconsistency & Flagged Alert Card (If Ticket is Flagged) */}
-                    {(bucket.is_flagged || bucket.flag_reason) && (
+                    {/* Inconsistency & Flagged Alert Card (Only while actively flagged) */}
+                    {bucket.is_flagged && (
                         <div className="p-3.5 bg-amber-50/90 border-2 border-amber-300 rounded-xl shadow-xs space-y-2.5 animate-in fade-in slide-in-from-top-1 duration-150">
                             <div className="flex items-start justify-between gap-2">
                                 <div className="flex items-center gap-2">

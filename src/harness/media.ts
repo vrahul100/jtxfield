@@ -424,15 +424,20 @@ export async function processDueMediaJobsFromSql(
             copyMedia: options.copyMedia,
             interpretImage: async (input) => {
                 // Attach async Vision extraction back to the originating WhatsApp/web interaction & ticket
-                const [row] = await sql<{ actor_id: number; source_event_id: string; project_id: number | null; created_at: Date | string }[]>`
-                    SELECT mj.actor_id, mj.source_event_id, b.project_id, mj.created_at
-                    FROM media_jobs mj
-                    LEFT JOIN buckets b ON b.id = mj.bucket_id
-                    WHERE mj.node_id = ${tenant.nodeId}
-                      AND mj.bucket_id = ${input.ticketId}
-                    ORDER BY mj.id DESC
-                    LIMIT 1
-                `;
+                let row: { actor_id: number; event_id: string; project_id: number | null; created_at: Date | string } | undefined;
+                try {
+                    [row] = await sql<{ actor_id: number; event_id: string; project_id: number | null; created_at: Date | string }[]>`
+                        SELECT mj.actor_id, mj.event_id, b.project_id, mj.created_at
+                        FROM media_jobs mj
+                        LEFT JOIN buckets b ON b.id = mj.bucket_id
+                        WHERE mj.node_id = ${tenant.nodeId}
+                          AND mj.bucket_id = ${input.ticketId}
+                        ORDER BY mj.created_at DESC
+                        LIMIT 1
+                    `;
+                } catch (err) {
+                    console.warn('[HarnessMedia] Could not load cost context for media job:', err);
+                }
                 if (!row) return interpretImage(input);
                 const day = new Date(row.created_at).toISOString().slice(0, 10);
                 return runWithCostContext({
@@ -440,7 +445,7 @@ export async function processDueMediaJobsFromSql(
                     nodeId: tenant.nodeId,
                     memberId: row.actor_id,
                     conversationId: buildSessionConversationId(tenant.nodeId, row.actor_id, day),
-                    interactionId: row.source_event_id,
+                    interactionId: row.event_id,
                     surface: 'cron',
                     bucketId: input.ticketId,
                     projectId: row.project_id,
@@ -483,7 +488,7 @@ export async function processDueMediaJobsFromSql(
                         audio_urls = ${JSON.stringify(mergedAudio)},
                         summary = ${nextSummary},
                         is_flagged = ${update.isMismatch ? true : sql`is_flagged`},
-                        potential_change = ${update.isMismatch ? true : sql`potential_change`},
+                        flag_type = ${update.isMismatch ? 'media_mismatch' : sql`flag_type`},
                         flag_reason = ${update.isMismatch && update.mismatchReason ? update.mismatchReason : sql`flag_reason`},
                         updated_at = NOW()
                     WHERE id = ${update.bucketId} AND node_id = ${update.nodeId}
@@ -500,8 +505,7 @@ export async function processDueMediaJobsFromSql(
                         SET job = ${jobTitle},
                             scope_description = ${summaryText},
                             labor = ${laborText},
-                            evidence = ${JSON.stringify(mergedImages)},
-                            potential_change = ${update.isMismatch ? true : sql`potential_change`}
+                            evidence = ${JSON.stringify(mergedImages)}
                         WHERE bucket_id = ${update.bucketId} AND company_id = ${update.nodeId}
                     `;
                 } else if (mergedImages.length > 0) {

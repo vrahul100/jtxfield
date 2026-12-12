@@ -21,6 +21,7 @@ interface CrewReport {
     hours: number | string | null;
     worker: string | null;
     status: string;
+    is_flagged?: boolean;
     flag_reason: string | null;
 }
 
@@ -132,7 +133,7 @@ export function ProjectCoordination() {
                         </div>
                         <p>{report.summary || 'Update with no text summary'}</p>
                         <p className="text-sm text-slate-600">{new Date(report.created_at).toLocaleString()} · {report.hours == null ? 'Hours unreported' : `${Number(report.hours)} h`} · {report.status.replace(/_/g, ' ')}</p>
-                        {report.flag_reason && <p className="text-sm text-amber-800">Review requested · {report.flag_reason}</p>}
+                        {report.is_flagged && report.flag_reason && <p className="text-sm text-amber-800">Review requested · {report.flag_reason}</p>}
                     </li>)}</ul>}
             </section>
         </div>}

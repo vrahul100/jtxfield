@@ -282,7 +282,7 @@ OUTPUT RULES (Return valid JSON ONLY):
   "hasExplicitHours": true, // true if hours were explicitly stated by worker, false if omitted
   "mentionedProjectId": 12, // Project ID if worker mentioned a known project in text/voice, otherwise null
   "language": "en" | "es", // "es" if Spanish detected
-  "isMismatch": false, // true ONLY if photo clearly contradicts the text trade (e.g. photo is brick masonry but text says electrical wiring)
+  "isMismatch": false, // true ONLY on a clear, high-confidence contradiction (e.g. photo is clearly brick masonry/landscaping while text says electrical panel, or photo is clearly not jobsite work like a blank screen/selfie/meme). Treat blurry, dark, wide-angle, material-pallet, or ambiguous jobsite photos as valid (isMismatch=false).
   "mismatchReason": "Photo shows brick masonry, but worker text states electrical", // or null
   "confidence": "high" | "medium" | "low"
 }
@@ -292,7 +292,7 @@ IMPORTANT:
 - If worker did not mention hours (e.g. sent only photo or description without time), set "hours": null and "hasExplicitHours": false.
 - If worker stated hours (e.g. "for 6 hours", "4.5h", "por 5 horas"), extract that number into "hours" and set "hasExplicitHours": true.
 - If worker explicitly stated a project name or site, match it to one of the KNOWN PROJECTS and return its ID in "mentionedProjectId".
-- If photo and text contradict, set isMismatch=true.`;
+- Be conservative with isMismatch: only set isMismatch=true when the photo unmistakably contradicts the stated trade or is obviously non-work/blank; when in doubt on a jobsite photo, set isMismatch=false.`;
 
         const startedAt = Date.now();
         const completion = await groq.chat.completions.create({
