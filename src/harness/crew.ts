@@ -837,8 +837,10 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
 
     private rowToTicket(row: Record<string, unknown>, defaultTimeZone = 'UTC'): CrewTicket {
         const meta = parseMeta(row.extracted_data as string | null);
-        const createdAtDate = row.created_at ? new Date(row.created_at as string | Date) : new Date();
-        const updatedAtDate = row.updated_at ? new Date(row.updated_at as string | Date) : createdAtDate;
+        const rawCreatedAt = row.created_at_utc ?? row.created_at;
+        const rawUpdatedAt = row.updated_at_utc ?? row.updated_at;
+        const createdAtDate = rawCreatedAt ? new Date(rawCreatedAt as string | Date) : new Date();
+        const updatedAtDate = rawUpdatedAt ? new Date(rawUpdatedAt as string | Date) : createdAtDate;
         const lifecycleState = (row.lifecycle_state as LifecycleState | null)
             ?? lifecycleFromStatus(row.status as string | null)
             ?? 'DRAFTING';
@@ -874,7 +876,17 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
     async getTicket(nodeId: number, ticketId: number): Promise<CrewTicket | null> {
         const tz = await this.getNodeTimeZone(nodeId);
         const rows = await this.sql`
-            SELECT b.*, p.name AS project_name
+            SELECT b.*, p.name AS project_name,
+                   CASE
+                       WHEN pg_typeof(b.created_at) = 'timestamp without time zone'::regtype
+                           THEN (b.created_at AT TIME ZONE 'UTC')
+                       ELSE b.created_at
+                   END AS created_at_utc,
+                   CASE
+                       WHEN pg_typeof(b.updated_at) = 'timestamp without time zone'::regtype
+                           THEN (b.updated_at AT TIME ZONE 'UTC')
+                       ELSE b.updated_at
+                   END AS updated_at_utc
             FROM buckets b
             LEFT JOIN projects p ON p.id = b.project_id
             WHERE b.id = ${ticketId} AND b.node_id = ${nodeId}
@@ -886,7 +898,17 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
     async listMemberTickets(nodeId: number, memberId: number): Promise<CrewTicket[]> {
         const tz = await this.getNodeTimeZone(nodeId);
         const rows = await this.sql`
-            SELECT b.*, p.name AS project_name
+            SELECT b.*, p.name AS project_name,
+                   CASE
+                       WHEN pg_typeof(b.created_at) = 'timestamp without time zone'::regtype
+                           THEN (b.created_at AT TIME ZONE 'UTC')
+                       ELSE b.created_at
+                   END AS created_at_utc,
+                   CASE
+                       WHEN pg_typeof(b.updated_at) = 'timestamp without time zone'::regtype
+                           THEN (b.updated_at AT TIME ZONE 'UTC')
+                       ELSE b.updated_at
+                   END AS updated_at_utc
             FROM buckets b
             LEFT JOIN projects p ON p.id = b.project_id
             WHERE b.node_id = ${nodeId} AND b.member_id = ${memberId}
@@ -899,14 +921,34 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
         const tz = await this.getNodeTimeZone(nodeId);
         const rows = memberId !== undefined
             ? await this.sql`
-                SELECT b.*, p.name AS project_name
+                SELECT b.*, p.name AS project_name,
+                       CASE
+                           WHEN pg_typeof(b.created_at) = 'timestamp without time zone'::regtype
+                               THEN (b.created_at AT TIME ZONE 'UTC')
+                           ELSE b.created_at
+                       END AS created_at_utc,
+                       CASE
+                           WHEN pg_typeof(b.updated_at) = 'timestamp without time zone'::regtype
+                               THEN (b.updated_at AT TIME ZONE 'UTC')
+                           ELSE b.updated_at
+                       END AS updated_at_utc
                 FROM buckets b
                 LEFT JOIN projects p ON p.id = b.project_id
                 WHERE b.node_id = ${nodeId} AND b.member_id = ${memberId} AND b.lifecycle_state = 'DRAFTING'
                 ORDER BY b.id ASC
             `
             : await this.sql`
-                SELECT b.*, p.name AS project_name
+                SELECT b.*, p.name AS project_name,
+                       CASE
+                           WHEN pg_typeof(b.created_at) = 'timestamp without time zone'::regtype
+                               THEN (b.created_at AT TIME ZONE 'UTC')
+                           ELSE b.created_at
+                       END AS created_at_utc,
+                       CASE
+                           WHEN pg_typeof(b.updated_at) = 'timestamp without time zone'::regtype
+                               THEN (b.updated_at AT TIME ZONE 'UTC')
+                           ELSE b.updated_at
+                       END AS updated_at_utc
                 FROM buckets b
                 LEFT JOIN projects p ON p.id = b.project_id
                 WHERE b.node_id = ${nodeId} AND b.lifecycle_state = 'DRAFTING'
@@ -1807,20 +1849,41 @@ export class CrewCoordinator {
             });
         }
 
-        // 6. System 0 — Active photo burst window (< BURST_WINDOW_MS on an uncommitted hours-less DRAFTING ticket)
+        // 6. System 0 — Active photo burst window (< BURST_WINDOW_MS).
+        //    Handles multi-photo WhatsApp albums whether photo #1 was bare (DRAFTING),
+        //    captioned with hours (ACTIVE_TODAY / PENDING_PROJECT), or delivered out of order.
         if (mediaRefs.length > 0 && isBurstContinuation(text, mediaRefs.length)) {
-            const drafts = await this.domain.listDraftingTickets(nodeId, actor.id);
-            const activeBurst = [...drafts]
-                .reverse()
-                .find((d) => !d.missingPhoto && d.hours === null && now.getTime() - Date.parse(d.updatedAt) <= BURST_WINDOW_MS);
+            const memberTickets = await this.domain.listMemberTickets(nodeId, actor.id);
+            const activeBurst = [...memberTickets]
+                .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || b.id - a.id)
+                .find((t) => {
+                    if (!isEditable(t.lifecycleState) || t.missingPhoto || t.mediaRefs.length === 0) return false;
+                    const ageMs = now.getTime() - Date.parse(t.updatedAt);
+                    return ageMs <= BURST_WINDOW_MS;
+                });
 
             if (activeBurst) {
                 activeBurst.mediaRefs = Array.from(new Set([...activeBurst.mediaRefs, ...mediaRefs]));
+                if (audioRefs.length > 0) {
+                    activeBurst.audioRefs = Array.from(new Set([...activeBurst.audioRefs, ...audioRefs]));
+                }
                 if (turn.messageSid && !activeBurst.messageSids.includes(turn.messageSid)) {
                     activeBurst.messageSids.push(turn.messageSid);
                 }
                 activeBurst.updatedAt = nowIso;
                 await this.domain.saveTicket(activeBurst);
+                if (activeBurst.lifecycleState === 'ACTIVE_TODAY') {
+                    await this.domain.syncTimesheetForTicket(activeBurst);
+                }
+
+                const photoCount = activeBurst.mediaRefs.length;
+                const reply = activeBurst.lifecycleState === 'DRAFTING'
+                    ? (lang === 'es'
+                        ? `Foto agregada al borrador #${activeBurst.id}.`
+                        : `Added photo to draft #${activeBurst.id}.`)
+                    : (lang === 'es'
+                        ? `Foto agregada al ticket #${activeBurst.id} (${photoCount} fotos).`
+                        : `Added photo to ticket #${activeBurst.id} (${photoCount} photos).`);
 
                 return finish({
                     handled: true,
@@ -1828,9 +1891,131 @@ export class CrewCoordinator {
                     revision: activeBurst.revision,
                     lifecycleState: activeBurst.lifecycleState,
                     verdict: { decision: 'ALLOW_FREEFORM' },
+                    reply,
+                });
+            }
+        }
+
+        // 6b. Out-of-order multi-photo burst: a bare photo arrived milliseconds earlier (opening
+        //     a fresh bare DRAFTING ticket) and the captioned photo from the same album arrives now.
+        if (mediaRefs.length > 0 && text.trim().length > 0) {
+            const drafts = await this.domain.listDraftingTickets(nodeId, actor.id);
+            const bareBurstDraft = [...drafts]
+                .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || b.id - a.id)
+                .find((d) =>
+                    !d.missingPhoto
+                    && d.hours === null
+                    && !d.rawText.trim()
+                    && d.mediaRefs.length > 0
+                    && now.getTime() - Date.parse(d.updatedAt) <= BURST_WINDOW_MS
+                );
+
+            if (bareBurstDraft) {
+                const burstHours = extractStatedHours(text);
+                const burstBlocker = extractBlockerSignal(text);
+                const burstReadiness = extractReadinessSignal(text);
+                const burstSummary = extractWorkSummary(text, projects);
+                const scopeRes = await this.resolveActorScope(nodeId, actor, text, projects, now);
+                const resolvedScope = scopeRes.resolved
+                    ?? (bareBurstDraft.scopeRef
+                        ? { scopeRef: bareBurstDraft.scopeRef, name: bareBurstDraft.projectName ?? bareBurstDraft.scopeRef }
+                        : null);
+
+                bareBurstDraft.mediaRefs = Array.from(new Set([...bareBurstDraft.mediaRefs, ...mediaRefs]));
+                if (audioRefs.length > 0) {
+                    bareBurstDraft.audioRefs = Array.from(new Set([...bareBurstDraft.audioRefs, ...audioRefs]));
+                }
+                if (turn.messageSid && !bareBurstDraft.messageSids.includes(turn.messageSid)) {
+                    bareBurstDraft.messageSids.push(turn.messageSid);
+                }
+                bareBurstDraft.rawText = text;
+                bareBurstDraft.summary = burstSummary;
+                if (burstBlocker) bareBurstDraft.blocker = burstBlocker;
+                if (burstReadiness) bareBurstDraft.readiness = burstReadiness;
+                if (resolvedScope) {
+                    bareBurstDraft.scopeRef = resolvedScope.scopeRef;
+                    bareBurstDraft.projectName = resolvedScope.name;
+                }
+
+                if (burstHours !== null) {
+                    bareBurstDraft.hours = burstHours;
+                    bareBurstDraft.isProgressOnly = false;
+                    if (!bareBurstDraft.scopeRef) {
+                        bareBurstDraft.lifecycleState = 'PENDING_PROJECT';
+                        bareBurstDraft.updatedAt = nowIso;
+                        await this.domain.saveTicket(bareBurstDraft);
+                        await this.commitSession(sessionHolder, (s) => {
+                            s.pendingTurn = {
+                                kind: 'expectation',
+                                expecting: 'PROJECT',
+                                targetTicketId: bareBurstDraft.id,
+                                targetRevision: bareBurstDraft.revision,
+                                scopeKind: 'project',
+                                scopeRef: '',
+                                expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                            } satisfies ArmedExpectation;
+                        });
+                        return finish({
+                            handled: true,
+                            ticketId: bareBurstDraft.id,
+                            revision: bareBurstDraft.revision,
+                            lifecycleState: 'PENDING_PROJECT',
+                            verdict: { decision: 'ALLOW_FREEFORM' },
+                            reply: formatProjectSelectPrompt(lang, burstSummary, projects),
+                        });
+                    }
+
+                    bareBurstDraft.lifecycleState = 'ACTIVE_TODAY';
+                    bareBurstDraft.revision += 1;
+                    bareBurstDraft.updatedAt = nowIso;
+                    await this.domain.saveTicket(bareBurstDraft);
+                    await this.domain.syncTimesheetForTicket(bareBurstDraft);
+                    await this.domain.updateMemberProjectCache(nodeId, actor.id, bareBurstDraft.scopeRef, nowIso);
+
+                    const undoAction: CrewUndoAction = {
+                        ticketId: bareBurstDraft.id,
+                        bucketId: bareBurstDraft.id,
+                        postEditRevision: bareBurstDraft.revision,
+                        previousHours: null,
+                        previousMediaRefs: [],
+                        previousLifecycleState: 'DRAFTING',
+                        expiresAt: new Date(now.getTime() + UNDO_WINDOW_MS).toISOString(),
+                    };
+                    await this.commitSession(sessionHolder, (s) => {
+                        s.pendingTurn = null;
+                        s.lastUndoableAction = undoAction;
+                        s.shiftReconciled = false;
+                    });
+
+                    const evidence = this.buildEvidenceEvent(bareBurstDraft, source, actor.id, nowIso, correlationKey);
+                    await this.storage.appendEvidence(evidence);
+
+                    return finish({
+                        handled: true,
+                        ticketId: bareBurstDraft.id,
+                        revision: bareBurstDraft.revision,
+                        lifecycleState: 'ACTIVE_TODAY',
+                        verdict: { decision: 'ALLOW_FREEFORM' },
+                        evidence,
+                        reply: formatCommittedWorkReply(lang, bareBurstDraft),
+                    });
+                }
+
+                // Captioned photo without stated hours -> stay in DRAFTING on the same burst ticket
+                bareBurstDraft.updatedAt = nowIso;
+                await this.domain.saveTicket(bareBurstDraft);
+                if (bareBurstDraft.scopeRef) {
+                    await this.domain.updateMemberProjectCache(nodeId, actor.id, bareBurstDraft.scopeRef, nowIso);
+                }
+                return finish({
+                    handled: true,
+                    ticketId: bareBurstDraft.id,
+                    revision: bareBurstDraft.revision,
+                    lifecycleState: 'DRAFTING',
+                    verdict: { decision: 'ALLOW_FREEFORM' },
                     reply: lang === 'es'
-                        ? `Foto agregada al borrador #${activeBurst.id}.`
-                        : `Added photo to draft #${activeBurst.id}.`,
+                        ? `Foto agregada al borrador #${bareBurstDraft.id}.`
+                        : `Added photo to draft #${bareBurstDraft.id}.`,
                 });
             }
         }
@@ -2667,6 +2852,8 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
 
     if (!input.messageSid) {
         return pgStorage.withTransaction(async (txStorage, tx) => {
+            // Serialize concurrent turns (e.g. multi-photo WhatsApp bursts) per actor.
+            await tx`SELECT pg_advisory_xact_lock(${nodeId}, ${actor.id})`;
             const domain = new PostgresCrewDomainStore(tx as unknown as Sql, {
                 source: input.source ?? 'whatsapp',
                 fromPhone: actor.phone,
@@ -2721,6 +2908,9 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
     let capturedResult: CrewTurnResult | null = null;
     let mediaJobEnqueued = false;
     const processed = await pgStorage.processReceipt(tenant, source, async (lockedReceipt, txStorage, tx) => {
+        // Serialize concurrent webhooks for the same worker (e.g. 3-photo WhatsApp bursts
+        // delivered simultaneously) so follow-up photos always see the first photo's ticket.
+        await tx`SELECT pg_advisory_xact_lock(${nodeId}, ${actor.id})`;
         // When the webhook records the receipt before voice transcription, lockedReceipt.text
         // may still be empty while `text` holds the normalized transcript for this turn.
         const effectiveReceipt: InboundReceipt =

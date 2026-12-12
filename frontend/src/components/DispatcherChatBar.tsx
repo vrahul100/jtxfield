@@ -241,10 +241,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                 <div className="min-w-0">
                     <div className="flex items-center gap-2">
                         <Bot className="w-4 h-4 text-white flex-shrink-0" />
-                        <h2 className="text-sm font-bold text-white truncate">AI Dispatcher</h2>
-                        <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-accent-100 text-accent-950 rounded whitespace-nowrap">
-                            In-app · No Twilio
-                        </span>
+                        <h2 className="text-sm font-bold text-white truncate">AI Dispatcher</h2> 
                     </div>
                     {user?.role === 'SU' && companies.length > 1 ? (
                         <select

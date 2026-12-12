@@ -68,7 +68,7 @@ export interface MediaProcessorDependencies {
     copyMedia?: (job: MediaJob) => Promise<CopiedMediaUrls>;
     interpretImage?: (input: MediaInterpretationInput) => Promise<Pick<FastIntakeResult, 'theme' | 'isMismatch' | 'mismatchReason'>>;
     loadProjectContext?: (job: MediaJob) => Promise<{ projectName: string; availableProjects: Array<{ id: number; name: string }> }>;
-    updateTicketMedia: (update: TicketMediaUpdate) => Promise<void>;
+    updateTicketMedia: (update: TicketMediaUpdate, job?: MediaJob) => Promise<void>;
 }
 
 export type MediaJobOutcome =
@@ -199,7 +199,7 @@ export async function processDueMediaJobs(
                 visionSummary,
                 isMismatch,
                 mismatchReason,
-            });
+            }, job);
 
             // Enrich EvidenceEvent summary when vision produced a non-generic description,
             // preserving existing worker-stated hours, blockers, and readiness untouched.
@@ -463,58 +463,71 @@ export async function processDueMediaJobsFromSql(
                     availableProjects: projectRows,
                 };
             },
-            updateTicketMedia: async (update) => {
-                const [bucket] = await sql<{ summary: string | null; hours: string | number | null; image_urls: string | null; audio_urls: string | null }[]>`
-                    SELECT summary, hours, image_urls, audio_urls FROM buckets
-                    WHERE id = ${update.bucketId} AND node_id = ${update.nodeId}
-                `;
-                if (!bucket) return;
-
-                const nextSummary = isGenericSummary(bucket.summary) && update.visionSummary
-                    ? update.visionSummary
-                    : bucket.summary;
-                const existingImages = parseJsonStringArray(bucket.image_urls);
-                const existingAudio = parseJsonStringArray(bucket.audio_urls);
-                const mergedImages = update.imageUrls.length > 0
-                    ? [...new Set([...existingImages.filter(u => !u.includes('twilio.com')), ...update.imageUrls])]
-                    : existingImages;
-                const mergedAudio = update.audioUrls.length > 0
-                    ? [...new Set([...existingAudio.filter(u => !u.includes('twilio.com')), ...update.audioUrls])]
-                    : existingAudio;
-
-                await sql`
-                    UPDATE buckets
-                    SET image_urls = ${JSON.stringify(mergedImages)},
-                        audio_urls = ${JSON.stringify(mergedAudio)},
-                        summary = ${nextSummary},
-                        is_flagged = ${update.isMismatch ? true : sql`is_flagged`},
-                        flag_type = ${update.isMismatch ? 'media_mismatch' : sql`flag_type`},
-                        flag_reason = ${update.isMismatch && update.mismatchReason ? update.mismatchReason : sql`flag_reason`},
-                        updated_at = NOW()
-                    WHERE id = ${update.bucketId} AND node_id = ${update.nodeId}
-                `;
-
-                // Keep linked timesheet row in sync with the extracted work summary and durable media URLs.
-                const summaryText = (nextSummary || '').trim();
-                const hoursNum = bucket.hours != null ? Number(bucket.hours) : null;
-                if (summaryText && hoursNum !== null && Number.isFinite(hoursNum) && hoursNum > 0) {
-                    const jobTitle = `${summaryText} - ${hoursNum}h`;
-                    const laborText = `${summaryText} for ${hoursNum}h`;
-                    await sql`
-                        UPDATE txns
-                        SET job = ${jobTitle},
-                            scope_description = ${summaryText},
-                            labor = ${laborText},
-                            evidence = ${JSON.stringify(mergedImages)}
-                        WHERE bucket_id = ${update.bucketId} AND company_id = ${update.nodeId}
+            updateTicketMedia: async (update, job) => {
+                // Serialize concurrent media-job updates for the same ticket (e.g. multi-photo bursts)
+                // so copied durable URLs from parallel jobs never overwrite each other.
+                await sql.begin(async (tx) => {
+                    const [bucket] = await tx<{ summary: string | null; hours: string | number | null; image_urls: string | null; audio_urls: string | null }[]>`
+                        SELECT summary, hours, image_urls, audio_urls FROM buckets
+                        WHERE id = ${update.bucketId} AND node_id = ${update.nodeId}
+                        FOR UPDATE
                     `;
-                } else if (mergedImages.length > 0) {
-                    await sql`
-                        UPDATE txns
-                        SET evidence = ${JSON.stringify(mergedImages)}
-                        WHERE bucket_id = ${update.bucketId} AND company_id = ${update.nodeId}
+                    if (!bucket) return;
+
+                    const nextSummary = isGenericSummary(bucket.summary) && update.visionSummary
+                        ? update.visionSummary
+                        : bucket.summary;
+                    const existingImages = parseJsonStringArray(bucket.image_urls);
+                    const existingAudio = parseJsonStringArray(bucket.audio_urls);
+                    const replacedRawImages = new Set(job?.imageUrls ?? []);
+                    const replacedRawAudio = new Set(job?.audioUrls ?? []);
+                    const retainedImages = replacedRawImages.size > 0
+                        ? existingImages.filter(u => !replacedRawImages.has(u))
+                        : existingImages.filter(u => !u.includes('twilio.com'));
+                    const retainedAudio = replacedRawAudio.size > 0
+                        ? existingAudio.filter(u => !replacedRawAudio.has(u))
+                        : existingAudio.filter(u => !u.includes('twilio.com'));
+                    const mergedImages = update.imageUrls.length > 0
+                        ? [...new Set([...retainedImages, ...update.imageUrls])]
+                        : existingImages;
+                    const mergedAudio = update.audioUrls.length > 0
+                        ? [...new Set([...retainedAudio, ...update.audioUrls])]
+                        : existingAudio;
+
+                    await tx`
+                        UPDATE buckets
+                        SET image_urls = ${JSON.stringify(mergedImages)},
+                            audio_urls = ${JSON.stringify(mergedAudio)},
+                            summary = ${nextSummary},
+                            is_flagged = ${update.isMismatch ? true : tx`is_flagged`},
+                            flag_type = ${update.isMismatch ? 'media_mismatch' : tx`flag_type`},
+                            flag_reason = ${update.isMismatch && update.mismatchReason ? update.mismatchReason : tx`flag_reason`},
+                            updated_at = NOW()
+                        WHERE id = ${update.bucketId} AND node_id = ${update.nodeId}
                     `;
-                }
+
+                    // Keep linked timesheet row in sync with the extracted work summary and durable media URLs.
+                    const summaryText = (nextSummary || '').trim();
+                    const hoursNum = bucket.hours != null ? Number(bucket.hours) : null;
+                    if (summaryText && hoursNum !== null && Number.isFinite(hoursNum) && hoursNum > 0) {
+                        const jobTitle = `${summaryText} - ${hoursNum}h`;
+                        const laborText = `${summaryText} for ${hoursNum}h`;
+                        await tx`
+                            UPDATE txns
+                            SET job = ${jobTitle},
+                                scope_description = ${summaryText},
+                                labor = ${laborText},
+                                evidence = ${JSON.stringify(mergedImages)}
+                            WHERE bucket_id = ${update.bucketId} AND company_id = ${update.nodeId}
+                        `;
+                    } else if (mergedImages.length > 0) {
+                        await tx`
+                            UPDATE txns
+                            SET evidence = ${JSON.stringify(mergedImages)}
+                            WHERE bucket_id = ${update.bucketId} AND company_id = ${update.nodeId}
+                        `;
+                    }
+                });
             },
         },
         { limit: options.limit, leaseMs: options.leaseMs, maxAttempts: options.maxAttempts },

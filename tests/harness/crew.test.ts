@@ -908,4 +908,175 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         expect(expired.lifecycleState).toBe('PENDING_PROJECT');
         expect(expired.reply).toContain('Select the project');
     });
+
+    it('groups 3 photos sent in 1 shot with caption + hours into ONE ACTIVE_TODAY ticket', async () => {
+        const { coordinator, domain } = setupHarness({ nextTicketId: 10 });
+        const ana: CrewMemberProfile = {
+            id: 20,
+            nodeId: 1,
+            name: 'Ana',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101'],
+        };
+        const t0 = new Date('2026-11-25T15:27:00.000Z');
+
+        // Photo 1 arrives with the album caption ("additional work for 5 hours")
+        const p1 = await coordinator.processTurn({
+            actor: ana,
+            text: 'additional work for 5 hours',
+            mediaRefs: ['https://media.example/shot-1.jpg'],
+            messageSid: 'SM-album-1',
+            now: t0,
+        });
+        expect(p1.handled).toBe(true);
+        expect(p1.ticketId).toBe(10);
+        expect(p1.lifecycleState).toBe('ACTIVE_TODAY');
+
+        // Photo 2 arrives 1s later with empty caption -> attaches to ticket #10 (NOT a new draft #11)
+        const p2 = await coordinator.processTurn({
+            actor: ana,
+            text: '',
+            mediaRefs: ['https://media.example/shot-2.jpg'],
+            messageSid: 'SM-album-2',
+            now: new Date(t0.getTime() + 1_000),
+        });
+        expect(p2.handled).toBe(true);
+        expect(p2.ticketId).toBe(10);
+        expect(p2.lifecycleState).toBe('ACTIVE_TODAY');
+        expect(p2.reply).toContain('#10');
+        expect(p2.reply).toContain('2 photos');
+
+        // Photo 3 arrives 2s later with empty caption -> attaches to ticket #10 (NOT a new draft #12)
+        const p3 = await coordinator.processTurn({
+            actor: ana,
+            text: '',
+            mediaRefs: ['https://media.example/shot-3.jpg'],
+            messageSid: 'SM-album-3',
+            now: new Date(t0.getTime() + 2_000),
+        });
+        expect(p3.handled).toBe(true);
+        expect(p3.ticketId).toBe(10);
+        expect(p3.reply).toContain('3 photos');
+
+        const allTickets = await domain.listMemberTickets(1, ana.id);
+        expect(allTickets).toHaveLength(1);
+        expect(allTickets[0].hours).toBe(5);
+        expect(allTickets[0].mediaRefs).toEqual([
+            'https://media.example/shot-1.jpg',
+            'https://media.example/shot-2.jpg',
+            'https://media.example/shot-3.jpg',
+        ]);
+
+        const ts = await coordinator.getTimesheet(1, ana.id, '2026-11-25');
+        expect(ts.totalHours).toBe(5);
+        expect(ts.entries).toHaveLength(1);
+        expect(ts.entries[0].mediaRefs).toHaveLength(3);
+    });
+
+    it('merges out-of-order multi-photo album (bare photo first, captioned photo second, bare third) into ONE ticket', async () => {
+        const { coordinator, domain } = setupHarness({ nextTicketId: 20 });
+        const ana: CrewMemberProfile = {
+            id: 20,
+            nodeId: 1,
+            name: 'Ana',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101'],
+        };
+        const t0 = new Date('2026-11-25T15:30:00.000Z');
+
+        // Bare photo 2 arrives first -> DRAFTING #20
+        const bareFirst = await coordinator.processTurn({
+            actor: ana,
+            text: '',
+            mediaRefs: ['https://media.example/oo-2.jpg'],
+            messageSid: 'SM-oo-1',
+            now: t0,
+        });
+        expect(bareFirst.ticketId).toBe(20);
+        expect(bareFirst.lifecycleState).toBe('DRAFTING');
+
+        // Captioned photo 1 arrives 500ms later -> merges into #20 and commits ACTIVE_TODAY
+        const captionedSecond = await coordinator.processTurn({
+            actor: ana,
+            text: 'additional work for 5 hours',
+            mediaRefs: ['https://media.example/oo-1.jpg'],
+            messageSid: 'SM-oo-2',
+            now: new Date(t0.getTime() + 500),
+        });
+        expect(captionedSecond.ticketId).toBe(20);
+        expect(captionedSecond.lifecycleState).toBe('ACTIVE_TODAY');
+
+        // Bare photo 3 arrives 1s later -> attaches to #20
+        const bareThird = await coordinator.processTurn({
+            actor: ana,
+            text: '',
+            mediaRefs: ['https://media.example/oo-3.jpg'],
+            messageSid: 'SM-oo-3',
+            now: new Date(t0.getTime() + 1_000),
+        });
+        expect(bareThird.ticketId).toBe(20);
+
+        const allTickets = await domain.listMemberTickets(1, ana.id);
+        expect(allTickets).toHaveLength(1);
+        expect(allTickets[0].hours).toBe(5);
+        expect(allTickets[0].mediaRefs).toHaveLength(3);
+    });
+
+    it('groups 3 photos sent in 1 shot into ONE PENDING_PROJECT draft before project selection', async () => {
+        const worker: CrewMemberProfile = {
+            id: 31,
+            nodeId: 1,
+            name: 'Mateo',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['101', '102'],
+        };
+        const { coordinator, domain } = setupHarness({ nextTicketId: 30, members: [worker] });
+        const t0 = new Date('2026-11-25T15:40:00.000Z');
+
+        const p1 = await coordinator.processTurn({
+            actor: worker,
+            text: 'masonry repair 4 hours',
+            mediaRefs: ['https://media.example/pp-1.jpg'],
+            messageSid: 'SM-pp-1',
+            now: t0,
+        });
+        expect(p1.ticketId).toBe(30);
+        expect(p1.lifecycleState).toBe('PENDING_PROJECT');
+
+        const p2 = await coordinator.processTurn({
+            actor: worker,
+            text: '',
+            mediaRefs: ['https://media.example/pp-2.jpg'],
+            messageSid: 'SM-pp-2',
+            now: new Date(t0.getTime() + 1_000),
+        });
+        expect(p2.ticketId).toBe(30);
+        expect(p2.lifecycleState).toBe('PENDING_PROJECT');
+
+        const p3 = await coordinator.processTurn({
+            actor: worker,
+            text: '',
+            mediaRefs: ['https://media.example/pp-3.jpg'],
+            messageSid: 'SM-pp-3',
+            now: new Date(t0.getTime() + 2_000),
+        });
+        expect(p3.ticketId).toBe(30);
+
+        const picked = await coordinator.processTurn({
+            actor: worker,
+            text: '1',
+            messageSid: 'SM-pp-4',
+            now: new Date(t0.getTime() + 10_000),
+        });
+        expect(picked.ticketId).toBe(30);
+        expect(picked.lifecycleState).toBe('ACTIVE_TODAY');
+
+        const allTickets = await domain.listMemberTickets(1, worker.id);
+        expect(allTickets).toHaveLength(1);
+        expect(allTickets[0].mediaRefs).toHaveLength(3);
+        expect(allTickets[0].hours).toBe(4);
+    });
 });
