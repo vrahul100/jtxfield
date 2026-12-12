@@ -68,7 +68,7 @@ export function Sidebar({ open, onClose }: SidebarProps) {
                 <nav aria-label="Main navigation" className="space-y-6 p-4 pt-5">
                     {groups.map(group => (
                         <div key={group.label}>
-                            <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-primary-100">{group.label}</p>
+                            <p className="mb-2 px-3 text-lg font-bold uppercase tracking-wider text-primary-100">{group.label}</p>
                             <ul className="space-y-1">
                                 {group.links.map(({ to, label, icon: Icon }) => (
                                     <li key={to}>
