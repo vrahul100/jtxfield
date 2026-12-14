@@ -33,6 +33,12 @@ interface SummaryData {
         totalHours: number;
         activeProjects: number;
         activeMembers: number;
+        siteChecks?: {
+            directConfirmed: number;
+            carriedForward: number;
+            offSite: number;
+            notConfirmed: number;
+        };
     };
     byProject: ProjectSummary[];
     byMember: MemberSummary[];
@@ -243,6 +249,38 @@ export function Reports() {
                             </div>
                         </div>
 
+                        {/* Honest Site Check Coverage Breakdown */}
+                        {data?.summary.siteChecks && (
+                            <div className="card p-4 bg-white border border-slate-200 rounded-xl shadow-xs">
+                                <div className="flex items-center justify-between mb-3">
+                                    <span className="text-xs font-black uppercase tracking-wider text-slate-700">
+                                        📍 Site Check Coverage (Device-Reported)
+                                    </span>
+                                    <span className="text-[11px] text-slate-500">
+                                        Direct checks and prior same-job checks are counted separately
+                                    </span>
+                                </div>
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                    <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200">
+                                        <div className="text-[11px] font-bold text-emerald-800 uppercase">Direct Confirmed</div>
+                                        <div className="text-xl font-black text-emerald-950">{data.summary.siteChecks.directConfirmed}</div>
+                                    </div>
+                                    <div className="p-3 rounded-lg bg-sky-50 border border-sky-200">
+                                        <div className="text-[11px] font-bold text-sky-800 uppercase">Prior Job Check</div>
+                                        <div className="text-xl font-black text-sky-950">{data.summary.siteChecks.carriedForward}</div>
+                                    </div>
+                                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200">
+                                        <div className="text-[11px] font-bold text-amber-800 uppercase">Off-Site</div>
+                                        <div className="text-xl font-black text-amber-950">{data.summary.siteChecks.offSite}</div>
+                                    </div>
+                                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                                        <div className="text-[11px] font-bold text-slate-600 uppercase">Not Confirmed</div>
+                                        <div className="text-xl font-black text-slate-900">{data.summary.siteChecks.notConfirmed}</div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
                         {/* Projects Table */}
                         <div className="card bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
                             <div className="p-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
@@ -325,6 +363,38 @@ export function Reports() {
                                 </div>
                             </div>
                         </div>
+
+                        {/* Honest Site Check Coverage Breakdown */}
+                        {data?.summary.siteChecks && (
+                            <div className="card p-4 bg-white border border-slate-200 rounded-xl shadow-xs">
+                                <div className="flex items-center justify-between mb-3">
+                                    <span className="text-xs font-black uppercase tracking-wider text-slate-700">
+                                        📍 Site Check Coverage (Device-Reported)
+                                    </span>
+                                    <span className="text-[11px] text-slate-500">
+                                        Direct checks and prior same-job checks are counted separately
+                                    </span>
+                                </div>
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                    <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200">
+                                        <div className="text-[11px] font-bold text-emerald-800 uppercase">Direct Confirmed</div>
+                                        <div className="text-xl font-black text-emerald-950">{data.summary.siteChecks.directConfirmed}</div>
+                                    </div>
+                                    <div className="p-3 rounded-lg bg-sky-50 border border-sky-200">
+                                        <div className="text-[11px] font-bold text-sky-800 uppercase">Prior Job Check</div>
+                                        <div className="text-xl font-black text-sky-950">{data.summary.siteChecks.carriedForward}</div>
+                                    </div>
+                                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200">
+                                        <div className="text-[11px] font-bold text-amber-800 uppercase">Off-Site</div>
+                                        <div className="text-xl font-black text-amber-950">{data.summary.siteChecks.offSite}</div>
+                                    </div>
+                                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                                        <div className="text-[11px] font-bold text-slate-600 uppercase">Not Confirmed</div>
+                                        <div className="text-xl font-black text-slate-900">{data.summary.siteChecks.notConfirmed}</div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
 
                         {/* Member Table */}
                         <div className="card bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">

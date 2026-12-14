@@ -55,6 +55,7 @@ export function Tickets() {
     const nodeId = searchParams.get('nodeId');
     const projectFilter = searchParams.get('project') || 'all';
     const changeFilter = searchParams.get('change') || 'all';
+    const locationFilter = searchParams.get('location') || 'all';
     const sortCombined = searchParams.get('sort') || 'created_at:desc';
     const urlSearch = searchParams.get('q') || '';
     const pageRaw = Number(searchParams.get('page'));
@@ -143,6 +144,7 @@ export function Tickets() {
             if (statusFilter !== 'all') params.append('status', statusFilter);
             if (projectFilter !== 'all') params.append('projectId', projectFilter);
             if (changeFilter !== 'all') params.append('potentialChange', changeFilter);
+            if (locationFilter !== 'all') params.append('locationStatus', locationFilter);
             params.append('sortBy', sortBy || 'created_at');
             params.append('order', sortOrder || 'desc');
             params.append('page', page.toString());
@@ -176,7 +178,7 @@ export function Tickets() {
                 setRefreshing(false);
             }
         }
-    }, [nodeId, statusFilter, projectFilter, sortCombined, urlSearch, changeFilter, page]);
+    }, [nodeId, statusFilter, projectFilter, sortCombined, urlSearch, changeFilter, locationFilter, page]);
 
     useEffect(() => {
         fetchBuckets();
@@ -467,7 +469,7 @@ export function Tickets() {
                             />
                         </div>
 
-                        <div className="grid shrink-0 grid-cols-2 gap-1.5 sm:grid-cols-4">
+                        <div className="grid shrink-0 grid-cols-2 gap-1.5 sm:grid-cols-5">
                             {/* Status Filter */}
                             <select
                                 aria-label="Work log status"
@@ -522,6 +524,19 @@ export function Tickets() {
                                 <option value="all">All Flags</option>
                                 <option value="true">Possible extra work</option>
                                 <option value="false">No extra work flag</option>
+                            </select>
+
+                            {/* Site Check Location Filter */}
+                            <select
+                                aria-label="Site check status"
+                                value={locationFilter}
+                                onChange={(e) => updateListParam('location', e.target.value, 'all')}
+                                className="input-field min-w-0 px-2 text-xs"
+                            >
+                                <option value="all">All Site Checks</option>
+                                <option value="confirmed">Site Confirmed</option>
+                                <option value="off_site">Off-Site</option>
+                                <option value="not_confirmed">Not Confirmed</option>
                             </select>
                         </div>
                     </div>
@@ -593,8 +608,23 @@ export function Tickets() {
                                                 <td className="p-3 text-slate-600 whitespace-nowrap text-xs font-medium">
                                                     {dateStr}
                                                 </td>
-                                                <td className="p-3 text-slate-800 text-sm font-semibold truncate max-w-[160px]">
-                                                    {bucket.project_name || 'No Project'}
+                                                <td className="p-3 text-slate-800 text-sm font-semibold max-w-[175px]">
+                                                    <div className="truncate">{bucket.project_name || 'No Project'}</div>
+                                                    {bucket.location_status === 'confirmed' && bucket.location_source === 'direct' && (
+                                                        <span className="inline-block mt-0.5 px-1.5 py-0.2 text-[10px] font-bold rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                                            📍 Site confirmed
+                                                        </span>
+                                                    )}
+                                                    {bucket.location_status === 'confirmed' && bucket.location_source === 'inherited' && (
+                                                        <span className="inline-block mt-0.5 px-1.5 py-0.2 text-[10px] font-bold rounded bg-sky-50 text-sky-800 border border-sky-200">
+                                                            📍 Prior check
+                                                        </span>
+                                                    )}
+                                                    {bucket.location_status === 'off_site' && (
+                                                        <span className="inline-block mt-0.5 px-1.5 py-0.2 text-[10px] font-bold rounded bg-amber-50 text-amber-900 border border-amber-200">
+                                                            📍 Off-site
+                                                        </span>
+                                                    )}
                                                 </td>
                                                 <td className="p-3 text-slate-900 text-sm font-medium leading-snug max-w-[340px]">
                                                     <span className="line-clamp-2" title={bucket.summary || bucket.raw_text || ''}>
@@ -605,11 +635,32 @@ export function Tickets() {
                                                     {bucket.hours !== null ? `${bucket.hours} h` : '-'}
                                                 </td>
                                                 <td className="p-3 text-center">
-                                                    {bucket.potential_change ? (
-                                                        <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-accent-100 text-accent-950 text-xs font-bold border border-accent-300" title="Flagged Potential Change">⚠️ CO</span>
-                                                    ) : (
-                                                        <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-extrabold" title="Verified">✓</span>
-                                                    )}
+                                                    <div className="inline-flex flex-col items-center gap-1">
+                                                        {bucket.is_flagged && (
+                                                            <span
+                                                                className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-rose-100 text-rose-900 text-[11px] font-bold border border-rose-300 whitespace-nowrap"
+                                                                title={bucket.flag_reason || 'Photo/text mismatch flagged for review'}
+                                                            >
+                                                                ⚠️ {bucket.flag_type === 'media_mismatch' ? 'Photo' : 'Flag'}
+                                                            </span>
+                                                        )}
+                                                        {bucket.potential_change && (
+                                                            <span
+                                                                className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-accent-100 text-accent-950 text-xs font-bold border border-accent-300"
+                                                                title="Flagged Potential Change"
+                                                            >
+                                                                ⚠️ CO
+                                                            </span>
+                                                        )}
+                                                        {!bucket.is_flagged && !bucket.potential_change && (
+                                                            <span
+                                                                className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-extrabold"
+                                                                title="Verified"
+                                                            >
+                                                                ✓
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 </td>
                                                 <td className="p-3 text-center whitespace-nowrap">
                                                     <span className={`px-2.5 py-1 rounded-md text-xs font-bold uppercase tracking-wide border shadow-2xs ${getStatusColors(bucket.status)}`}>

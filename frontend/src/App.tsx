@@ -20,6 +20,7 @@ import { TicketDetail } from './pages/TicketDetail';
 import { RateCard } from './pages/RateCard';
 import { ProjectCoordination } from './pages/ProjectCoordination';
 import { ProjectTimeline } from './pages/ProjectTimeline';
+import { LocationCheck } from './pages/LocationCheck';
 import './index.css';
 
 function ProtectedRoute({
@@ -59,6 +60,7 @@ function App() {
                 <DispatcherChatProvider>
                 <Routes>
                     <Route path="/login" element={<Login />} />
+                    <Route path="/loc/:token" element={<LocationCheck />} />
                     <Route path="/crew" element={<ProtectedRoute><CrewDesk /></ProtectedRoute>} />
                     <Route
                         path="/tickets"

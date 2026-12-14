@@ -72,7 +72,7 @@ export async function createProject(c: Context, sql: Sql) {
     try {
         const user: User = c.get('user');
         const body = await getRequestBody(c);
-        const { name, nodeId, radius } = body;
+        const { name, nodeId, radius, latitude, longitude, address } = body;
 
         if (!name) {
             return c.json({ error: 'Project name is required' }, 400);
@@ -89,11 +89,20 @@ export async function createProject(c: Context, sql: Sql) {
             targetNodeId = nodeId;
         }
 
-        const radiusVal = radius !== undefined && radius !== '' ? parseInt(radius, 10) : null;
+        const radiusVal = radius !== undefined && radius !== '' && radius !== null ? parseInt(radius, 10) : null;
+        const latVal = latitude !== undefined && latitude !== '' && latitude !== null ? Number(latitude) : null;
+        const lngVal = longitude !== undefined && longitude !== '' && longitude !== null ? Number(longitude) : null;
+        if (latVal !== null && (!Number.isFinite(latVal) || latVal < -90 || latVal > 90)) {
+            return c.json({ error: 'Latitude must be between -90 and 90' }, 400);
+        }
+        if (lngVal !== null && (!Number.isFinite(lngVal) || lngVal < -180 || lngVal > 180)) {
+            return c.json({ error: 'Longitude must be between -180 and 180' }, 400);
+        }
+        const addressVal = typeof address === 'string' && address.trim() ? address.trim() : null;
 
         const [project] = await sql`
-            INSERT INTO projects (node_id, name, is_active, radius)
-            VALUES (${targetNodeId}, ${name}, true, ${radiusVal})
+            INSERT INTO projects (node_id, name, is_active, radius, latitude, longitude, address)
+            VALUES (${targetNodeId}, ${name}, true, ${radiusVal}, ${latVal}, ${lngVal}, ${addressVal})
             RETURNING *
         `;
 
@@ -113,7 +122,7 @@ export async function updateProject(c: Context, sql: Sql) {
         const user: User = c.get('user');
         const projectId = parseInt(c.req.param('id'));
         const body = await getRequestBody(c);
-        const { name, isActive, aliases, nodeId, radius } = body;
+        const { name, isActive, aliases, nodeId, radius, latitude, longitude, address } = body;
 
         // Convert undefined to null for postgres
         const nameVal = name ?? null;
@@ -127,6 +136,30 @@ export async function updateProject(c: Context, sql: Sql) {
             radiusUpdate = sql`, radius = ${radiusVal}`;
         }
 
+        let latUpdate = sql``;
+        if (latitude !== undefined) {
+            const latVal = latitude === '' || latitude === null ? null : Number(latitude);
+            if (latVal !== null && (!Number.isFinite(latVal) || latVal < -90 || latVal > 90)) {
+                return c.json({ error: 'Latitude must be between -90 and 90' }, 400);
+            }
+            latUpdate = sql`, latitude = ${latVal}`;
+        }
+
+        let lngUpdate = sql``;
+        if (longitude !== undefined) {
+            const lngVal = longitude === '' || longitude === null ? null : Number(longitude);
+            if (lngVal !== null && (!Number.isFinite(lngVal) || lngVal < -180 || lngVal > 180)) {
+                return c.json({ error: 'Longitude must be between -180 and 180' }, 400);
+            }
+            lngUpdate = sql`, longitude = ${lngVal}`;
+        }
+
+        let addressUpdate = sql``;
+        if (address !== undefined) {
+            const addressVal = typeof address === 'string' && address.trim() ? address.trim() : null;
+            addressUpdate = sql`, address = ${addressVal}`;
+        }
+
         // SU can change node_id, OM cannot
         const [project] = await sql`
             UPDATE projects
@@ -134,6 +167,9 @@ export async function updateProject(c: Context, sql: Sql) {
                 is_active = COALESCE(${isActiveVal}, is_active),
                 aliases = COALESCE(${aliasesVal}, aliases)
                 ${radiusUpdate}
+                ${latUpdate}
+                ${lngUpdate}
+                ${addressUpdate}
                 ${user.role === 'SU' && nodeIdVal ? sql`, node_id = ${nodeIdVal}` : sql``}
             WHERE id = ${projectId}
             ${user.role === 'OM' ? sql`AND node_id = ${user.nodeId}` : sql``}

@@ -21,6 +21,7 @@ import {
   runWithCostContext,
 } from '../services/costTracker.js';
 import { normalizeTwilioPayload } from '../utils/normalize.js'
+import { LOCATION_CONSENT_VERSION, parseLocationConsentCommand } from '../services/locationCheck.js';
 import { getRequestBody } from '../utils/request.js';
 import { t, getLang } from '../services/i18n.js'
 interface Member {
@@ -156,7 +157,17 @@ export const handleTwilioWebhook = async (c: Context, sql: Sql) => {
       const lang = getLang(confirmResult.member);
       const name = confirmResult.member?.full_name ? `, ${confirmResult.member.full_name}` : '';
       const team = confirmResult.nodeName ? ` (${confirmResult.nodeName})` : '';
-      const welcomeMsg = t(lang, 'welcome', { name, team });
+      let welcomeMsg = t(lang, 'welcome', { name, team });
+      if (confirmResult.member?.company_id) {
+        const [nodeCfg] = await sql<{ gps_site_check_enabled: boolean | null }[]>`
+          SELECT gps_site_check_enabled FROM nodes WHERE id = ${confirmResult.member.company_id} LIMIT 1
+        `.catch(() => []);
+        if (nodeCfg?.gps_site_check_enabled) {
+          welcomeMsg += lang === 'es'
+            ? '\n\n📍 Verificación opcional de obra: Jentyx registra la ubicación de tu dispositivo solo cuando inicias el día o cambias de obra—nunca en segundo plano. Responde UBICACION ON para activar (o UBICACION OFF cuando quieras).'
+            : '\n\n📍 Optional site check: Jentyx records your device location only when you start the day or switch jobs—never in the background. Reply LOCATION ON to enable (or LOCATION OFF anytime).';
+        }
+      }
       const logoUrl = process.env.JENTYX_LOGO_URL;
       const mediaXml = logoUrl ? `<Media>${escapeXml(logoUrl)}</Media>` : '';
 
@@ -296,6 +307,40 @@ Your message has been saved. An admin will add you to your project soon!`;
     return completeAndReply(msg);
   }
 
+  // 5d. CHECK FOR GPS LOCATION CONSENT COMMANDS (LOCATION ON / LOCATION OFF / UBICACION ON / OFF)
+  const locationConsentCmd = parseLocationConsentCommand(normalized.text);
+  if (locationConsentCmd) {
+    const lang = getLang(member);
+    if (locationConsentCmd === 'opt_in') {
+      await sql`
+        UPDATE members
+        SET location_consent_at = NOW(),
+            location_consent_version = ${LOCATION_CONSENT_VERSION}
+        WHERE id = ${member.id} AND company_id = ${member.company_id}
+      `;
+      const msg = lang === 'es'
+        ? '📍 Verificación de obra activada. Jentyx revisa la ubicación de tu dispositivo solo cuando tocas un enlace al iniciar o cambiar de obra — nunca en segundo plano. Responde UBICACION OFF cuando quieras desactivarla.'
+        : '📍 Location site checks enabled. Jentyx checks your device location only when you tap a link at job start or site switch — never in the background. Reply LOCATION OFF anytime to opt out.';
+      return completeAndReply(msg);
+    }
+    await sql`
+      UPDATE members
+      SET location_consent_at = NULL,
+          location_consent_version = 'revoked',
+          last_site_check_project_id = NULL,
+          last_site_check_bucket_id = NULL,
+          last_site_check_at = NULL,
+          last_site_check_date = NULL,
+          last_site_check_prompted_project_id = NULL,
+          last_site_check_prompted_date = NULL
+      WHERE id = ${member.id} AND company_id = ${member.company_id}
+    `;
+    const msg = lang === 'es'
+      ? 'Verificación de obra desactivada. Tus horas y tickets se siguen guardando normalmente. Responde UBICACION ON si quieres volver a activarla.'
+      : 'Location site checks turned off. Your hours and tickets still save normally. Reply LOCATION ON anytime to re-enable.';
+    return completeAndReply(msg);
+  }
+
   if (!isHarnessNodeEnabled(member.company_id)) {
     const message = getLang(member) === 'es'
       ? 'La coordinación por mensajes está pausada para tu equipo.'
@@ -380,6 +425,12 @@ Your message has been saved. An admin will add you to your project soon!`;
     }
   }
 
+  // Derive public base URL from the incoming webhook's forwarded host (e.g., ngrok)
+  // when FRONTEND_URL / PUBLIC_URL / APP_URL are not explicitly configured.
+  const fwdHost = c.req.header('x-forwarded-host') || c.req.header('host') || '';
+  const fwdProto = c.req.header('x-forwarded-proto') || (fwdHost.includes('localhost') ? 'http' : 'https');
+  const webhookBaseUrl = fwdHost ? `${fwdProto}://${fwdHost}` : undefined;
+
   // Quoted replies take precedence. Unquoted replies fall through from the work logger.
   const crewTurn = await handleCrewWebhookTurn({
     sql, member, text: intentText, imageUrls, audioUrls,
@@ -388,6 +439,7 @@ Your message has been saved. An admin will add you to your project soon!`;
     accountId: source.accountId,
     source: normalized.source,
     now: new Date(turnAt),
+    publicBaseUrl: webhookBaseUrl,
     replyToProviderId: replyToProviderId ?? undefined,
     workLogVerified: jevWorkLogVerified,
     resolveActiveTicketRelay: (tx) => findActiveTicketRelay(tx, member.company_id, member.id, new Date(turnAt)),

@@ -5,13 +5,16 @@ import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
 import { useConfirm } from '../lib/confirm';
-import { PencilIcon, TrashIcon, FileText } from 'lucide-react';
+import { PencilIcon, TrashIcon, FileText, MapPin } from 'lucide-react';
 interface Project {
     id: number;
     name: string;
     description: string;
     aliases: string | null;  // JSON string from database
     radius: number | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    address?: string | null;
     nodeId: number;
     node_id?: number;
     nodeName?: string;
@@ -77,10 +80,17 @@ export function Projects() {
         name: '',
         description: '',
         aliases: '',
-        radius: '',
+        address: '',
+        latitude: '',
+        longitude: '',
+        radius: '250',
         isActive: true,
         nodeId: '',
     });
+    const [locatingSite, setLocatingSite] = useState(false);
+    const [geocodingAddress, setGeocodingAddress] = useState(false);
+    const [gpsEnabled, setGpsEnabled] = useState<boolean | null>(null);
+    const [gpsSaving, setGpsSaving] = useState(false);
     const [searchInput, setSearchInput] = useState('');
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
@@ -160,6 +170,45 @@ export function Projects() {
         return () => listAbortRef.current?.abort();
     }, [fetchProjects]);
 
+    useEffect(() => {
+        if (user?.role === 'SU' && !user?.nodeId) return;
+        let cancelled = false;
+        (async () => {
+            try {
+                const res = await api<{ gpsSiteCheckEnabled?: boolean }>('/api/settings/gps');
+                if (!cancelled && typeof res.gpsSiteCheckEnabled === 'boolean') {
+                    setGpsEnabled(res.gpsSiteCheckEnabled);
+                }
+            } catch {
+                // Non-fatal if company has no nodeId
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [user?.role, user?.nodeId]);
+
+    const handleToggleGpsSiteCheck = async () => {
+        if (gpsEnabled === null) return;
+        setGpsSaving(true);
+        try {
+            const next = !gpsEnabled;
+            const res = await api<{ gpsSiteCheckEnabled: boolean }>('/api/settings/gps', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ gpsSiteCheckEnabled: next }),
+            });
+            setGpsEnabled(res.gpsSiteCheckEnabled);
+            toast.success(
+                res.gpsSiteCheckEnabled
+                    ? 'GPS Site Check enabled for your company. Opted-in crew will receive one-tap site check links on job transitions.'
+                    : 'GPS Site Check turned off for your company.'
+            );
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Failed to update GPS setting');
+        } finally {
+            setGpsSaving(false);
+        }
+    };
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         const url = editingId ? `/api/projects/${editingId}` : '/api/projects';
@@ -169,6 +218,9 @@ export function Projects() {
             name: formData.name,
             description: formData.description,
             aliases: formData.aliases.split(',').map(a => a.trim()).filter(Boolean),
+            address: formData.address.trim() || null,
+            latitude: formData.latitude.trim() === '' ? null : Number(formData.latitude),
+            longitude: formData.longitude.trim() === '' ? null : Number(formData.longitude),
             radius: formData.radius,
             isActive: formData.isActive,
         };
@@ -199,11 +251,86 @@ export function Projects() {
             name: project.name,
             description: project.description || '',
             aliases: parseAliases(project.aliases).join(', '),
-            radius: project.radius ? project.radius.toString() : '',
+            address: project.address || '',
+            latitude: project.latitude !== null && project.latitude !== undefined ? String(project.latitude) : '',
+            longitude: project.longitude !== null && project.longitude !== undefined ? String(project.longitude) : '',
+            radius: project.radius ? project.radius.toString() : '250',
             isActive: getIsActive(project),
             nodeId: getNodeId(project).toString(),
         });
         setShowForm(true);
+    };
+
+    const handleUseCurrentLocation = () => {
+        if (!('geolocation' in navigator)) {
+            toast.error('Browser geolocation is not available.');
+            return;
+        }
+        setLocatingSite(true);
+        const onSuccess = (pos: GeolocationPosition) => {
+            setFormData((prev) => ({
+                ...prev,
+                latitude: pos.coords.latitude.toFixed(6),
+                longitude: pos.coords.longitude.toFixed(6),
+            }));
+            setLocatingSite(false);
+            toast.success('Site coordinates populated from your current location.');
+        };
+        const onFinalError = (err: GeolocationPositionError) => {
+            setLocatingSite(false);
+            if (err.code === err.PERMISSION_DENIED) {
+                toast.error('Location permission denied. Enable Location Services for your browser, or use "Lookup from Address" / paste lat, lng.');
+            } else {
+                toast.error('macOS/browser could not resolve a location fix (ensure Wi-Fi & Location Services are on), or use "Lookup from Address" / paste lat, lng.');
+            }
+        };
+        // Try high-accuracy first, then automatically fall back to Wi-Fi/OS cached location
+        // (avoids macOS CoreLocation kCLErrorLocationUnknown on desktops without GPS hardware).
+        navigator.geolocation.getCurrentPosition(
+            onSuccess,
+            (err) => {
+                if (err.code === err.PERMISSION_DENIED) {
+                    onFinalError(err);
+                    return;
+                }
+                navigator.geolocation.getCurrentPosition(
+                    onSuccess,
+                    onFinalError,
+                    { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 }
+                );
+            },
+            { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
+        );
+    };
+
+    const handleLookupAddress = async () => {
+        const query = formData.address.trim();
+        if (!query) {
+            toast.error('Enter a site address first.');
+            return;
+        }
+        setGeocodingAddress(true);
+        try {
+            const res = await fetch(
+                `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
+                { headers: { Accept: 'application/json' } }
+            );
+            const results = (await res.json()) as Array<{ lat?: string; lon?: string; display_name?: string }>;
+            if (!Array.isArray(results) || results.length === 0 || !results[0].lat || !results[0].lon) {
+                toast.error('Address not found. Try a more specific street address or paste lat, lng from Google Maps.');
+                return;
+            }
+            setFormData((prev) => ({
+                ...prev,
+                latitude: Number(results[0].lat).toFixed(6),
+                longitude: Number(results[0].lon).toFixed(6),
+            }));
+            toast.success('Coordinates populated from address.');
+        } catch {
+            toast.error('Could not reach address lookup service. You can paste lat, lng manually.');
+        } finally {
+            setGeocodingAddress(false);
+        }
     };
 
     const handleDelete = async (id: number) => {
@@ -226,7 +353,7 @@ export function Projects() {
     };
 
     const resetForm = () => {
-        setFormData({ name: '', description: '', aliases: '', radius: '', isActive: true, nodeId: '' });
+        setFormData({ name: '', description: '', aliases: '', address: '', latitude: '', longitude: '', radius: '250', isActive: true, nodeId: '' });
         setEditingId(null);
         setShowForm(false);
     };
@@ -271,6 +398,31 @@ export function Projects() {
                         </div>
                     </div>
                 </div>
+
+                {/* Company GPS Site Check Toggle Banner (OM & SU with company) */}
+                {gpsEnabled !== null && (
+                    <div className={`card p-4 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border ${gpsEnabled ? 'bg-emerald-50/70 border-emerald-200' : 'bg-slate-50 border-slate-200'}`}>
+                        <div className="space-y-0.5">
+                            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                                <MapPin className={`w-4 h-4 ${gpsEnabled ? 'text-emerald-600' : 'text-slate-500'}`} />
+                                <span>Optional GPS Site Check: {gpsEnabled ? 'ON' : 'OFF'}</span>
+                            </div>
+                            <p className="text-xs text-slate-600">
+                                {gpsEnabled
+                                    ? 'Opted-in crew (text LOCATION ON or enable in Crew Directory) receive a one-tap site check link when starting the day or switching jobs.'
+                                    : 'Turn on to include an optional one-tap site check link in WhatsApp receipts for geocoded sites. Zero background tracking.'}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            disabled={gpsSaving}
+                            onClick={handleToggleGpsSiteCheck}
+                            className={`btn-sm flex-shrink-0 ${gpsEnabled ? 'btn-secondary' : 'btn-primary'}`}
+                        >
+                            {gpsSaving ? 'Saving...' : gpsEnabled ? 'Turn Off GPS Check' : 'Enable GPS Site Check'}
+                        </button>
+                    </div>
+                )}
 
                 {/* Search */}
                 <div className="card p-4 mb-6">
@@ -328,20 +480,95 @@ export function Projects() {
                                     Alternative names workers might use to refer to this project
                                 </p>
                             </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">
-                                    Geofence Radius (meters)
-                                </label>
-                                <input
-                                    type="number"
-                                    min="0"
-                                    value={formData.radius}
-                                    onChange={(e) => setFormData({ ...formData, radius: e.target.value })}
-                                    className="input-field"
-                                    placeholder="e.g. 50"
-                                />
-                                <p className="text-xs text-gray-500 mt-1">
-                                    Distance from center where work can be logged
+                            <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
+                                <div className="flex items-center justify-between flex-wrap gap-2">
+                                    <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+                                        <MapPin className="w-4 h-4 text-sky-600" />
+                                        <span>Site Geofence (Optional GPS Site Check)</span>
+                                    </div>
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <button
+                                            type="button"
+                                            onClick={handleLookupAddress}
+                                            disabled={geocodingAddress || !formData.address.trim()}
+                                            className="btn-secondary btn-sm text-xs disabled:opacity-50"
+                                        >
+                                            {geocodingAddress ? 'Looking up...' : '🔍 Lookup from address'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handleUseCurrentLocation}
+                                            disabled={locatingSite}
+                                            className="btn-secondary btn-sm text-xs"
+                                        >
+                                            {locatingSite ? 'Locating...' : '📍 Use my current location'}
+                                        </button>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-medium text-gray-700 mb-1">
+                                        Site Address
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={formData.address}
+                                        onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                                        className="input-field"
+                                        placeholder="1200 Main St, Austin, TX"
+                                    />
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">
+                                            Latitude
+                                        </label>
+                                        <input
+                                            type="text"
+                                            inputMode="decimal"
+                                            value={formData.latitude}
+                                            onChange={(e) => {
+                                                const val = e.target.value;
+                                                const pair = val.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+                                                if (pair) {
+                                                    setFormData({ ...formData, latitude: pair[1], longitude: pair[2] });
+                                                } else {
+                                                    setFormData({ ...formData, latitude: val });
+                                                }
+                                            }}
+                                            className="input-field"
+                                            placeholder="30.267200 (or paste lat, lng)"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">
+                                            Longitude
+                                        </label>
+                                        <input
+                                            type="number"
+                                            step="any"
+                                            value={formData.longitude}
+                                            onChange={(e) => setFormData({ ...formData, longitude: e.target.value })}
+                                            className="input-field"
+                                            placeholder="-97.743100"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">
+                                            Geofence Radius (m)
+                                        </label>
+                                        <input
+                                            type="number"
+                                            min="25"
+                                            max="5000"
+                                            value={formData.radius}
+                                            onChange={(e) => setFormData({ ...formData, radius: e.target.value })}
+                                            className="input-field"
+                                            placeholder="250"
+                                        />
+                                    </div>
+                                </div>
+                                <p className="text-xs text-gray-500">
+                                    Set coordinates to enable optional one-tap GPS site confirmation on job transitions (default 250m radius).
                                 </p>
                             </div>
                             <div className="flex items-center">
@@ -431,9 +658,17 @@ export function Projects() {
                                     {user?.role === 'SU' && (project.node_name || project.nodeName) && (
                                         <p className="text-sm text-gray-500 mb-2">Node: {project.node_name || project.nodeName}</p>
                                     )}
-                                    {project.radius !== null && project.radius !== undefined && (
-                                        <p className="text-sm text-gray-500 mb-2">📍 Radius: {project.radius}m</p>
-                                    )}
+                                    {project.latitude !== null && project.latitude !== undefined && project.longitude !== null && project.longitude !== undefined ? (
+                                        <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold mb-2">
+                                            <MapPin className="w-3.5 h-3.5" />
+                                            <span>
+                                                Geofence active ({project.radius || 250}m)
+                                                {project.address ? ` · ${project.address}` : ` · ${Number(project.latitude).toFixed(4)}, ${Number(project.longitude).toFixed(4)}`}
+                                            </span>
+                                        </p>
+                                    ) : project.radius !== null && project.radius !== undefined ? (
+                                        <p className="text-sm text-gray-500 mb-2">📍 Radius: {project.radius}m (set coordinates to activate GPS site check)</p>
+                                    ) : null}
                                 </div>
                                 <div className="flex items-center gap-2">
                                     <Link to={`/projects/${project.id}/coordination`} className="btn-secondary btn-sm">Plan &amp; updates</Link>

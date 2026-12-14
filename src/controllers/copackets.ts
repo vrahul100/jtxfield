@@ -2,6 +2,7 @@ import { Context } from 'hono';
 import { Sql } from 'postgres';
 import { User } from '../services/auth.js';
 import { getRequestBody } from '../utils/request.js';
+import { formatLocationAuditLabel } from '../services/locationCheck.js';
 import PDFDocument from 'pdfkit';
 import fs from 'fs';
 import path from 'path';
@@ -117,18 +118,40 @@ export async function generateCOPacketPDF(c: Context, sql: Sql) {
         doc.moveDown();
         
         let totalHours = 0;
+        let directConfirmedCount = 0;
+        let carriedForwardCount = 0;
+        let offSiteCount = 0;
+        let notConfirmedCount = 0;
         
         for (const t of tickets) {
             doc.fontSize(12).text(`Ticket ID: #${t.id} - Worker: ${t.member_name || 'Unknown'}`);
             doc.fontSize(10).text(`Project: ${t.project_name || 'Unknown'}`);
             doc.text(`Description: ${t.summary || t.transcripts || 'No description'}`);
             doc.text(`Hours: ${t.hours || 0}`);
+            const siteLabel = formatLocationAuditLabel(t);
+            doc.text(`Site Verification: ${siteLabel}`);
+            if (t.wa_received_timestamp) {
+                doc.text(`Message Received (Server): ${new Date(t.wa_received_timestamp).toLocaleString('en-US')}`);
+            }
+            if (t.wa_sent_timestamp) {
+                doc.text(`Message Sent (Provider): ${new Date(t.wa_sent_timestamp).toLocaleString('en-US')}`);
+            }
             doc.moveDown();
             totalHours += parseFloat(t.hours || '0');
+            if (t.location_status === 'confirmed' && t.location_source === 'inherited') carriedForwardCount += 1;
+            else if (t.location_status === 'confirmed') directConfirmedCount += 1;
+            else if (t.location_status === 'off_site') offSiteCount += 1;
+            else notConfirmedCount += 1;
         }
         
         doc.moveDown();
         doc.fontSize(14).text(`Total Hours: ${totalHours.toFixed(2)}`);
+        doc.fontSize(10).text(
+            `Site Check Breakdown — Direct: ${directConfirmedCount} · Prior job check: ${carriedForwardCount} · Off-site: ${offSiteCount} · Not confirmed: ${notConfirmedCount}`,
+        );
+        doc.fontSize(8).fillColor('#555555').text(
+            'Note: Site checks reflect device-reported location at check time (or an earlier check on the same job shift) and serve as corroborating evidence alongside photos and server receipt timestamps.',
+        );
         
         doc.end();
         

@@ -20,6 +20,7 @@ export async function getWorklog(c: Context, sql: Sql) {
         const potentialChange = c.req.query('potentialChange');
         const isFlagged = c.req.query('isFlagged');
         const flagType = c.req.query('flagType');
+        const locationStatus = c.req.query('locationStatus');
         const search = c.req.query('search') || '';
         const page = parseInt(c.req.query('page') || '1');
         const limit = parseInt(c.req.query('limit') || '20');
@@ -62,6 +63,9 @@ export async function getWorklog(c: Context, sql: Sql) {
         }
         if (flagType) {
             conditions.push(`b.flag_type = '${flagType.replace(/'/g, "''")}'`);
+        }
+        if (locationStatus && ['confirmed', 'not_confirmed', 'off_site'].includes(locationStatus)) {
+            conditions.push(`COALESCE(b.location_status, 'not_confirmed') = '${locationStatus}'`);
         }
 
         // Search across ID, member name, project name, raw text, AI summary, and transcripts
@@ -130,6 +134,14 @@ export async function getWorklog(c: Context, sql: Sql) {
                 b.updated_at,
                 b.wa_sent_timestamp,
                 b.wa_received_timestamp,
+                b.latitude,
+                b.longitude,
+                b.location_status,
+                b.location_source,
+                b.location_accuracy_m,
+                b.location_distance_m,
+                b.location_captured_at,
+                b.location_inherited_from_bucket_id,
                 b.node_id,
                 b.project_id,
                 b.member_id,

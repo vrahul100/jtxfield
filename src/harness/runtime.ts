@@ -11,6 +11,7 @@ import { processDueMediaJobsFromSql } from './media.js';
 import { listConstructionProjectCoordinators } from './constructionScopes.js';
 import { isHarnessNodeEnabled } from './rollout.js';
 import { reconcileTwilioUsageCosts } from '../services/costTracker.js';
+import { purgeExpiredRawCoordinates } from '../services/locationCheck.js';
 import type { CoordinationScope, Dispatcher, PackId, Tenant } from './types.js';
 import {
     runHarnessTick,
@@ -272,6 +273,13 @@ export async function runHarnessTickFromSql(
         await reconcileTwilioUsageCosts(sql);
     } catch (error) {
         console.warn('[CostTracker] Twilio reconciliation skipped:', error);
+    }
+
+    // Purge raw latitude/longitude older than each company's location_retention_days while keeping audit status.
+    try {
+        await purgeExpiredRawCoordinates(sql, options.clock?.() ?? new Date());
+    } catch (error) {
+        console.warn('[LocationCheck] Retention purge skipped:', error);
     }
 
     return tickResult;

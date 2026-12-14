@@ -17,6 +17,8 @@ vi.mock('../src/services/transactionService.js', () => ({
 
 import { createApp } from '../src/app.js';
 import { PostgresMediaJobQueue, processDueMediaJobsFromSql } from '../src/harness/media.js';
+import { handleCrewWebhookTurn } from '../src/harness/crew.js';
+import { purgeExpiredRawCoordinates } from '../src/services/locationCheck.js';
 import { createUser } from '../src/services/auth.js';
 import {
     buildSessionConversationId,
@@ -794,6 +796,7 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
     });
 
     it('Usage & Costs (SU only): metering, idempotency, summary, conversation drilldown, rates, and Twilio reconciliation', async () => {
+        await sql`DELETE FROM usage_events`;
         // OM is forbidden from all internal cost analytics endpoints
         expect((await req('GET', '/api/costs/summary', { cookie: omCookie })).status).toBe(403);
         expect((await req('GET', '/api/costs/conversations', { cookie: omCookie })).status).toBe(403);
@@ -956,5 +959,284 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect(flaggedRow.flag_type).toBe('media_mismatch');
         expect(flaggedRow.flag_reason).toContain('dirt/mulch');
         expect(flaggedRow.potential_change).toBe(false);
+    });
+
+    it('GPS Site Check end-to-end: picker, race safety, carry-forward, anti-nag, revocation, reports, and retention purge', async () => {
+        // 1. Enable GPS Site Check on company node via API
+        const enableRes = await req('PUT', `/api/nodes/${nodeId}`, {
+            cookie: suCookie,
+            body: {
+                name: 'Apex Builders',
+                gpsSiteCheckEnabled: true,
+                defaultGeofenceRadiusM: 250,
+                locationRetentionDays: 30,
+            },
+        });
+        expect(enableRes.status).toBe(200);
+        expect(enableRes.json.node.gps_site_check_enabled).toBe(true);
+        expect(enableRes.json.node.location_retention_days).toBe(30);
+
+        // 2. Create two geocoded sites (Site Alpha & Site Beta, ~2 km apart)
+        const siteARes = await req('POST', '/api/projects', {
+            cookie: omCookie,
+            body: {
+                name: 'Site Alpha GPS',
+                address: '100 Main St',
+                latitude: 30.2672,
+                longitude: -97.7431,
+                radius: 250,
+            },
+        });
+        expect(siteARes.status).toBe(200);
+        const siteAId = siteARes.json.project.id as number;
+
+        const siteBRes = await req('POST', '/api/projects', {
+            cookie: omCookie,
+            body: {
+                name: 'Site Beta GPS',
+                address: '500 North Blvd',
+                latitude: 30.2852,
+                longitude: -97.7431,
+                radius: 250,
+            },
+        });
+        expect(siteBRes.status).toBe(200);
+        const siteBId = siteBRes.json.project.id as number;
+
+        // 3. Create an active crew member and opt them into GPS checks
+        const [gpsWorker] = await sql`
+            INSERT INTO members (phone_number, full_name, status, company_id, role, member_kind, language_preference)
+            VALUES ('+15557778899', 'Carlos GPS', 'active', ${nodeId}, 'General Labor', 'worker', 'en')
+            RETURNING id, phone_number, full_name, language_preference
+        `;
+        const optInRes = await req('PUT', `/api/members/${gpsWorker.id}`, {
+            cookie: omCookie,
+            body: { locationConsent: true },
+        });
+        expect(optInRes.status).toBe(200);
+        expect(optInRes.json.member.location_consent_at).toBeTruthy();
+
+        const member = {
+            id: Number(gpsWorker.id),
+            company_id: nodeId,
+            full_name: 'Carlos GPS',
+            phone_number: '+15557778899',
+            language_preference: 'en',
+        };
+        const t0 = new Date();
+
+        // 4. Picker mode: worker logs hours with no cached project -> PENDING_PROJECT + picker link
+        const turn1 = await handleCrewWebhookTurn({
+            sql,
+            member,
+            text: '4 hours drywall',
+            messageSid: 'SM_GPS_PICK_1',
+            now: t0,
+        });
+        expect(turn1.handled).toBe(true);
+        expect(turn1.lifecycleState).toBe('PENDING_PROJECT');
+        const pickerMatch = turn1.reply.match(/\/loc\/([A-Za-z0-9_-]+)/);
+        expect(pickerMatch).toBeTruthy();
+        const pickerToken = pickerMatch![1];
+
+        // 4a. GET /api/loc/:token MUST be read-only (WhatsApp link preview safe)
+        const preview1 = await req('GET', `/api/loc/${pickerToken}`);
+        expect(preview1.status).toBe(200);
+        expect(preview1.json.ok).toBe(true);
+        expect(preview1.json.mode).toBe('picker');
+        const preview2 = await req('GET', `/api/loc/${pickerToken}`);
+        expect(preview2.status).toBe(200);
+        expect(preview2.json.ok).toBe(true);
+
+        // 4b. Weak GPS accuracy (>150m) returns low_accuracy_pick without consuming token
+        const weakPost = await req('POST', `/api/loc/${pickerToken}`, {
+            body: { latitude: 30.2673, longitude: -97.7431, accuracyMeters: 280 },
+        });
+        expect(weakPost.status).toBe(200);
+        expect(weakPost.json.status).toBe('low_accuracy_pick');
+
+        // 4c. Clean GPS fix at Site Alpha resolves PENDING_PROJECT via shared CrewCoordinator transition
+        const pickPost = await req('POST', `/api/loc/${pickerToken}`, {
+            body: { latitude: 30.2673, longitude: -97.7431, accuracyMeters: 18 },
+        });
+        expect(pickPost.status).toBe(200);
+        expect(pickPost.json.status).toBe('confirmed');
+        expect(pickPost.json.projectId).toBe(siteAId);
+
+        // Verify ticket committed, txns synced, direct location saved, and wa_received_timestamp recorded
+        const [ticket1Row] = await sql`
+            SELECT id, project_id, lifecycle_state, location_status, location_source,
+                   latitude, longitude, wa_received_timestamp, wa_sent_timestamp
+            FROM buckets WHERE id = ${turn1.ticketId!}
+        `;
+        expect(ticket1Row.project_id).toBe(siteAId);
+        expect(ticket1Row.lifecycle_state).toBe('ACTIVE_TODAY');
+        expect(ticket1Row.location_status).toBe('confirmed');
+        expect(ticket1Row.location_source).toBe('direct');
+        expect(Number(ticket1Row.latitude)).toBeCloseTo(30.2673, 4);
+        expect(ticket1Row.wa_received_timestamp).toBeTruthy();
+        expect(ticket1Row.wa_sent_timestamp).toBeNull();
+
+        const txns1 = await sql`SELECT time, project_id FROM txns WHERE bucket_id = ${turn1.ticketId!}`;
+        expect(txns1).toHaveLength(1);
+        expect(Number(txns1[0].time)).toBe(4);
+        expect(txns1[0].project_id).toBe(siteAId);
+
+        // 4d. Replay of consumed token MUST fail with 409
+        const replay = await req('POST', `/api/loc/${pickerToken}`, {
+            body: { latitude: 30.2673, longitude: -97.7431, accuracyMeters: 18 },
+        });
+        expect(replay.status).toBe(409);
+
+        // 5. Carry-forward on same job: 2nd log at Site Alpha inherits check WITHOUT copying raw coordinates & without prompting
+        const turn2 = await handleCrewWebhookTurn({
+            sql,
+            member,
+            text: '2 hours taping at Site Alpha GPS',
+            messageSid: 'SM_GPS_CARRY_2',
+            now: new Date(t0.getTime() + 10 * 60_000),
+        });
+        expect(turn2.handled).toBe(true);
+        expect(turn2.lifecycleState).toBe('ACTIVE_TODAY');
+        expect(turn2.reply).not.toContain('/loc/');
+
+        const [ticket2Row] = await sql`
+            SELECT location_status, location_source, location_inherited_from_bucket_id, latitude, longitude
+            FROM buckets WHERE id = ${turn2.ticketId!}
+        `;
+        expect(ticket2Row.location_status).toBe('confirmed');
+        expect(ticket2Row.location_source).toBe('inherited');
+        expect(ticket2Row.location_inherited_from_bucket_id).toBe(turn1.ticketId);
+        expect(ticket2Row.latitude).toBeNull();
+        expect(ticket2Row.longitude).toBeNull();
+
+        // 6. Job switch to Site Beta triggers confirm link, clears Site A carry-forward, and anti-nag prevents 2nd prompt if skipped
+        const turn3 = await handleCrewWebhookTurn({
+            sql,
+            member,
+            text: '3 hours electrical at Site Beta GPS',
+            messageSid: 'SM_GPS_SWITCH_3',
+            now: new Date(t0.getTime() + 20 * 60_000),
+        });
+        expect(turn3.handled).toBe(true);
+        expect(turn3.lifecycleState).toBe('ACTIVE_TODAY');
+        const confirmMatch = turn3.reply.match(/\/loc\/([A-Za-z0-9_-]+)/);
+        expect(confirmMatch).toBeTruthy();
+        const confirmToken = confirmMatch![1];
+
+        // Worker skips the link and logs again on Site Beta -> anti-nag MUST NOT prompt again!
+        const turn4 = await handleCrewWebhookTurn({
+            sql,
+            member,
+            text: '1 hour cleanup at Site Beta GPS',
+            messageSid: 'SM_GPS_ANTINAG_4',
+            now: new Date(t0.getTime() + 25 * 60_000),
+        });
+        expect(turn4.handled).toBe(true);
+        expect(turn4.reply).not.toContain('/loc/');
+
+        // Now worker taps the Site Beta confirm link from off-site (~5 km away) -> marked off_site, hours still saved
+        const offSitePost = await req('POST', `/api/loc/${confirmToken}`, {
+            body: { latitude: 30.3300, longitude: -97.7431, accuracyMeters: 15 },
+        });
+        expect(offSitePost.status).toBe(200);
+        expect(offSitePost.json.status).toBe('off_site');
+        const txns3 = await sql`SELECT time FROM txns WHERE bucket_id = ${turn3.ticketId!}`;
+        expect(txns3).toHaveLength(1);
+        expect(Number(txns3[0].time)).toBe(3);
+
+        // 7. Race condition: PENDING_PROJECT resolved by WhatsApp reply BEFORE stale web tap
+        // Expire project cache to force a fresh picker
+        await sql`
+            UPDATE members SET last_confirmed_project_id = NULL, project_confirmed_at = NULL
+            WHERE id = ${gpsWorker.id}
+        `;
+        const turn5 = await handleCrewWebhookTurn({
+            sql,
+            member,
+            text: '2 hours framing',
+            messageSid: 'SM_GPS_RACE_5',
+            now: new Date(t0.getTime() + 30 * 60_000),
+        });
+        expect(turn5.lifecycleState).toBe('PENDING_PROJECT');
+        const raceToken = turn5.reply.match(/\/loc\/([A-Za-z0-9_-]+)/)![1];
+
+        // WhatsApp resolves project first!
+        const waResolve = await handleCrewWebhookTurn({
+            sql,
+            member,
+            text: 'Site Alpha GPS',
+            messageSid: 'SM_GPS_RACE_WA_6',
+            now: new Date(t0.getTime() + 31 * 60_000),
+        });
+        expect(waResolve.lifecycleState).toBe('ACTIVE_TODAY');
+        // Should not double-prompt for a ticket that already received a picker link
+        expect(waResolve.reply).not.toContain('/loc/');
+
+        // Stale web tap arrives late -> returns already_resolved and does NOT overwrite project
+        const staleTap = await req('POST', `/api/loc/${raceToken}`, {
+            body: { latitude: 30.2852, longitude: -97.7431, accuracyMeters: 15 },
+        });
+        expect(staleTap.status).toBe(200);
+        expect(staleTap.json.status).toBe('already_resolved');
+        const [raceBucket] = await sql`SELECT project_id FROM buckets WHERE id = ${turn5.ticketId!}`;
+        expect(raceBucket.project_id).toBe(siteAId);
+
+        // 8. Consent revocation invalidates unconsumed token (403 consent_revoked)
+        await sql`
+            UPDATE members SET last_confirmed_project_id = NULL, project_confirmed_at = NULL
+            WHERE id = ${gpsWorker.id}
+        `;
+        const turn7 = await handleCrewWebhookTurn({
+            sql,
+            member,
+            text: '1 hour demo',
+            messageSid: 'SM_GPS_REVOKE_7',
+            now: new Date(t0.getTime() + 40 * 60_000),
+        });
+        const revokeToken = turn7.reply.match(/\/loc\/([A-Za-z0-9_-]+)/)![1];
+        const revokeRes = await req('PUT', `/api/members/${gpsWorker.id}`, {
+            cookie: omCookie,
+            body: { locationConsent: false },
+        });
+        expect(revokeRes.status).toBe(200);
+        const revokedTap = await req('POST', `/api/loc/${revokeToken}`, {
+            body: { latitude: 30.2673, longitude: -97.7431, accuracyMeters: 15 },
+        });
+        expect(revokedTap.status).toBe(403);
+        expect(revokedTap.json.reason).toBe('consent_revoked');
+
+        // 9. Worklog locationStatus filter & Reports summary honest breakdown
+        const wlConfirmed = await req('GET', `/api/worklog?locationStatus=confirmed&limit=50`, { cookie: omCookie });
+        expect(wlConfirmed.status).toBe(200);
+        const ids = wlConfirmed.json.buckets.map((b: any) => b.id);
+        expect(ids).toContain(turn1.ticketId);
+        expect(ids).toContain(turn2.ticketId);
+        expect(ids).not.toContain(turn3.ticketId);
+
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const repRes = await req('GET', `/api/reports/summary?startDate=${todayStr}&endDate=${todayStr}`, { cookie: omCookie });
+        expect(repRes.status).toBe(200);
+        expect(repRes.json.summary.siteChecks.directConfirmed).toBeGreaterThanOrEqual(1);
+        expect(repRes.json.summary.siteChecks.carriedForward).toBeGreaterThanOrEqual(1);
+        expect(repRes.json.summary.siteChecks.offSite).toBeGreaterThanOrEqual(1);
+
+        // 10. Retention purge strips raw coordinates older than location_retention_days while keeping audit status
+        await sql`
+            UPDATE buckets
+            SET location_captured_at = NOW() - INTERVAL '45 days'
+            WHERE id = ${turn1.ticketId!}
+        `;
+        const purged = await purgeExpiredRawCoordinates(sql);
+        expect(purged).toBeGreaterThanOrEqual(1);
+        const [afterPurge] = await sql`
+            SELECT latitude, longitude, location_status, location_source, location_distance_m
+            FROM buckets WHERE id = ${turn1.ticketId!}
+        `;
+        expect(afterPurge.latitude).toBeNull();
+        expect(afterPurge.longitude).toBeNull();
+        expect(afterPurge.location_status).toBe('confirmed');
+        expect(afterPurge.location_source).toBe('direct');
+        expect(afterPurge.location_distance_m).not.toBeNull();
     });
 });

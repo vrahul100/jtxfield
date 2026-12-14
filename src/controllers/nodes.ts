@@ -72,11 +72,21 @@ export async function updateNode(c: Context, sql: Sql) {
         // Convert undefined to null for postgres.js compatibility
         const name = body.name ?? null;
         const defaultHourlyRate = body.defaultHourlyRate ?? null;
+        const gpsSiteCheckEnabled = typeof body.gpsSiteCheckEnabled === 'boolean' ? body.gpsSiteCheckEnabled : null;
+        const defaultGeofenceRadiusM = body.defaultGeofenceRadiusM !== undefined && body.defaultGeofenceRadiusM !== ''
+            ? Math.max(25, Math.min(5000, parseInt(String(body.defaultGeofenceRadiusM), 10) || 250))
+            : null;
+        const locationRetentionDays = body.locationRetentionDays !== undefined && body.locationRetentionDays !== ''
+            ? Math.max(1, Math.min(3650, parseInt(String(body.locationRetentionDays), 10) || 90))
+            : null;
 
         const [node] = await sql`
             UPDATE nodes
             SET name = COALESCE(${name}, name),
-                default_hourly_rate = COALESCE(${defaultHourlyRate}, default_hourly_rate)
+                default_hourly_rate = COALESCE(${defaultHourlyRate}, default_hourly_rate),
+                gps_site_check_enabled = COALESCE(${gpsSiteCheckEnabled}, gps_site_check_enabled),
+                default_geofence_radius_m = COALESCE(${defaultGeofenceRadiusM}, default_geofence_radius_m),
+                location_retention_days = COALESCE(${locationRetentionDays}, location_retention_days)
             WHERE id = ${nodeId}
             RETURNING *
         `;
@@ -128,6 +138,80 @@ export async function deleteNode(c: Context, sql: Sql) {
         return c.json({ success: true });
     } catch (error: any) {
         console.error('[Nodes] Delete error:', error);
+        return c.json({ error: 'Internal server error' }, 500);
+    }
+}
+
+/**
+ * GET /api/settings/gps
+ * Get GPS Site Check settings for the authenticated OM's company (or SU's ?nodeId)
+ */
+export async function getGpsSettings(c: Context, sql: Sql) {
+    try {
+        const user = c.get('user') as { role: string; nodeId?: number | null };
+        const qNodeId = c.req.query('nodeId');
+        const targetNodeId = user.role === 'SU' && qNodeId ? parseInt(qNodeId, 10) : user.nodeId;
+        if (!targetNodeId) {
+            return c.json({ error: 'No company selected' }, 400);
+        }
+        const [node] = await sql`
+            SELECT id, name, gps_site_check_enabled, default_geofence_radius_m, location_retention_days
+            FROM nodes
+            WHERE id = ${targetNodeId}
+            LIMIT 1
+        `;
+        if (!node) return c.json({ error: 'Company not found' }, 404);
+        return c.json({
+            nodeId: node.id,
+            companyName: node.name,
+            gpsSiteCheckEnabled: Boolean(node.gps_site_check_enabled),
+            defaultGeofenceRadiusM: Number(node.default_geofence_radius_m ?? 250),
+            locationRetentionDays: Number(node.location_retention_days ?? 90),
+        });
+    } catch (error) {
+        console.error('[Nodes] Get GPS settings error:', error);
+        return c.json({ error: 'Internal server error' }, 500);
+    }
+}
+
+/**
+ * PUT /api/settings/gps
+ * Update GPS Site Check settings for the authenticated OM's company (or SU's nodeId)
+ */
+export async function updateGpsSettings(c: Context, sql: Sql) {
+    try {
+        const user = c.get('user') as { role: string; nodeId?: number | null };
+        const body = await c.req.json();
+        const targetNodeId = user.role === 'SU' && body.nodeId ? Number(body.nodeId) : user.nodeId;
+        if (!targetNodeId) {
+            return c.json({ error: 'No company selected' }, 400);
+        }
+        const gpsEnabled = typeof body.gpsSiteCheckEnabled === 'boolean' ? body.gpsSiteCheckEnabled : null;
+        const defaultRadius = body.defaultGeofenceRadiusM !== undefined && body.defaultGeofenceRadiusM !== ''
+            ? Math.max(25, Math.min(5000, Math.round(Number(body.defaultGeofenceRadiusM))))
+            : null;
+        const retentionDays = body.locationRetentionDays !== undefined && body.locationRetentionDays !== ''
+            ? Math.max(1, Math.min(365, Math.round(Number(body.locationRetentionDays))))
+            : null;
+
+        const [node] = await sql`
+            UPDATE nodes
+            SET gps_site_check_enabled = COALESCE(${gpsEnabled}, gps_site_check_enabled),
+                default_geofence_radius_m = COALESCE(${defaultRadius}, default_geofence_radius_m),
+                location_retention_days = COALESCE(${retentionDays}, location_retention_days)
+            WHERE id = ${targetNodeId}
+            RETURNING id, name, gps_site_check_enabled, default_geofence_radius_m, location_retention_days
+        `;
+        if (!node) return c.json({ error: 'Company not found' }, 404);
+        return c.json({
+            nodeId: node.id,
+            companyName: node.name,
+            gpsSiteCheckEnabled: Boolean(node.gps_site_check_enabled),
+            defaultGeofenceRadiusM: Number(node.default_geofence_radius_m ?? 250),
+            locationRetentionDays: Number(node.location_retention_days ?? 90),
+        });
+    } catch (error) {
+        console.error('[Nodes] Update GPS settings error:', error);
         return c.json({ error: 'Internal server error' }, 500);
     }
 }

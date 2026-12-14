@@ -23,6 +23,8 @@ interface Member {
     foreman_name?: string | null;
     effective_rate?: number;
     base_rate?: number;
+    location_consent_at?: string | null;
+    location_consent_version?: string | null;
     created_at: string;
 }
 
@@ -41,6 +43,7 @@ const EMPTY_FORM = {
     role: 'General Labor',
     memberKind: 'worker' as 'worker' | 'foreman',
     foremanMemberId: '',
+    locationConsent: false,
 };
 
 export function Members() {
@@ -204,6 +207,7 @@ export function Members() {
                     foremanMemberId: formData.memberKind === 'worker' && formData.foremanMemberId
                         ? Number(formData.foremanMemberId)
                         : null,
+                    locationConsent: formData.locationConsent,
                 }),
             });
 
@@ -228,6 +232,7 @@ export function Members() {
             role: member.role || 'General Labor',
             memberKind: member.member_kind === 'foreman' ? 'foreman' : 'worker',
             foremanMemberId: member.foreman_member_id ? String(member.foreman_member_id) : '',
+            locationConsent: Boolean(member.location_consent_at),
         });
         setShowAddForm(false);
         window.scrollTo(0, 0);
@@ -493,6 +498,22 @@ export function Members() {
                                         </p>
                                     </div>
                                 )}
+                                {editingMember && (
+                                    <div className="md:col-span-2 p-3 rounded-lg bg-slate-50 border border-slate-200">
+                                        <label className="flex items-center gap-2 text-sm font-medium text-slate-800 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={formData.locationConsent}
+                                                onChange={(e) => setFormData({ ...formData, locationConsent: e.target.checked })}
+                                                className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                                            />
+                                            <span>GPS Site Check Opt-In (One-tap on job transitions only)</span>
+                                        </label>
+                                        <p className="text-xs text-slate-500 mt-1">
+                                            Workers can also opt in or out anytime via WhatsApp by texting LOCATION ON / LOCATION OFF (or UBICACION ON / OFF).
+                                        </p>
+                                    </div>
+                                )}
                             </div>
                             <div className="flex gap-2 justify-end">
                                 <button
@@ -611,6 +632,14 @@ export function Members() {
                                                 {member.member_kind === 'foreman' && (
                                                     <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-amber-100 text-amber-800 border border-amber-200">
                                                         Foreman
+                                                    </span>
+                                                )}
+                                                {member.location_consent_at && (
+                                                    <span
+                                                        className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200"
+                                                        title={`Opted in on ${new Date(member.location_consent_at).toLocaleDateString()}`}
+                                                    >
+                                                        📍 GPS Opt-In
                                                     </span>
                                                 )}
                                             </div>

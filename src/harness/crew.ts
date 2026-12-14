@@ -1,6 +1,7 @@
 import type { Sql, TransactionSql } from 'postgres';
 import type { z } from 'zod';
 import { zonedDayBounds, addDaysToDateLabel } from '../services/foremanAgent/time.js';
+import { formatLocationPromptLine, mintLocationCheckToken } from '../services/locationCheck.js';
 import {
     BURST_WINDOW_MS,
     EXPECTATION_WINDOW_MS,
@@ -1024,18 +1025,28 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
             INSERT INTO buckets (
                 member_id, node_id, project_id, project_name_raw, source, from_phone,
                 raw_text, summary, hours, image_urls, audio_urls, message_sids,
-                status, lifecycle_state, extracted_data, created_at, updated_at
+                status, lifecycle_state, extracted_data, wa_received_timestamp, created_at, updated_at
             )
             VALUES (
                 ${draft.ownerId}, ${draft.nodeId}, ${projectId}, ${draft.projectName}, ${source}, ${fromPhone},
                 ${draft.rawText}, ${draft.summary}, ${draft.hours},
                 ${JSON.stringify(draft.mediaRefs)}, ${JSON.stringify(draft.audioRefs)}, ${JSON.stringify(draft.messageSids)},
                 ${bucketStatusFor(draft.lifecycleState)}, ${draft.lifecycleState}, ${metaJson},
-                ${new Date(draft.createdAt)}, ${new Date(draft.updatedAt)}
+                ${new Date(draft.createdAt)}, ${new Date(draft.createdAt)}, ${new Date(draft.updatedAt)}
             )
             RETURNING id
         `;
-        return { ...structuredClone(draft), id: Number(rows[0].id) };
+        const ticketId = Number(rows[0].id);
+        if (projectId !== null) {
+            await applyLocationCarryForwardOnBucket(this.sql, {
+                nodeId: draft.nodeId,
+                memberId: draft.ownerId,
+                bucketId: ticketId,
+                projectId,
+                localDate: draft.effectiveDate,
+            });
+        }
+        return { ...structuredClone(draft), id: ticketId };
     }
 
     async saveTicket(ticket: CrewTicket): Promise<void> {
@@ -1241,6 +1252,141 @@ export class CrewCoordinator {
 
     async getTicket(nodeId: number, ticketId: number): Promise<CrewTicket | null> {
         return this.domain.getTicket(nodeId, ticketId);
+    }
+
+    /**
+     * Shared PENDING_PROJECT -> ACTIVE_TODAY / PENDING_HOURS / MEDIA transition used by
+     * BOTH WhatsApp project-picker replies and the web GPS site-check picker (`POST /api/loc/:token`).
+     */
+    async resolvePendingProjectSelection(params: {
+        nodeId: number;
+        actor: CrewMemberProfile;
+        ticketId: number;
+        scopeRef: string;
+        projectName: string;
+        source: SourceRef;
+        correlationKey?: string;
+        now?: Date | string;
+    }): Promise<
+        | { resolved: false; reason: 'not_found' | 'not_owner' | 'already_resolved'; ticket: CrewTicket | null }
+        | { resolved: true; result: CrewTurnResult; ticket: CrewTicket }
+    > {
+        const now = params.now instanceof Date ? params.now : (params.now ? new Date(params.now) : new Date());
+        const nowIso = now.toISOString();
+        const timeZone = await this.domain.getNodeTimeZone(params.nodeId);
+        const localDate = zonedDayBounds(timeZone, now).label;
+        const lang = langOf(params.actor.language);
+        const projects = await this.domain.listProjects(params.nodeId);
+
+        const ticket = await this.domain.getTicket(params.nodeId, params.ticketId);
+        if (!ticket) return { resolved: false, reason: 'not_found', ticket: null };
+        if (ticket.ownerId !== params.actor.id) return { resolved: false, reason: 'not_owner', ticket };
+        if (ticket.lifecycleState !== 'PENDING_PROJECT') {
+            return { resolved: false, reason: 'already_resolved', ticket };
+        }
+
+        const sessionHolder = await this.loadOrCreateSession(params.nodeId, params.actor.id, localDate, now);
+
+        ticket.scopeRef = params.scopeRef;
+        ticket.projectName = params.projectName;
+        ticket.updatedAt = nowIso;
+        await this.domain.updateMemberProjectCache(params.nodeId, params.actor.id, params.scopeRef, nowIso);
+
+        if (ticket.isProgressOnly || (ticket.hours !== null && !ticket.missingPhoto)) {
+            ticket.lifecycleState = 'ACTIVE_TODAY';
+            ticket.revision += 1;
+            await this.domain.saveTicket(ticket);
+            await this.domain.syncTimesheetForTicket(ticket);
+
+            await this.commitSession(sessionHolder, (s) => {
+                s.pendingTurn = null;
+                s.shiftReconciled = false;
+                if (!ticket.isProgressOnly) {
+                    s.lastUndoableAction = {
+                        ticketId: ticket.id,
+                        bucketId: ticket.id,
+                        postEditRevision: ticket.revision,
+                        previousHours: null,
+                        previousMediaRefs: [...ticket.mediaRefs],
+                        previousLifecycleState: 'PENDING_PROJECT',
+                        expiresAt: new Date(now.getTime() + UNDO_WINDOW_MS).toISOString(),
+                    } satisfies CrewUndoAction;
+                }
+            });
+
+            const evidence = this.buildEvidenceEvent(ticket, params.source, params.actor.id, nowIso, params.correlationKey);
+            await this.storage.appendEvidence(evidence);
+            await this.reconcileEvidenceIfNeeded(evidence, projects, nowIso, timeZone);
+
+            return {
+                resolved: true,
+                ticket,
+                result: {
+                    handled: true,
+                    ticketId: ticket.id,
+                    revision: ticket.revision,
+                    lifecycleState: ticket.lifecycleState,
+                    verdict: { decision: 'ALLOW_FREEFORM' },
+                    evidence,
+                    reply: ticket.isProgressOnly
+                        ? formatProgressReply(lang, ticket)
+                        : formatCommittedWorkReply(lang, ticket),
+                },
+            };
+        }
+
+        if (ticket.hours === null) {
+            ticket.lifecycleState = 'PENDING_HOURS';
+            await this.domain.saveTicket(ticket);
+            await this.commitSession(sessionHolder, (s) => {
+                s.pendingTurn = {
+                    kind: 'expectation',
+                    expecting: 'HOURS',
+                    targetTicketId: ticket.id,
+                    targetRevision: ticket.revision,
+                    scopeKind: 'project',
+                    scopeRef: params.scopeRef,
+                    expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                } satisfies ArmedExpectation;
+            });
+            return {
+                resolved: true,
+                ticket,
+                result: {
+                    handled: true,
+                    ticketId: ticket.id,
+                    revision: ticket.revision,
+                    lifecycleState: 'PENDING_HOURS',
+                    verdict: { decision: 'ALLOW_FREEFORM' },
+                    reply: formatMissingHoursPrompt(lang, params.projectName, ticket.id),
+                },
+            };
+        }
+
+        await this.domain.saveTicket(ticket);
+        await this.commitSession(sessionHolder, (s) => {
+            s.pendingTurn = {
+                kind: 'expectation',
+                expecting: 'MEDIA',
+                targetTicketId: ticket.id,
+                targetRevision: ticket.revision,
+                scopeKind: 'project',
+                scopeRef: params.scopeRef,
+                expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+            } satisfies ArmedExpectation;
+        });
+        return {
+            resolved: true,
+            ticket,
+            result: {
+                handled: true,
+                ticketId: ticket.id,
+                revision: ticket.revision,
+                lifecycleState: ticket.lifecycleState,
+                verdict: { decision: 'ALLOW_FREEFORM' },
+                reply: formatMissingPhotoPrompt(lang, ticket),
+            },
+        };
     }
 
     private async loadOrCreateSession(
@@ -2399,93 +2545,19 @@ export class CrewCoordinator {
             if (projectDraft && extractStatedHours(text) === null) {
                 const chosen = matchProjectSelectionReply(text, projects);
                 if (chosen) {
-                    projectDraft.scopeRef = chosen.scopeRef;
-                    projectDraft.projectName = chosen.name;
-                    projectDraft.updatedAt = nowIso;
-                    await this.domain.updateMemberProjectCache(nodeId, actor.id, chosen.scopeRef, nowIso);
-
-                    if (projectDraft.isProgressOnly || (projectDraft.hours !== null && !projectDraft.missingPhoto)) {
-                        projectDraft.lifecycleState = 'ACTIVE_TODAY';
-                        projectDraft.revision += 1;
-                        await this.domain.saveTicket(projectDraft);
-                        await this.domain.syncTimesheetForTicket(projectDraft);
-
-                        await this.commitSession(sessionHolder, (s) => {
-                            s.pendingTurn = null;
-                            s.shiftReconciled = false;
-                            if (!projectDraft!.isProgressOnly) {
-                                s.lastUndoableAction = {
-                                    ticketId: projectDraft!.id,
-                                    bucketId: projectDraft!.id,
-                                    postEditRevision: projectDraft!.revision,
-                                    previousHours: null,
-                                    previousMediaRefs: [...projectDraft!.mediaRefs],
-                                    previousLifecycleState: 'PENDING_PROJECT',
-                                    expiresAt: new Date(now.getTime() + UNDO_WINDOW_MS).toISOString(),
-                                } satisfies CrewUndoAction;
-                            }
-                        });
-
-                        const evidence = this.buildEvidenceEvent(projectDraft, source, actor.id, nowIso, correlationKey);
-                        await this.storage.appendEvidence(evidence);
-
-                        return finish({
-                            handled: true,
-                            ticketId: projectDraft.id,
-                            revision: projectDraft.revision,
-                            lifecycleState: projectDraft.lifecycleState,
-                            verdict: { decision: 'ALLOW_FREEFORM' },
-                            evidence,
-                            reply: projectDraft.isProgressOnly
-                                ? formatProgressReply(lang, projectDraft)
-                                : formatCommittedWorkReply(lang, projectDraft),
-                        });
-                    }
-
-                    if (projectDraft.hours === null) {
-                        projectDraft.lifecycleState = 'PENDING_HOURS';
-                        await this.domain.saveTicket(projectDraft);
-                        await this.commitSession(sessionHolder, (s) => {
-                            s.pendingTurn = {
-                                kind: 'expectation',
-                                expecting: 'HOURS',
-                                targetTicketId: projectDraft!.id,
-                                targetRevision: projectDraft!.revision,
-                                scopeKind: 'project',
-                                scopeRef: chosen.scopeRef,
-                                expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
-                            } satisfies ArmedExpectation;
-                        });
-                        return finish({
-                            handled: true,
-                            ticketId: projectDraft.id,
-                            revision: projectDraft.revision,
-                            lifecycleState: 'PENDING_HOURS',
-                            verdict: { decision: 'ALLOW_FREEFORM' },
-                            reply: formatMissingHoursPrompt(lang, chosen.name, projectDraft.id),
-                        });
-                    }
-
-                    await this.domain.saveTicket(projectDraft);
-                    await this.commitSession(sessionHolder, (s) => {
-                        s.pendingTurn = {
-                            kind: 'expectation',
-                            expecting: 'MEDIA',
-                            targetTicketId: projectDraft!.id,
-                            targetRevision: projectDraft!.revision,
-                            scopeKind: 'project',
-                            scopeRef: chosen.scopeRef,
-                            expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
-                        } satisfies ArmedExpectation;
-                    });
-                    return finish({
-                        handled: true,
+                    const transition = await this.resolvePendingProjectSelection({
+                        nodeId,
+                        actor,
                         ticketId: projectDraft.id,
-                        revision: projectDraft.revision,
-                        lifecycleState: projectDraft.lifecycleState,
-                        verdict: { decision: 'ALLOW_FREEFORM' },
-                        reply: formatMissingPhotoPrompt(lang, projectDraft),
+                        scopeRef: chosen.scopeRef,
+                        projectName: chosen.name,
+                        source,
+                        correlationKey,
+                        now,
                     });
+                    if (transition.resolved) {
+                        return finish(transition.result);
+                    }
                 }
             }
         }
@@ -3048,6 +3120,7 @@ export interface CrewWebhookTurn {
         info: ExplicitTicketUpdateInfo,
     ) => Promise<{ reply: string; effectKey: string; foremanName?: string } | null>;
     workLogVerified?: boolean;
+    publicBaseUrl?: string;
     config?: ConstructionConfig;
     now?: Date;
 }
@@ -3129,7 +3202,7 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
                 domain,
                 config: input.config,
             });
-            return coordinator.processTurn({
+            const result = await coordinator.processTurn({
                 nodeId,
                 actor,
                 text,
@@ -3138,6 +3211,14 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
                 replyToProviderId: input.replyToProviderId,
                 correlationKey: input.correlationKey,
                 workLogVerified: input.workLogVerified,
+                now,
+            });
+            return maybeAttachLocationPrompt(tx as unknown as Sql, {
+                nodeId,
+                actor,
+                result,
+                text,
+                publicBaseUrl: input.publicBaseUrl,
                 now,
             });
         });
@@ -3284,6 +3365,14 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
                 });
             }
         }
+        capturedResult = await maybeAttachLocationPrompt(tx as unknown as Sql, {
+            nodeId,
+            actor,
+            result: capturedResult,
+            text: effectiveReceipt.text,
+            publicBaseUrl: input.publicBaseUrl,
+            now: new Date(effectiveReceipt.receivedAt),
+        });
         return capturedResult.reply;
     });
 
@@ -3303,6 +3392,251 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
         duplicate: true,
         reply: processed?.acknowledgement ?? '',
     };
+}
+
+async function applyLocationCarryForwardOnBucket(
+    sql: Sql | TransactionSql,
+    params: {
+        nodeId: number;
+        memberId: number;
+        bucketId: number;
+        projectId: number;
+        localDate: string;
+    },
+): Promise<'inherited' | 'switched' | 'none'> {
+    const [tbl] = await sql<{ available: boolean }[]>`
+        SELECT to_regclass('public.location_check_tokens') IS NOT NULL AS available
+    `;
+    if (!tbl?.available) return 'none';
+
+    const [memberRow] = await sql<{
+        last_site_check_project_id: number | null;
+        last_site_check_bucket_id: number | null;
+        last_site_check_at: Date | string | null;
+        last_site_check_date: string | null;
+    }[]>`
+        SELECT last_site_check_project_id, last_site_check_bucket_id, last_site_check_at, last_site_check_date
+        FROM members
+        WHERE id = ${params.memberId} AND company_id = ${params.nodeId}
+        LIMIT 1
+    `;
+    if (!memberRow) return 'none';
+
+    if (
+        memberRow.last_site_check_project_id === params.projectId
+        && memberRow.last_site_check_date === params.localDate
+        && memberRow.last_site_check_bucket_id !== null
+    ) {
+        // Carry forward audit reference ONLY — never copy raw latitude/longitude onto inherited tickets.
+        await sql`
+            UPDATE buckets
+            SET location_status = 'confirmed',
+                location_source = 'inherited',
+                location_inherited_from_bucket_id = ${memberRow.last_site_check_bucket_id},
+                location_captured_at = ${memberRow.last_site_check_at},
+                latitude = NULL,
+                longitude = NULL
+            WHERE id = ${params.bucketId}
+              AND node_id = ${params.nodeId}
+              AND COALESCE(location_status, 'not_confirmed') = 'not_confirmed'
+              AND location_source IS NULL
+        `;
+        return 'inherited';
+    }
+
+    if (
+        memberRow.last_site_check_project_id !== null
+        && memberRow.last_site_check_project_id !== params.projectId
+    ) {
+        // Worker switched to a different job: clear the prior job's carry-forward pointer.
+        await sql`
+            UPDATE members
+            SET last_site_check_project_id = NULL,
+                last_site_check_bucket_id = NULL,
+                last_site_check_at = NULL,
+                last_site_check_date = NULL
+            WHERE id = ${params.memberId} AND company_id = ${params.nodeId}
+        `;
+        return 'switched';
+    }
+
+    return 'none';
+}
+
+async function maybeAttachLocationPrompt(
+    sql: Sql | TransactionSql,
+    params: {
+        nodeId: number;
+        actor: CrewMemberProfile;
+        result: CrewTurnResult;
+        text: string;
+        publicBaseUrl?: string;
+        now: Date;
+    },
+): Promise<CrewTurnResult> {
+    const { nodeId, actor, result, text, publicBaseUrl, now } = params;
+    if (
+        !result.handled
+        || result.duplicate
+        || !result.ticketId
+        || !result.reply
+        || result.explicitTicketUpdate
+        || isUndoMessage(text)
+    ) {
+        return result;
+    }
+
+    const [tbl] = await sql<{ available: boolean }[]>`
+        SELECT to_regclass('public.location_check_tokens') IS NOT NULL AS available
+    `;
+    if (!tbl?.available) return result;
+
+    const [node] = await sql<{ gps_site_check_enabled: boolean | null; timezone: string | null }[]>`
+        SELECT gps_site_check_enabled, timezone
+        FROM nodes
+        WHERE id = ${nodeId}
+        LIMIT 1
+    `;
+    if (!node?.gps_site_check_enabled) return result;
+
+    const [memberRow] = await sql<{
+        location_consent_at: Date | string | null;
+        location_consent_version: string | null;
+        last_site_check_prompted_project_id: number | null;
+        last_site_check_prompted_date: string | null;
+    }[]>`
+        SELECT location_consent_at, location_consent_version, last_site_check_prompted_project_id, last_site_check_prompted_date
+        FROM members
+        WHERE id = ${actor.id} AND company_id = ${nodeId}
+        LIMIT 1
+    `;
+    // Respect explicit opt-out ('revoked'); active workers who have not opted out yet
+    // receive the optional link and complete one-time consent directly on the /loc/:token page.
+    if (!memberRow || memberRow.location_consent_version === 'revoked') return result;
+
+    const geocodedProjects = await sql<{ id: number }[]>`
+        SELECT id
+        FROM projects
+        WHERE node_id = ${nodeId}
+          AND is_active = true
+          AND latitude IS NOT NULL
+          AND longitude IS NOT NULL
+    `;
+    if (geocodedProjects.length === 0) return result;
+
+    const localDate = zonedDayBounds(node.timezone || 'UTC', now).label;
+    const lang = langOf(actor.language);
+
+    // Picker mode: PENDING_PROJECT draft with at least 1 geocoded job site
+    if (result.lifecycleState === 'PENDING_PROJECT') {
+        const minted = await mintLocationCheckToken(sql, {
+            nodeId,
+            memberId: actor.id,
+            bucketId: result.ticketId,
+            mode: 'picker',
+            expectedProjectId: null,
+            expectedTicketRevision: result.revision ?? 1,
+            publicBaseUrl,
+            now,
+        });
+        if (!minted) return result;
+
+        await sql`
+            UPDATE members
+            SET last_site_check_prompted_date = ${localDate}
+            WHERE id = ${actor.id} AND company_id = ${nodeId}
+        `;
+        return {
+            ...result,
+            reply: `${result.reply}\n${formatLocationPromptLine({ mode: 'picker', url: minted.url, language: lang })}`,
+        };
+    }
+
+    // Confirm mode: newly committed ACTIVE_TODAY ticket on a geocoded site
+    if (result.lifecycleState === 'ACTIVE_TODAY') {
+        const [bucket] = await sql<{
+            id: number;
+            project_id: number | null;
+            location_status: string | null;
+            location_source: string | null;
+        }[]>`
+            SELECT id, project_id, location_status, location_source
+            FROM buckets
+            WHERE id = ${result.ticketId} AND node_id = ${nodeId}
+            LIMIT 1
+        `;
+        if (!bucket || bucket.project_id === null) return result;
+
+        // Ensure carry-forward / job-switch runs for tickets whose project was just resolved (e.g. WhatsApp "1").
+        if ((bucket.location_status ?? 'not_confirmed') === 'not_confirmed' && !bucket.location_source) {
+            const cf = await applyLocationCarryForwardOnBucket(sql, {
+                nodeId,
+                memberId: actor.id,
+                bucketId: bucket.id,
+                projectId: bucket.project_id,
+                localDate,
+            });
+            if (cf === 'inherited') {
+                return result;
+            }
+        } else if (bucket.location_status !== 'not_confirmed') {
+            return result;
+        }
+
+        const isProjectGeocoded = geocodedProjects.some((p) => p.id === bucket.project_id);
+        if (!isProjectGeocoded) return result;
+
+        // Avoid double-prompting on a ticket that already received a picker GPS link
+        // (e.g. worker replied "1" in WhatsApp instead of tapping the picker link).
+        const [priorPicker] = await sql<{ token: string }[]>`
+            SELECT token
+            FROM location_check_tokens
+            WHERE bucket_id = ${bucket.id} AND mode = 'picker'
+            LIMIT 1
+        `;
+        if (priorPicker) {
+            await sql`
+                UPDATE members
+                SET last_site_check_prompted_project_id = ${bucket.project_id},
+                    last_site_check_prompted_date = ${localDate}
+                WHERE id = ${actor.id} AND company_id = ${nodeId}
+            `;
+            return result;
+        }
+
+        // Anti-nag rule: never prompt again for the same project on the same day, even if skipped.
+        if (
+            memberRow.last_site_check_prompted_date === localDate
+            && memberRow.last_site_check_prompted_project_id === bucket.project_id
+        ) {
+            return result;
+        }
+
+        const minted = await mintLocationCheckToken(sql, {
+            nodeId,
+            memberId: actor.id,
+            bucketId: bucket.id,
+            mode: 'confirm',
+            expectedProjectId: bucket.project_id,
+            expectedTicketRevision: result.revision ?? 1,
+            publicBaseUrl,
+            now,
+        });
+        if (!minted) return result;
+
+        await sql`
+            UPDATE members
+            SET last_site_check_prompted_project_id = ${bucket.project_id},
+                last_site_check_prompted_date = ${localDate}
+            WHERE id = ${actor.id} AND company_id = ${nodeId}
+        `;
+        return {
+            ...result,
+            reply: `${result.reply}\n${formatLocationPromptLine({ mode: 'confirm', url: minted.url, language: lang })}`,
+        };
+    }
+
+    return result;
 }
 
 export const handleCrewWebhook = handleCrewWebhookTurn;

@@ -15,7 +15,7 @@ import { login, logout, checkSession } from './controllers/auth.js'
 import { getWorklog, getWorklogById, approveBucket, updateBucket, rejectBucket } from './controllers/worklog.js'
 import { getMembers, approveMember, inviteMember, updateMember, deleteMember, resendConfirmation } from './controllers/members.js'
 import { getProjects, createProject, updateProject, deleteProject, getProjectSummary, getProjectTimeline, generateProjectDailyRollup } from './controllers/projects.js'
-import { getNodes, createNode, updateNode, deleteNode } from './controllers/nodes.js'
+import { getNodes, createNode, updateNode, deleteNode, getGpsSettings, updateGpsSettings } from './controllers/nodes.js'
 import { getUsersList, createNewUser, updateUserInfo, deleteUser } from './controllers/users.js'
 import { getSummaryReport, getHeaderStats } from './controllers/reports.js'
 import { getTransactions, updateTransaction } from './controllers/transactions.js'
@@ -23,6 +23,7 @@ import { submitIntegrationInterest } from './controllers/integrations.js'
 import { getCOPackets, createCOPacket, generateCOPacketPDF } from './controllers/copackets.js'
 import { getTimesheets, getTimesheetDetails, approveTimesheet, exportTimesheetsCSV } from './controllers/timesheets.js'
 import { getRateCards, upsertRateCard, deleteRateCard, updateBaseRate } from './controllers/rateCards.js'
+import { getLocationCheckInfo, submitLocationCheck } from './controllers/locationCheck.js'
 import {
     getCostSummary,
     getCostConversations,
@@ -69,6 +70,10 @@ export const createApp = (sql: Sql) => {
     app.post('/twhook', (c) => handleTwilioWebhook(c, sql))
     app.post(TWILIO_STATUS_PATH, (c) => handleTwilioStatus(c, sql))
 
+    // 1b. ONE-TAP GPS SITE CHECK (opaque 128-bit single-use token, no login required)
+    app.get('/api/loc/:token', (c) => getLocationCheckInfo(c, sql))
+    app.post('/api/loc/:token', (c) => submitLocationCheck(c, sql))
+
     // 2. AUTH API (public)
     app.post('/api/auth/login', (c) => login(c, sql))
     app.post('/api/auth/logout', (c) => logout(c, sql))
@@ -106,11 +111,13 @@ export const createApp = (sql: Sql) => {
     app.get('/api/transactions', requireOM(sql), (c) => getTransactions(c, sql))
     app.put('/api/transactions/:id', requireOM(sql), (c) => updateTransaction(c, sql))
 
-    // 7. NODES API (SU only)
+    // 7. NODES API (SU only) & COMPANY GPS SETTINGS (OM & SU)
     app.get('/api/nodes', requireSU(sql), (c) => getNodes(c, sql))
     app.post('/api/nodes', requireSU(sql), (c) => createNode(c, sql))
     app.put('/api/nodes/:id', requireSU(sql), (c) => updateNode(c, sql))
     app.delete('/api/nodes/:id', requireSU(sql), (c) => deleteNode(c, sql))
+    app.get('/api/settings/gps', requireOM(sql), (c) => getGpsSettings(c, sql))
+    app.put('/api/settings/gps', requireOM(sql), (c) => updateGpsSettings(c, sql))
 
     // 7. USERS API (SU only)
     app.get('/api/users', requireSU(sql), (c) => getUsersList(c, sql))
@@ -165,6 +172,21 @@ export const createApp = (sql: Sql) => {
     }
     app.get('/api/internal/harness/tick', runHarnessTickRoute)
     app.post('/api/internal/harness/tick', runHarnessTickRoute)
+
+    // 16. LOCAL DEV / SINGLE-TUNNEL SPA SERVING FOR PUBLIC /loc/:token PAGE
+    // On Vercel, vercel.json serves frontend/dist directly. Locally (e.g., via ngrok to port 3000),
+    // serving frontend/dist here lets workers tap https://<ngrok>/loc/:token directly from WhatsApp.
+    if (process.env.VERCEL !== '1') {
+        const frontendDist = path.resolve(process.cwd(), 'frontend/dist');
+        app.use('/assets/*', serveStatic({ root: './frontend/dist' }));
+        app.get('/loc/:token', (c) => {
+            const indexPath = path.join(frontendDist, 'index.html');
+            if (!fs.existsSync(indexPath)) {
+                return c.text('Frontend build missing. Run: npm run build --prefix frontend', 503);
+            }
+            return c.html(fs.readFileSync(indexPath, 'utf-8'));
+        });
+    }
 
     return app
 }

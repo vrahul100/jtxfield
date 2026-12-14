@@ -16,6 +16,8 @@ import {
     ChevronRight,
     Volume2,
     Copy,
+    MapPin,
+    Clock,
 } from 'lucide-react';
 import { AudioPlayerChip } from './AudioPlayerChip';
 import { ImageLightbox } from './ImageLightbox';
@@ -60,6 +62,14 @@ export interface Bucket {
     type?: string;
     wa_sent_timestamp?: string;
     wa_received_timestamp?: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    location_status?: 'confirmed' | 'not_confirmed' | 'off_site' | string | null;
+    location_source?: 'direct' | 'inherited' | string | null;
+    location_accuracy_m?: number | null;
+    location_distance_m?: number | null;
+    location_captured_at?: string | null;
+    location_inherited_from_bucket_id?: number | null;
 }
 
 interface TicketDrawerProps {
@@ -189,6 +199,48 @@ export function TicketDrawer({
         return { label: 'Verified', color: 'text-emerald-800 bg-emerald-100 border-emerald-300 font-bold' };
     };
 
+    const formatDistance = (meters?: number | null) => {
+        if (meters === null || meters === undefined || !Number.isFinite(meters)) return '';
+        if (meters >= 1000) return `${(meters / 1000).toFixed(1)} km`;
+        return `${Math.round(meters)}m`;
+    };
+
+    const getLocationDisplay = () => {
+        const status = bucket.location_status || 'not_confirmed';
+        const captured = bucket.location_captured_at ? formatTimeOnly(bucket.location_captured_at) : '';
+        const dist = formatDistance(bucket.location_distance_m);
+
+        if (status === 'confirmed' && bucket.location_source === 'inherited') {
+            const origin = bucket.location_inherited_from_bucket_id ? ` from #${bucket.location_inherited_from_bucket_id}` : '';
+            return {
+                badge: 'Prior job check',
+                detail: `Prior job site check${captured ? ` at ${captured}` : ''}${origin}`,
+                pillClass: 'bg-sky-100 text-sky-900 border-sky-300',
+            };
+        }
+        if (status === 'confirmed') {
+            return {
+                badge: 'Site confirmed',
+                detail: `Device location checked${captured ? ` at ${captured}` : ''}${dist ? ` (${dist} from site)` : ''}`,
+                pillClass: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+            };
+        }
+        if (status === 'off_site') {
+            return {
+                badge: 'Off-site',
+                detail: `Device reported off-site${captured ? ` at ${captured}` : ''}${dist ? ` (${dist} away)` : ''}`,
+                pillClass: 'bg-amber-100 text-amber-950 border-amber-300',
+            };
+        }
+        return {
+            badge: 'Not confirmed',
+            detail: 'Location not confirmed',
+            pillClass: 'bg-slate-100 text-slate-700 border-slate-300',
+        };
+    };
+
+    const locationDisplay = getLocationDisplay();
+
     const openLightbox = (index: number) => {
         setLightboxIndex(index);
         setLightboxOpen(true);
@@ -217,12 +269,28 @@ export function TicketDrawer({
                             <span className={`px-2.5 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide border ${getStatusColor(bucket.status)}`}>
                                 {bucket.status?.replace(/_/g, ' ')}
                             </span>
+                            {bucket.is_flagged && (
+                                <span
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-extrabold bg-rose-100 text-rose-900 border border-rose-300"
+                                    title={bucket.flag_reason || 'Flagged for review'}
+                                >
+                                    <AlertTriangle className="w-3.5 h-3.5 text-rose-700" />
+                                    {bucket.flag_type === 'media_mismatch' ? 'Photo Mismatch' : 'Flagged'}
+                                </span>
+                            )}
                             {bucket.potential_change && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-extrabold bg-accent-100 text-accent-950 border border-accent-300">
                                     <AlertTriangle className="w-3.5 h-3.5 text-accent-800" />
                                     Flagged CO
                                 </span>
                             )}
+                            <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold border ${locationDisplay.pillClass}`}
+                                title={locationDisplay.detail}
+                            >
+                                <MapPin className="w-3 h-3" />
+                                {locationDisplay.badge}
+                            </span>
                         </div>
 
                         <button
@@ -827,6 +895,46 @@ export function TicketDrawer({
                                         <span className="text-[9px] font-extrabold text-emerald-800 uppercase tracking-wider block leading-none mb-0.5">Billable Total</span>
                                         <span className="text-xs sm:text-sm font-black text-emerald-950">
                                             ${billableTotal.toFixed(2)}
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Site Verification & Message Timestamps Card */}
+                            <div className="card p-2.5 bg-white border border-slate-200 shadow-2xs space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-1.5 text-slate-900 text-[11px] font-black uppercase tracking-wider">
+                                        <MapPin className="w-3.5 h-3.5 text-sky-600" />
+                                        Site Check &amp; Timestamps
+                                    </div>
+                                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border ${locationDisplay.pillClass}`}>
+                                        {locationDisplay.badge}
+                                    </span>
+                                </div>
+                                <div className="text-xs text-slate-800 font-medium">
+                                    {locationDisplay.detail}
+                                    {bucket.location_accuracy_m !== null && bucket.location_accuracy_m !== undefined && (
+                                        <span className="text-slate-500"> · GPS accuracy ±{bucket.location_accuracy_m}m</span>
+                                    )}
+                                </div>
+                                {bucket.location_source === 'direct' && bucket.latitude !== null && bucket.latitude !== undefined && bucket.longitude !== null && bucket.longitude !== undefined && (
+                                    <div className="text-[11px] font-mono text-slate-500">
+                                        Coords: {Number(bucket.latitude).toFixed(5)}, {Number(bucket.longitude).toFixed(5)} (device-reported)
+                                    </div>
+                                )}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 border-t border-slate-100 text-[11px]">
+                                    <div className="flex items-center gap-1.5 text-slate-600">
+                                        <Clock className="w-3 h-3 text-slate-400 flex-shrink-0" />
+                                        <span>
+                                            <strong className="text-slate-800">Server received:</strong>{' '}
+                                            {formatDate(bucket.wa_received_timestamp || bucket.created_at)}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 text-slate-600">
+                                        <Clock className="w-3 h-3 text-slate-400 flex-shrink-0" />
+                                        <span>
+                                            <strong className="text-slate-800">Provider sent:</strong>{' '}
+                                            {bucket.wa_sent_timestamp ? formatDate(bucket.wa_sent_timestamp) : 'Not supplied'}
                                         </span>
                                     </div>
                                 </div>

@@ -349,7 +349,31 @@ export async function updateMember(c: Context, sql: Sql) {
                 ${user.role === 'OM' ? sql`AND COALESCE(company_id, pending_node_id) = ${user.nodeId}` : sql``}
             `;
         }
-        if (setKind || setForeman) {
+        const setConsent = typeof body.locationConsent === 'boolean';
+        if (setConsent) {
+            if (body.locationConsent) {
+                await sql`
+                    UPDATE members
+                    SET location_consent_at = COALESCE(location_consent_at, NOW()),
+                        location_consent_version = 'v1'
+                    WHERE id = ${memberId}
+                    ${user.role === 'OM' ? sql`AND COALESCE(company_id, pending_node_id) = ${user.nodeId}` : sql``}
+                `;
+            } else {
+                await sql`
+                    UPDATE members
+                    SET location_consent_at = NULL,
+                        location_consent_version = 'revoked',
+                        last_site_check_project_id = NULL,
+                        last_site_check_bucket_id = NULL,
+                        last_site_check_at = NULL,
+                        last_site_check_date = NULL
+                    WHERE id = ${memberId}
+                    ${user.role === 'OM' ? sql`AND COALESCE(company_id, pending_node_id) = ${user.nodeId}` : sql``}
+                `;
+            }
+        }
+        if (setKind || setForeman || setConsent) {
             const [fresh] = await sql`SELECT * FROM members WHERE id = ${memberId}`;
             if (fresh) member = fresh;
         }

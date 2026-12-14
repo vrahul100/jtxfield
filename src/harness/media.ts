@@ -4,6 +4,7 @@ import {
     type FastIntakeResult,
 } from '../services/fastIntakeService.js';
 import { copyTwilioMedia } from '../services/mediaStorage.js';
+import { sendTwilioMessage } from '../services/twilio.js';
 import { buildSessionConversationId, runWithCostContext } from '../services/costTracker.js';
 import { PostgresHarnessStorage } from './postgres.js';
 import type { HarnessStorage } from './storage.js';
@@ -466,14 +467,32 @@ export async function processDueMediaJobsFromSql(
             updateTicketMedia: async (update, job) => {
                 // Serialize concurrent media-job updates for the same ticket (e.g. multi-photo bursts)
                 // so copied durable URLs from parallel jobs never overwrite each other.
+                let notifyMismatch: {
+                    phone: string;
+                    source: 'whatsapp' | 'sms';
+                    language: 'en' | 'es';
+                    bucketId: number;
+                    summary: string;
+                    reason: string;
+                } | null = null;
+
                 await sql.begin(async (tx) => {
-                    const [bucket] = await tx<{ summary: string | null; hours: string | number | null; image_urls: string | null; audio_urls: string | null }[]>`
-                        SELECT summary, hours, image_urls, audio_urls FROM buckets
+                    const [bucket] = await tx<{
+                        summary: string | null;
+                        hours: string | number | null;
+                        image_urls: string | null;
+                        audio_urls: string | null;
+                        is_flagged: boolean | null;
+                        source: string | null;
+                        member_id: number | null;
+                    }[]>`
+                        SELECT summary, hours, image_urls, audio_urls, is_flagged, source, member_id FROM buckets
                         WHERE id = ${update.bucketId} AND node_id = ${update.nodeId}
                         FOR UPDATE
                     `;
                     if (!bucket) return;
 
+                    const wasAlreadyFlagged = Boolean(bucket.is_flagged);
                     const nextSummary = isGenericSummary(bucket.summary) && update.visionSummary
                         ? update.visionSummary
                         : bucket.summary;
@@ -506,6 +525,25 @@ export async function processDueMediaJobsFromSql(
                         WHERE id = ${update.bucketId} AND node_id = ${update.nodeId}
                     `;
 
+                    if (update.isMismatch && !wasAlreadyFlagged && bucket.member_id && process.env.NODE_ENV !== 'test') {
+                        const [member] = await tx<{ phone_number: string; language_preference: string | null }[]>`
+                            SELECT phone_number, language_preference
+                            FROM members
+                            WHERE id = ${bucket.member_id} AND company_id = ${update.nodeId}
+                            LIMIT 1
+                        `;
+                        if (member?.phone_number) {
+                            notifyMismatch = {
+                                phone: member.phone_number,
+                                source: bucket.source === 'sms' ? 'sms' : 'whatsapp',
+                                language: member.language_preference === 'es' ? 'es' : 'en',
+                                bucketId: update.bucketId,
+                                summary: (nextSummary || 'your log').trim(),
+                                reason: (update.mismatchReason || 'Photo does not appear to match the work description').trim(),
+                            };
+                        }
+                    }
+
                     // Keep linked timesheet row in sync with the extracted work summary and durable media URLs.
                     const summaryText = (nextSummary || '').trim();
                     const hoursNum = bucket.hours != null ? Number(bucket.hours) : null;
@@ -528,6 +566,25 @@ export async function processDueMediaJobsFromSql(
                         `;
                     }
                 });
+
+                if (notifyMismatch) {
+                    const m = notifyMismatch as {
+                        phone: string;
+                        source: 'whatsapp' | 'sms';
+                        language: 'en' | 'es';
+                        bucketId: number;
+                        summary: string;
+                        reason: string;
+                    };
+                    const body = m.language === 'es'
+                        ? `⚠️ Revisión de foto en ticket #${m.bucketId}: la foto no parece coincidir con "${m.summary}" (${m.reason}). Responde con la foto correcta para #${m.bucketId} si fue un error.`
+                        : `⚠️ Photo check on ticket #${m.bucketId}: the photo may not match "${m.summary}" (${m.reason}). Reply with the right photo for #${m.bucketId} if that was a mistake.`;
+                    try {
+                        await sendTwilioMessage(m.phone, body, m.source);
+                    } catch (err) {
+                        console.warn('[HarnessMedia] Failed sending photo mismatch alert:', err);
+                    }
+                }
             },
         },
         { limit: options.limit, leaseMs: options.leaseMs, maxAttempts: options.maxAttempts },

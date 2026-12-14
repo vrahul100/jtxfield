@@ -86,13 +86,47 @@ export async function getSummaryReport(c: Context, sql: Sql) {
         const activeProjects = byProject.length;
         const activeMembers = byMember.length;
 
-        console.log('[Reports] Summary stats:', { totalHours, activeProjects, activeMembers });
+        // Honest site-verification breakdown (direct vs carried-forward vs off-site vs not confirmed)
+        const bucketNodeFilter = user.role === 'OM' ? `AND b.node_id = ${user.nodeId}` : '';
+        const bucketDateWhere = startDate && endDate
+            ? `AND b.created_at::date >= '${startDate}' AND b.created_at::date <= '${endDate}'`
+            : '';
+        let siteChecks = { directConfirmed: 0, carriedForward: 0, offSite: 0, notConfirmed: 0 };
+        try {
+            const [locRow] = await sql.unsafe<{
+                direct_confirmed: number;
+                carried_forward: number;
+                off_site: number;
+                not_confirmed: number;
+            }[]>(`
+                SELECT
+                    COUNT(*) FILTER (WHERE b.location_status = 'confirmed' AND COALESCE(b.location_source, 'direct') = 'direct')::int AS direct_confirmed,
+                    COUNT(*) FILTER (WHERE b.location_status = 'confirmed' AND b.location_source = 'inherited')::int AS carried_forward,
+                    COUNT(*) FILTER (WHERE b.location_status = 'off_site')::int AS off_site,
+                    COUNT(*) FILTER (WHERE COALESCE(b.location_status, 'not_confirmed') = 'not_confirmed')::int AS not_confirmed
+                FROM buckets b
+                WHERE b.status NOT IN ('rejected', 'cancelled') ${bucketNodeFilter} ${bucketDateWhere}
+            `);
+            if (locRow) {
+                siteChecks = {
+                    directConfirmed: locRow.direct_confirmed || 0,
+                    carriedForward: locRow.carried_forward || 0,
+                    offSite: locRow.off_site || 0,
+                    notConfirmed: locRow.not_confirmed || 0,
+                };
+            }
+        } catch {
+            // Non-fatal if migration 0010 is not yet applied
+        }
+
+        console.log('[Reports] Summary stats:', { totalHours, activeProjects, activeMembers, siteChecks });
 
         return c.json({
             summary: {
                 totalHours,
                 activeProjects,
                 activeMembers,
+                siteChecks,
             },
             byProject,
             byMember,

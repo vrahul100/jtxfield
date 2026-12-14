@@ -10,6 +10,9 @@ interface Node {
     member_count: number;
     project_count: number;
     user_count: number;
+    gps_site_check_enabled?: boolean;
+    default_geofence_radius_m?: number;
+    location_retention_days?: number;
     created_at: string;
 }
 
@@ -22,6 +25,9 @@ export function Nodes() {
     const [editingId, setEditingId] = useState<number | null>(null);
     const [formData, setFormData] = useState({
         name: '',
+        gpsSiteCheckEnabled: false,
+        defaultGeofenceRadiusM: '250',
+        locationRetentionDays: '90',
     });
     const [refreshing, setRefreshing] = useState(false);
 
@@ -56,7 +62,12 @@ export function Nodes() {
             await api(url, {
                 method,
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(formData),
+                body: JSON.stringify({
+                    name: formData.name,
+                    gpsSiteCheckEnabled: formData.gpsSiteCheckEnabled,
+                    defaultGeofenceRadiusM: Number(formData.defaultGeofenceRadiusM) || 250,
+                    locationRetentionDays: Number(formData.locationRetentionDays) || 90,
+                }),
             });
             resetForm();
             fetchNodes();
@@ -69,6 +80,9 @@ export function Nodes() {
         setEditingId(node.id);
         setFormData({
             name: node.name,
+            gpsSiteCheckEnabled: Boolean(node.gps_site_check_enabled),
+            defaultGeofenceRadiusM: String(node.default_geofence_radius_m ?? 250),
+            locationRetentionDays: String(node.location_retention_days ?? 90),
         });
         setShowForm(true);
     };
@@ -92,7 +106,12 @@ export function Nodes() {
     };
 
     const resetForm = () => {
-        setFormData({ name: '' });
+        setFormData({
+            name: '',
+            gpsSiteCheckEnabled: false,
+            defaultGeofenceRadiusM: '250',
+            locationRetentionDays: '90',
+        });
         setEditingId(null);
         setShowForm(false);
     };
@@ -164,6 +183,50 @@ export function Nodes() {
                                     required
                                 />
                             </div>
+                            {editingId && (
+                                <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
+                                    <label className="flex items-center gap-2 text-sm font-semibold text-slate-900 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={formData.gpsSiteCheckEnabled}
+                                            onChange={(e) => setFormData({ ...formData, gpsSiteCheckEnabled: e.target.checked })}
+                                            className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                                        />
+                                        <span>Enable Optional GPS Site Check on Job Transitions</span>
+                                    </label>
+                                    <p className="text-xs text-slate-600">
+                                        Adds a one-tap site confirmation link inside existing WhatsApp receipts when opted-in crew start their day or switch projects. Zero background tracking.
+                                    </p>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <div>
+                                            <label className="block text-xs font-medium text-slate-700 mb-1">
+                                                Default Geofence Radius (m)
+                                            </label>
+                                            <input
+                                                type="number"
+                                                min="25"
+                                                max="5000"
+                                                value={formData.defaultGeofenceRadiusM}
+                                                onChange={(e) => setFormData({ ...formData, defaultGeofenceRadiusM: e.target.value })}
+                                                className="input-field"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-medium text-slate-700 mb-1">
+                                                Raw Coordinate Retention (days)
+                                            </label>
+                                            <input
+                                                type="number"
+                                                min="1"
+                                                max="365"
+                                                value={formData.locationRetentionDays}
+                                                onChange={(e) => setFormData({ ...formData, locationRetentionDays: e.target.value })}
+                                                className="input-field"
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
                             <div className="flex gap-2">
                                 <button type="submit" className="btn-primary btn-sm">
                                     {editingId ? 'Update' : 'Create'} Node
@@ -188,9 +251,16 @@ export function Nodes() {
                         <div key={node.id} className="card p-6">
                             <div className="flex justify-between items-start">
                                 <div className="flex-1">
-                                    <h3 className="text-xl font-semibold text-gray-900 mb-2">
-                                        {node.name}
-                                    </h3>
+                                    <div className="flex items-center gap-2 mb-2">
+                                        <h3 className="text-xl font-semibold text-gray-900">
+                                            {node.name}
+                                        </h3>
+                                        {node.gps_site_check_enabled && (
+                                            <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                                📍 GPS Site Check ON ({node.default_geofence_radius_m ?? 250}m)
+                                            </span>
+                                        )}
+                                    </div>
                                     <div className="flex gap-4 text-sm text-gray-600 mb-2">
                                         <span>👥 {node.member_count || 0} members</span>
                                         <span>📁 {node.project_count || 0} projects</span>
