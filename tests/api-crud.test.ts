@@ -17,7 +17,7 @@ vi.mock('../src/services/transactionService.js', () => ({
 
 import { createApp } from '../src/app.js';
 import { PostgresMediaJobQueue, processDueMediaJobsFromSql } from '../src/harness/media.js';
-import { handleCrewWebhookTurn } from '../src/harness/crew.js';
+import { PostgresCrewDomainStore, handleCrewWebhookTurn } from '../src/harness/crew.js';
 import { purgeExpiredRawCoordinates } from '../src/services/locationCheck.js';
 import { createUser } from '../src/services/auth.js';
 import {
@@ -1238,5 +1238,23 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect(afterPurge.location_status).toBe('confirmed');
         expect(afterPurge.location_source).toBe('direct');
         expect(afterPurge.location_distance_m).not.toBeNull();
+
+        // 11. Lock-free CAS burst-media append honors Postgres ticket status & reviewed_at
+        const pgDomain = new PostgresCrewDomainStore(sql);
+        const openTicket = (await pgDomain.getTicket(nodeId, turn4.ticketId!))!;
+        openTicket.mediaRefs = ['https://example.test/cas-open.jpg'];
+        openTicket.updatedAt = new Date().toISOString();
+        expect(await pgDomain.appendBurstMediaAtomic(openTicket, todayStr)).toBe(true);
+
+        // Manager approves ticket via API -> sets reviewed_at = NOW()
+        const approveRes = await req('POST', `/api/worklog/${turn4.ticketId!}/approve`, { cookie: omCookie });
+        expect(approveRes.status).toBe(200);
+
+        // Concurrent/late CAS append against approved ticket MUST update 0 rows and return false
+        openTicket.mediaRefs = ['https://example.test/cas-open.jpg', 'https://example.test/cas-late.jpg'];
+        openTicket.updatedAt = new Date().toISOString();
+        expect(await pgDomain.appendBurstMediaAtomic(openTicket, todayStr)).toBe(false);
+        const [approvedRow] = await sql`SELECT image_urls FROM buckets WHERE id = ${turn4.ticketId!}`;
+        expect(approvedRow.image_urls).toBe('["https://example.test/cas-open.jpg"]');
     });
 });

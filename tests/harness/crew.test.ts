@@ -1299,4 +1299,136 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         expect((await domain.getTicket(1, 6))?.hours).toBe(4);
         expect((await domain.getTicket(1, 6))?.projectName).toBe('Westside');
     });
+
+    it('attaches a split-delivery HD photo to the newly created text ticket (#26) instead of an older photo ticket (#25)', async () => {
+        const worker: CrewMemberProfile = {
+            id: 40,
+            nodeId: 1,
+            name: 'rv',
+            role: 'crew',
+            language: 'en',
+            phone: '+15550004040',
+            assignedScopeRefs: [WESTSIDE.scopeRef],
+        };
+        const { coordinator, domain } = setupHarness({ nextTicketId: 25, members: [worker], projects: [WESTSIDE] });
+
+        // 7:21 AM: ticket #25 created with photo + "Wiring 5 hrs"
+        const t1 = new Date('2026-12-14T15:21:00.000Z');
+        const res1 = await coordinator.processTurn({
+            actor: worker,
+            text: 'Wiring 5 hrs',
+            mediaRefs: ['https://media.example/photo1.jpg'],
+            messageSid: 'SM-split-1',
+            now: t1,
+        });
+        expect(res1.ticketId).toBe(25);
+
+        // Simulate manager resolving flag on #25 at 7:25:30 AM (bumps updatedAt!)
+        const oldTicket = await domain.getTicket(1, 25);
+        oldTicket!.updatedAt = '2026-12-14T15:25:30.000Z';
+        await domain.saveTicket(oldTicket!);
+
+        // 7:26:17 AM: WhatsApp splits HD photo+caption -> text arrives first, creating ticket #26 with 0 photos
+        const t2 = new Date('2026-12-14T15:26:17.000Z');
+        const res2 = await coordinator.processTurn({
+            actor: worker,
+            text: 'electrical work, 4 hours',
+            mediaRefs: [],
+            messageSid: 'SM-split-2',
+            now: t2,
+        });
+        expect(res2.ticketId).toBe(26);
+        expect((await domain.getTicket(1, 26))?.mediaRefs).toEqual([]);
+
+        // 7:26:20 AM (3 seconds later): bare photo webhook arrives -> MUST attach to #26, NOT #25!
+        const t3 = new Date('2026-12-14T15:26:20.000Z');
+        const res3 = await coordinator.processTurn({
+            actor: worker,
+            text: '',
+            mediaRefs: ['https://media.example/photo2.jpg'],
+            messageSid: 'SM-split-3',
+            now: t3,
+        });
+        expect(res3.ticketId).toBe(26);
+        expect(res3.reply).toContain('#26');
+        expect((await domain.getTicket(1, 25))?.mediaRefs).toEqual(['https://media.example/photo1.jpg']);
+        expect((await domain.getTicket(1, 26))?.mediaRefs).toEqual(['https://media.example/photo2.jpg']);
+    });
+
+    it('honors ticket status for burst appends (blocks reviewed/flagged tickets and falls back to new draft on CAS race)', async () => {
+        const worker: CrewMemberProfile = {
+            id: 41,
+            nodeId: 1,
+            name: 'rv',
+            role: 'crew',
+            language: 'en',
+            phone: '+15550004041',
+            assignedScopeRefs: [WESTSIDE.scopeRef],
+        };
+        const { coordinator, domain } = setupHarness({ nextTicketId: 30, members: [worker], projects: [WESTSIDE] });
+        const t0 = new Date('2026-12-14T16:00:00.000Z');
+
+        // 1. Create ticket #30, then mark it manager-approved (reviewedAt set)
+        const r1 = await coordinator.processTurn({
+            actor: worker,
+            text: 'drywall 3 hours',
+            mediaRefs: ['https://media.example/p30.jpg'],
+            messageSid: 'SM-cas-1',
+            now: t0,
+        });
+        expect(r1.ticketId).toBe(30);
+        const t30 = (await domain.getTicket(1, 30))!;
+        t30.reviewedAt = '2026-12-14T16:00:05.000Z';
+        await domain.saveTicket(t30);
+
+        // Bare photo 10s later MUST NOT append to approved #30 -> opens fresh draft #31
+        const r2 = await coordinator.processTurn({
+            actor: worker,
+            text: '',
+            mediaRefs: ['https://media.example/p31.jpg'],
+            messageSid: 'SM-cas-2',
+            now: new Date(t0.getTime() + 10_000),
+        });
+        expect(r2.ticketId).toBe(31);
+        expect(r2.lifecycleState).toBe('DRAFTING');
+        expect((await domain.getTicket(1, 30))?.mediaRefs).toEqual(['https://media.example/p30.jpg']);
+
+        // 2. Flag #31 (media_mismatch) -> bare photo 10s later MUST NOT append to flagged #31 -> opens #32
+        const t31 = (await domain.getTicket(1, 31))!;
+        t31.isFlagged = true;
+        t31.flagType = 'media_mismatch';
+        await domain.saveTicket(t31);
+
+        const r3 = await coordinator.processTurn({
+            actor: worker,
+            text: '',
+            mediaRefs: ['https://media.example/p32.jpg'],
+            messageSid: 'SM-cas-3',
+            now: new Date(t0.getTime() + 20_000),
+        });
+        expect(r3.ticketId).toBe(32);
+        expect(r3.lifecycleState).toBe('DRAFTING');
+        expect((await domain.getTicket(1, 31))?.mediaRefs).toEqual(['https://media.example/p31.jpg']);
+
+        // 3. Simulate true concurrent CAS race: manager approves #32 BETWEEN listMemberTickets and appendBurstMediaAtomic
+        const origAppend = domain.appendBurstMediaAtomic.bind(domain);
+        domain.appendBurstMediaAtomic = async (ticket, localDate) => {
+            const live = (await domain.getTicket(1, ticket.id))!;
+            live.reviewedAt = '2026-12-14T16:00:25.000Z';
+            await domain.saveTicket(live);
+            return origAppend(ticket, localDate);
+        };
+
+        const r4 = await coordinator.processTurn({
+            actor: worker,
+            text: '',
+            mediaRefs: ['https://media.example/p33.jpg'],
+            messageSid: 'SM-cas-4',
+            now: new Date(t0.getTime() + 26_000),
+        });
+        expect(r4.ticketId).toBe(33);
+        expect(r4.lifecycleState).toBe('DRAFTING');
+        expect((await domain.getTicket(1, 32))?.mediaRefs).toEqual(['https://media.example/p32.jpg']);
+        expect((await domain.getTicket(1, 33))?.mediaRefs).toEqual(['https://media.example/p33.jpg']);
+    });
 });

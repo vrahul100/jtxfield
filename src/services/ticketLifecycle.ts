@@ -71,6 +71,34 @@ export function isEditable(state: LifecycleState): boolean {
     return OPEN_FOR_EDITS.includes(state);
 }
 
+const AUTO_APPEND_STATES: LifecycleState[] = ['DRAFTING', 'PENDING_HOURS', 'PENDING_PROJECT', 'ACTIVE_TODAY'];
+const NON_APPENDABLE_STATUSES = new Set(['rejected', 'cancelled', 'closed', 'pending_review', 'flagged']);
+
+/**
+ * Whether an uncaptioned follow-up photo (implicit burst or split HD photo+caption)
+ * may be automatically appended to this ticket without an explicit `#<id>` reference.
+ * Strictly honors ticket status, lifecycle state, manager review, flag state, and shift date.
+ */
+export function canAutoAppendMedia(
+    ticket: {
+        lifecycleState: LifecycleState;
+        status?: string | null;
+        reviewedAt?: string | null;
+        isFlagged?: boolean;
+        missingPhoto?: boolean;
+        effectiveDate: string;
+    },
+    localDate: string,
+): boolean {
+    if (ticket.missingPhoto) return false;
+    if (!AUTO_APPEND_STATES.includes(ticket.lifecycleState)) return false;
+    if (ticket.status && NON_APPENDABLE_STATUSES.has(ticket.status.toLowerCase())) return false;
+    if (ticket.reviewedAt) return false;
+    if (ticket.isFlagged) return false;
+    if (ticket.effectiveDate !== localDate) return false;
+    return true;
+}
+
 /**
  * Whether a worker may overwrite a ticket's hours directly.
  * Uncommitted drafts (DRAFTING, PENDING_HOURS, PENDING_PROJECT) and same-day unreviewed

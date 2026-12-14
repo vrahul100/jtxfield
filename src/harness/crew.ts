@@ -7,6 +7,7 @@ import {
     EXPECTATION_WINDOW_MS,
     UNDO_WINDOW_MS,
     bucketStatusFor,
+    canAutoAppendMedia,
     canWorkerModifyHoursDirectly,
     isBurstContinuation,
     isEditable,
@@ -156,6 +157,11 @@ export interface CrewDomainStore {
     listDraftingTickets(nodeId: number, memberId?: number): Promise<CrewTicket[]>;
     createTicket(draft: Omit<CrewTicket, 'id'>): Promise<CrewTicket>;
     saveTicket(ticket: CrewTicket): Promise<void>;
+    /**
+     * Lock-free atomic conditional update (CAS) for implicit bare-photo burst appends.
+     * Returns false when the ticket was concurrently approved, flagged, sealed, or rejected.
+     */
+    appendBurstMediaAtomic?(ticket: CrewTicket, localDate: string): Promise<boolean>;
     syncTimesheetForTicket(ticket: CrewTicket, retracted?: boolean): Promise<void>;
     getTimesheet(nodeId: number, memberId: number, localDate: string): Promise<DailyTimesheet>;
 }
@@ -731,6 +737,17 @@ export class InMemoryCrewDomainStore implements CrewDomainStore {
         this.tickets.set(ticket.id, structuredClone(ticket));
     }
 
+    async appendBurstMediaAtomic(ticket: CrewTicket, localDate: string): Promise<boolean> {
+        const live = this.tickets.get(ticket.id);
+        if (!live || live.nodeId !== ticket.nodeId) return false;
+        if (!canAutoAppendMedia(live, localDate)) return false;
+        live.mediaRefs = [...ticket.mediaRefs];
+        live.audioRefs = [...ticket.audioRefs];
+        live.messageSids = [...ticket.messageSids];
+        live.updatedAt = ticket.updatedAt;
+        return true;
+    }
+
     async syncTimesheetForTicket(ticket: CrewTicket, retracted = false): Promise<void> {
         const key = `${ticket.nodeId}:${ticket.id}`;
         if (retracted || ticket.isProgressOnly || ticket.hours === null || ticket.hours <= 0 || !ticket.scopeRef || ticket.lifecycleState !== 'ACTIVE_TODAY') {
@@ -1075,6 +1092,27 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
                 updated_at = ${new Date(ticket.updatedAt)}
             WHERE id = ${ticket.id} AND node_id = ${ticket.nodeId}
         `;
+    }
+
+    async appendBurstMediaAtomic(ticket: CrewTicket, _localDate: string): Promise<boolean> {
+        // Lock-free optimistic concurrency (CAS): under PostgreSQL READ COMMITTED, if a manager
+        // concurrently approved, flagged, or rejected the ticket 1 ms earlier, Postgres re-evaluates
+        // this WHERE predicate on the committed row, updates 0 rows, and we cleanly fall back to a new draft.
+        const rows = await this.sql<{ id: number }[]>`
+            UPDATE buckets
+            SET image_urls = ${JSON.stringify(ticket.mediaRefs)},
+                audio_urls = ${JSON.stringify(ticket.audioRefs)},
+                message_sids = ${JSON.stringify(ticket.messageSids)},
+                updated_at = ${new Date(ticket.updatedAt)}
+            WHERE id = ${ticket.id}
+              AND node_id = ${ticket.nodeId}
+              AND reviewed_at IS NULL
+              AND COALESCE(is_flagged, false) = false
+              AND lifecycle_state IN ('DRAFTING', 'PENDING_HOURS', 'PENDING_PROJECT', 'ACTIVE_TODAY')
+              AND COALESCE(status, 'pending_processing') NOT IN ('rejected', 'cancelled', 'closed', 'pending_review', 'flagged')
+            RETURNING id
+        `;
+        return rows.length === 1;
     }
 
     async syncTimesheetForTicket(ticket: CrewTicket, retracted = false): Promise<void> {
@@ -2252,17 +2290,24 @@ export class CrewCoordinator {
         }
 
         // 6. System 0 — Active photo burst window (< BURST_WINDOW_MS).
-        //    Handles multi-photo WhatsApp albums whether photo #1 was bare (DRAFTING),
-        //    captioned with hours (ACTIVE_TODAY / PENDING_PROJECT), or delivered out of order.
+        //    Handles multi-photo WhatsApp albums AND split HD photo+caption deliveries where
+        //    text arrives first (creating a ticket with mediaRefs = []) and the bare photo
+        //    arrives seconds later. Strictly honors ticket status (unreviewed, unflagged,
+        //    same-day, non-sealed) and uses an atomic conditional UPDATE (CAS) so concurrent
+        //    manager approve/reject/flag actions cleanly fall back to opening a new draft.
         if (mediaRefs.length > 0 && isBurstContinuation(text, mediaRefs.length)) {
             const memberTickets = await this.domain.listMemberTickets(nodeId, actor.id);
-            const activeBurst = [...memberTickets]
-                .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || b.id - a.id)
-                .find((t) => {
-                    if (!isEditable(t.lifecycleState) || t.missingPhoto || t.mediaRefs.length === 0) return false;
-                    const ageMs = now.getTime() - Date.parse(t.updatedAt);
-                    return ageMs <= BURST_WINDOW_MS;
-                });
+            const latestTicket = [...memberTickets]
+                .sort((a, b) => b.id - a.id)[0] ?? null;
+            const activeBurst = latestTicket && canAutoAppendMedia(latestTicket, localDate) && (
+                (latestTicket.mediaRefs.length === 0
+                    && now.getTime() - Date.parse(latestTicket.createdAt) <= BURST_WINDOW_MS)
+                || (latestTicket.mediaRefs.length > 0
+                    && now.getTime() - Date.parse(latestTicket.updatedAt) <= BURST_WINDOW_MS
+                    && now.getTime() - Date.parse(latestTicket.createdAt) <= BURST_WINDOW_MS * 2)
+            )
+                ? latestTicket
+                : null;
 
             if (activeBurst) {
                 activeBurst.mediaRefs = Array.from(new Set([...activeBurst.mediaRefs, ...mediaRefs]));
@@ -2273,28 +2318,40 @@ export class CrewCoordinator {
                     activeBurst.messageSids.push(turn.messageSid);
                 }
                 activeBurst.updatedAt = nowIso;
-                await this.domain.saveTicket(activeBurst);
-                if (activeBurst.lifecycleState === 'ACTIVE_TODAY') {
-                    await this.domain.syncTimesheetForTicket(activeBurst);
+
+                const appended = this.domain.appendBurstMediaAtomic
+                    ? await this.domain.appendBurstMediaAtomic(activeBurst, localDate)
+                    : (await this.domain.saveTicket(activeBurst), true);
+
+                if (appended) {
+                    if (activeBurst.lifecycleState === 'ACTIVE_TODAY') {
+                        await this.domain.syncTimesheetForTicket(activeBurst);
+                    }
+
+                    const photoCount = activeBurst.mediaRefs.length;
+                    const reply = activeBurst.lifecycleState === 'DRAFTING'
+                        ? (lang === 'es'
+                            ? `Foto agregada al borrador #${activeBurst.id}.`
+                            : `Added photo to draft #${activeBurst.id}.`)
+                        : (lang === 'es'
+                            ? (photoCount === 1
+                                ? `Foto agregada al ticket #${activeBurst.id}.`
+                                : `Foto agregada al ticket #${activeBurst.id} (${photoCount} fotos).`)
+                            : (photoCount === 1
+                                ? `Added photo to ticket #${activeBurst.id}.`
+                                : `Added photo to ticket #${activeBurst.id} (${photoCount} photos).`));
+
+                    return finish({
+                        handled: true,
+                        ticketId: activeBurst.id,
+                        revision: activeBurst.revision,
+                        lifecycleState: activeBurst.lifecycleState,
+                        verdict: { decision: 'ALLOW_FREEFORM' },
+                        reply,
+                    });
                 }
-
-                const photoCount = activeBurst.mediaRefs.length;
-                const reply = activeBurst.lifecycleState === 'DRAFTING'
-                    ? (lang === 'es'
-                        ? `Foto agregada al borrador #${activeBurst.id}.`
-                        : `Added photo to draft #${activeBurst.id}.`)
-                    : (lang === 'es'
-                        ? `Foto agregada al ticket #${activeBurst.id} (${photoCount} fotos).`
-                        : `Added photo to ticket #${activeBurst.id} (${photoCount} photos).`);
-
-                return finish({
-                    handled: true,
-                    ticketId: activeBurst.id,
-                    revision: activeBurst.revision,
-                    lifecycleState: activeBurst.lifecycleState,
-                    verdict: { decision: 'ALLOW_FREEFORM' },
-                    reply,
-                });
+                // CAS returned 0 rows (ticket was concurrently approved/flagged/sealed):
+                // fall through cleanly to open a fresh draft for the incoming photo.
             }
         }
 
@@ -3359,7 +3416,7 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
                     source,
                     bucketId: capturedResult.ticketId,
                     actorId: actor.id,
-                    rawText: effectiveReceipt.text,
+                    rawText: (effectiveReceipt.text || ticket?.rawText || ticket?.summary || '').trim(),
                     imageUrls: [...imageUrls],
                     audioUrls: [...audioUrls],
                 });
