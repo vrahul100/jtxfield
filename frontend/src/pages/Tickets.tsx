@@ -572,7 +572,7 @@ export function Tickets() {
                                                 key={bucket.id}
                                                 onClick={() => setSelectedBucketId(bucket.id)}
                                                 className={`cursor-pointer transition-colors ${
-                                                    isSelected ? 'bg-primary-100 border-l-4 border-l-accent-500' : 'odd:bg-primary-50/40 hover:bg-primary-50'
+                                                    isSelected ? 'bg-accent-500 hover:bg-accent-400' : 'odd:bg-primary-50/40 hover:bg-primary-50'
                                                 }`}
                                             >
                                                 {selectionMode && (
@@ -589,7 +589,7 @@ export function Tickets() {
                                                         />
                                                     </td>
                                                 )}
-                                                <td className="p-3 font-mono text-xs font-bold text-primary-700 whitespace-nowrap">
+                                                <td className="p-3 font-mono text-xs font-bold text-primary-900 whitespace-nowrap">
                                                     {formatTicketCode(bucket.node_name, bucket.id)}
                                                 </td>
                                                 <td className="p-3 text-slate-900 whitespace-nowrap">

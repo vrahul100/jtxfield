@@ -625,12 +625,12 @@ export function Costs() {
                                                     key={conv.conversationId}
                                                     onClick={() => openConversation(conv.conversationId)}
                                                     className={`cursor-pointer transition-colors ${
-                                                        active ? 'bg-primary-100/70' : 'hover:bg-primary-50'
+                                                        active ? 'bg-accent-500 hover:bg-accent-400' : 'hover:bg-primary-50'
                                                     }`}
                                                 >
                                                     <td className="py-2.5 pr-3">
                                                         <div className="font-semibold text-primary-950">{conv.memberName}</div>
-                                                        <div className="font-mono text-[10px] text-slate-500 truncate max-w-[220px]">
+                                                        <div className="font-mono text-[10px] text-slate-700 truncate max-w-[220px]">
                                                             {conv.conversationId}
                                                         </div>
                                                     </td>
@@ -648,9 +648,9 @@ export function Costs() {
                                                         <div className="font-mono font-semibold text-primary-950">
                                                             {fmtUsd(conv.totalCostUsd)}
                                                         </div>
-                                                        <div className="text-[10px] text-slate-500">{fmtShortDate(conv.lastAt)}</div>
+                                                        <div className="text-[10px] text-slate-700">{fmtShortDate(conv.lastAt)}</div>
                                                     </td>
-                                                    <td className="py-2.5 text-right text-slate-400">
+                                                    <td className="py-2.5 text-right text-slate-700">
                                                         <ChevronRight className="w-4 h-4 inline" />
                                                     </td>
                                                 </tr>

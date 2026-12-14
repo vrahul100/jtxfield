@@ -288,15 +288,15 @@ export function Timesheets() {
 
                             return (
                                 <React.Fragment key={i}>
-                                    <tr className={`hover:bg-gray-50 cursor-pointer ${isExpanded ? 'bg-sky-50/30' : ''}`} onClick={() => toggleRow(rowId, ts.member_id, ts.week_start)}>
+                                    <tr className={`cursor-pointer transition-colors ${isExpanded ? 'bg-accent-500 hover:bg-accent-400' : 'hover:bg-gray-50'}`} onClick={() => toggleRow(rowId, ts.member_id, ts.week_start)}>
                                         <td className="p-4">
-                                            {isExpanded ? <ChevronDown className="w-5 h-5 text-gray-400" /> : <ChevronRight className="w-5 h-5 text-gray-400" />}
+                                            {isExpanded ? <ChevronDown className="w-5 h-5 text-gray-800" /> : <ChevronRight className="w-5 h-5 text-gray-400" />}
                                         </td>
                                         <td className="p-4 font-medium text-gray-900">{ts.member_name}</td>
-                                        <td className="p-4 text-gray-600">{new Date(ts.week_start).toLocaleDateString()}</td>
-                                        <td className="p-4 text-gray-600">{ts.ticket_count}</td>
+                                        <td className="p-4 text-gray-700">{new Date(ts.week_start).toLocaleDateString()}</td>
+                                        <td className="p-4 text-gray-700">{ts.ticket_count}</td>
                                         <td className="p-4 font-mono font-bold text-gray-900">{parseFloat(ts.total_hours).toFixed(2)}h</td>
-                                        <td className="p-4 font-mono text-green-700">{parseFloat(ts.billable_hours).toFixed(2)}h</td>
+                                        <td className="p-4 font-mono text-green-900">{parseFloat(ts.billable_hours).toFixed(2)}h</td>
                                         <td className="p-4">
                                             {isApproved ? (
                                                 <span className="badge-indigo">
