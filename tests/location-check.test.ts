@@ -181,6 +181,17 @@ describe('GPS Site Check geofence evaluation & helpers', () => {
         expect(offSite).toContain('1.5 km away');
 
         expect(formatLocationAuditLabel({ location_status: 'not_confirmed' })).toBe('Location not confirmed');
+
+        const manual = formatLocationAuditLabel({
+            location_status: 'confirmed',
+            location_source: 'manual_override',
+            location_override_by_name: 'Sarah Williams',
+            location_override_note: 'Basement no GPS signal',
+            location_captured_at: '2026-12-13T14:00:00Z',
+        });
+        expect(manual).toContain('Manually verified on-site by Sarah Williams');
+        expect(manual).toContain('Basement no GPS signal');
+        expect(manual).not.toContain('Device location checked');
     });
 
     it('parses EN and ES consent opt-in/opt-out commands and formats bilingual prompts', () => {

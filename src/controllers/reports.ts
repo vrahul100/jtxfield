@@ -91,17 +91,19 @@ export async function getSummaryReport(c: Context, sql: Sql) {
         const bucketDateWhere = startDate && endDate
             ? `AND b.created_at::date >= '${startDate}' AND b.created_at::date <= '${endDate}'`
             : '';
-        let siteChecks = { directConfirmed: 0, carriedForward: 0, offSite: 0, notConfirmed: 0 };
+        let siteChecks = { directConfirmed: 0, carriedForward: 0, manualVerified: 0, offSite: 0, notConfirmed: 0 };
         try {
             const [locRow] = await sql.unsafe<{
                 direct_confirmed: number;
                 carried_forward: number;
+                manual_verified: number;
                 off_site: number;
                 not_confirmed: number;
             }[]>(`
                 SELECT
                     COUNT(*) FILTER (WHERE b.location_status = 'confirmed' AND COALESCE(b.location_source, 'direct') = 'direct')::int AS direct_confirmed,
                     COUNT(*) FILTER (WHERE b.location_status = 'confirmed' AND b.location_source = 'inherited')::int AS carried_forward,
+                    COUNT(*) FILTER (WHERE b.location_status = 'confirmed' AND b.location_source = 'manual_override')::int AS manual_verified,
                     COUNT(*) FILTER (WHERE b.location_status = 'off_site')::int AS off_site,
                     COUNT(*) FILTER (WHERE COALESCE(b.location_status, 'not_confirmed') = 'not_confirmed')::int AS not_confirmed
                 FROM buckets b
@@ -111,6 +113,7 @@ export async function getSummaryReport(c: Context, sql: Sql) {
                 siteChecks = {
                     directConfirmed: locRow.direct_confirmed || 0,
                     carriedForward: locRow.carried_forward || 0,
+                    manualVerified: locRow.manual_verified || 0,
                     offSite: locRow.off_site || 0,
                     notConfirmed: locRow.not_confirmed || 0,
                 };

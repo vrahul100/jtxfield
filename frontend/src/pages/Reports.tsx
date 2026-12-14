@@ -36,6 +36,7 @@ interface SummaryData {
         siteChecks?: {
             directConfirmed: number;
             carriedForward: number;
+            manualVerified?: number;
             offSite: number;
             notConfirmed: number;
         };
@@ -260,14 +261,18 @@ export function Reports() {
                                         Direct checks and prior same-job checks are counted separately
                                     </span>
                                 </div>
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                                     <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200">
-                                        <div className="text-[11px] font-bold text-emerald-800 uppercase">Direct Confirmed</div>
+                                        <div className="text-[11px] font-bold text-emerald-800 uppercase">Direct GPS</div>
                                         <div className="text-xl font-black text-emerald-950">{data.summary.siteChecks.directConfirmed}</div>
                                     </div>
                                     <div className="p-3 rounded-lg bg-sky-50 border border-sky-200">
                                         <div className="text-[11px] font-bold text-sky-800 uppercase">Prior Job Check</div>
                                         <div className="text-xl font-black text-sky-950">{data.summary.siteChecks.carriedForward}</div>
+                                    </div>
+                                    <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200">
+                                        <div className="text-[11px] font-bold text-indigo-800 uppercase">Manual Verified</div>
+                                        <div className="text-xl font-black text-indigo-950">{data.summary.siteChecks.manualVerified ?? 0}</div>
                                     </div>
                                     <div className="p-3 rounded-lg bg-amber-50 border border-amber-200">
                                         <div className="text-[11px] font-bold text-amber-800 uppercase">Off-Site</div>
@@ -375,14 +380,18 @@ export function Reports() {
                                         Direct checks and prior same-job checks are counted separately
                                     </span>
                                 </div>
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                                     <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200">
-                                        <div className="text-[11px] font-bold text-emerald-800 uppercase">Direct Confirmed</div>
+                                        <div className="text-[11px] font-bold text-emerald-800 uppercase">Direct GPS</div>
                                         <div className="text-xl font-black text-emerald-950">{data.summary.siteChecks.directConfirmed}</div>
                                     </div>
                                     <div className="p-3 rounded-lg bg-sky-50 border border-sky-200">
                                         <div className="text-[11px] font-bold text-sky-800 uppercase">Prior Job Check</div>
                                         <div className="text-xl font-black text-sky-950">{data.summary.siteChecks.carriedForward}</div>
+                                    </div>
+                                    <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200">
+                                        <div className="text-[11px] font-bold text-indigo-800 uppercase">Manual Verified</div>
+                                        <div className="text-xl font-black text-indigo-950">{data.summary.siteChecks.manualVerified ?? 0}</div>
                                     </div>
                                     <div className="p-3 rounded-lg bg-amber-50 border border-amber-200">
                                         <div className="text-[11px] font-bold text-amber-800 uppercase">Off-Site</div>

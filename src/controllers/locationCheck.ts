@@ -8,10 +8,12 @@ import {
     evaluateConfirmLocation,
     evaluatePickerLocation,
     isValidCoordinate,
+    mintLocationCheckToken,
     normalizeAccuracy,
     type GeofenceProject,
     type LocationStatus,
 } from '../services/locationCheck.js';
+import { sendTwilioMessage } from '../services/twilio.js';
 import { getRequestBody } from '../utils/request.js';
 
 interface TokenRow {
@@ -564,5 +566,202 @@ export async function submitLocationCheck(c: Context, sql: Sql) {
     } catch (error) {
         console.error('[LocationCheck] POST error:', error);
         return c.json({ ok: false, error: 'Internal server error' }, 500);
+    }
+}
+
+/**
+ * POST /api/worklog/:id/location-override
+ * Allows an authenticated OM/SU to manually verify a ticket as on-site (or mark off-site / reset)
+ * with an honest `manual_override` audit trail. Never fabricates GPS coordinates and never
+ * mutates worker carry-forward pointers.
+ */
+export async function overrideBucketLocation(c: Context, sql: Sql) {
+    try {
+        const user = c.get('user') as { id: number; role: string; nodeId?: number | null; fullName?: string | null };
+        const bucketId = parseInt(c.req.param('id'), 10);
+        if (!Number.isFinite(bucketId)) {
+            return c.json({ error: 'Invalid ticket ID' }, 400);
+        }
+
+        const body = await getRequestBody(c);
+        const status = body.status as LocationStatus;
+        if (!['confirmed', 'off_site', 'not_confirmed'].includes(status)) {
+            return c.json({ error: 'status must be confirmed, off_site, or not_confirmed' }, 400);
+        }
+        const rawNote = typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '';
+        const note = rawNote || null;
+
+        const [existing] = await sql<{ id: number; node_id: number }[]>`
+            SELECT id, node_id FROM buckets WHERE id = ${bucketId} LIMIT 1
+        `;
+        if (!existing) return c.json({ error: 'Ticket not found' }, 404);
+        if (user.role === 'OM' && existing.node_id !== user.nodeId) {
+            return c.json({ error: 'Access denied' }, 403);
+        }
+
+        const [updated] = status === 'not_confirmed'
+            ? await sql`
+                UPDATE buckets
+                SET location_status = 'not_confirmed',
+                    location_source = NULL,
+                    location_override_by = NULL,
+                    location_override_note = NULL,
+                    location_captured_at = NULL,
+                    location_inherited_from_bucket_id = NULL,
+                    updated_at = NOW()
+                WHERE id = ${bucketId}
+                RETURNING id, location_status, location_source, location_accuracy_m, location_distance_m,
+                          location_captured_at, location_inherited_from_bucket_id,
+                          location_override_by, location_override_note
+            `
+            : await sql`
+                UPDATE buckets
+                SET location_status = ${status},
+                    location_source = 'manual_override',
+                    location_override_by = ${user.id},
+                    location_override_note = ${note},
+                    location_captured_at = NOW(),
+                    location_inherited_from_bucket_id = NULL,
+                    latitude = NULL,
+                    longitude = NULL,
+                    location_accuracy_m = NULL,
+                    location_distance_m = NULL,
+                    updated_at = NOW()
+                WHERE id = ${bucketId}
+                RETURNING id, location_status, location_source, location_accuracy_m, location_distance_m,
+                          location_captured_at, location_inherited_from_bucket_id,
+                          location_override_by, location_override_note
+            `;
+
+        const [reviewer] = updated?.location_override_by
+            ? await sql<{ full_name: string | null }[]>`SELECT full_name FROM users WHERE id = ${updated.location_override_by} LIMIT 1`
+            : [];
+
+        return c.json({
+            ok: true,
+            bucket: {
+                ...updated,
+                location_override_by_name: reviewer?.full_name ?? user.fullName ?? null,
+            },
+        });
+    } catch (error) {
+        console.error('[LocationCheck] Manual override error:', error);
+        return c.json({ error: 'Internal server error' }, 500);
+    }
+}
+
+/**
+ * POST /api/worklog/:id/request-location-check
+ * Allows an authenticated OM/SU to send an on-demand 15-minute GPS check link via WhatsApp/SMS
+ * for an unconfirmed/off-site ticket (e.g. worker is still on site and missed/skipped the link).
+ */
+export async function requestBucketLocationCheck(c: Context, sql: Sql) {
+    try {
+        const user = c.get('user') as { id: number; role: string; nodeId?: number | null };
+        const bucketId = parseInt(c.req.param('id'), 10);
+        if (!Number.isFinite(bucketId)) {
+            return c.json({ error: 'Invalid ticket ID' }, 400);
+        }
+
+        const [row] = await sql<{
+            id: number;
+            node_id: number;
+            member_id: number | null;
+            project_id: number | null;
+            status: string;
+            source: string | null;
+            member_name: string | null;
+            member_phone: string | null;
+            member_status: string | null;
+            member_language: string | null;
+            location_consent_version: string | null;
+            project_name: string | null;
+            project_lat: string | number | null;
+            project_lng: string | number | null;
+            gps_site_check_enabled: boolean | null;
+        }[]>`
+            SELECT b.id, b.node_id, b.member_id, b.project_id, b.status, b.source,
+                   m.full_name AS member_name, m.phone_number AS member_phone,
+                   m.status AS member_status, m.language_preference AS member_language,
+                   m.location_consent_version,
+                   p.name AS project_name, p.latitude AS project_lat, p.longitude AS project_lng,
+                   n.gps_site_check_enabled
+            FROM buckets b
+            LEFT JOIN members m ON m.id = b.member_id
+            LEFT JOIN projects p ON p.id = b.project_id
+            LEFT JOIN nodes n ON n.id = b.node_id
+            WHERE b.id = ${bucketId}
+            LIMIT 1
+        `;
+
+        if (!row) return c.json({ error: 'Ticket not found' }, 404);
+        if (user.role === 'OM' && row.node_id !== user.nodeId) {
+            return c.json({ error: 'Access denied' }, 403);
+        }
+        if (row.status === 'rejected' || row.status === 'cancelled') {
+            return c.json({ error: 'Cannot request location check on a rejected or cancelled ticket' }, 400);
+        }
+        if (!row.gps_site_check_enabled) {
+            return c.json({ error: 'Enable GPS Site Check in Sites before requesting a worker check' }, 400);
+        }
+        if (!row.member_id || !row.member_phone || row.member_status !== 'active') {
+            return c.json({ error: 'Ticket has no active worker phone number' }, 400);
+        }
+        if (row.location_consent_version === 'revoked') {
+            return c.json({ error: 'Worker has opted out of GPS site checks (LOCATION OFF)' }, 400);
+        }
+        if (!row.project_id || row.project_lat === null || row.project_lng === null) {
+            return c.json({ error: 'Assign a project with geofence coordinates before requesting a GPS check' }, 400);
+        }
+
+        const fwdHost = c.req.header('x-forwarded-host') || c.req.header('host') || '';
+        const fwdProto = c.req.header('x-forwarded-proto') || (fwdHost.includes('localhost') ? 'http' : 'https');
+        const publicBaseUrl = fwdHost ? `${fwdProto}://${fwdHost}` : undefined;
+
+        const minted = await mintLocationCheckToken(sql, {
+            nodeId: row.node_id,
+            memberId: row.member_id,
+            bucketId: row.id,
+            mode: 'confirm',
+            expectedProjectId: row.project_id,
+            expectedTicketRevision: null,
+            publicBaseUrl,
+        });
+        if (!minted) {
+            return c.json({ error: 'Could not create location check link' }, 500);
+        }
+
+        const lang = row.member_language === 'es' ? 'es' : 'en';
+        const siteLabel = row.project_name || 'your job site';
+        const message = lang === 'es'
+            ? `📍 Confirmación de obra para el ticket #${row.id} · ${siteLabel}. Toca aquí si estás en obra (opcional): ${minted.url}`
+            : `📍 Site check for ticket #${row.id} · ${siteLabel}. Tap to confirm you're on site (optional): ${minted.url}`;
+
+        let sent = false;
+        let deliveryError: string | undefined;
+        if (process.env.NODE_ENV !== 'test') {
+            const delivery = await sendTwilioMessage(
+                row.member_phone,
+                message,
+                row.source === 'sms' ? 'sms' : 'whatsapp',
+            );
+            sent = delivery.success;
+            deliveryError = delivery.error;
+        }
+
+        return c.json({
+            ok: true,
+            sent,
+            deliveryError,
+            token: minted.token,
+            url: minted.url,
+            expiresAt: minted.expiresAt,
+            message: sent
+                ? `GPS check link sent to ${row.member_name || row.member_phone} via ${row.source === 'sms' ? 'SMS' : 'WhatsApp'}.`
+                : 'GPS check link generated (WhatsApp delivery not configured in this environment — you can copy the link).',
+        });
+    } catch (error) {
+        console.error('[LocationCheck] Request check error:', error);
+        return c.json({ error: 'Internal server error' }, 500);
     }
 }

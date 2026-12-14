@@ -18,6 +18,9 @@ import {
     Copy,
     MapPin,
     Clock,
+    Send,
+    ShieldCheck,
+    RotateCcw,
 } from 'lucide-react';
 import { AudioPlayerChip } from './AudioPlayerChip';
 import { ImageLightbox } from './ImageLightbox';
@@ -70,6 +73,9 @@ export interface Bucket {
     location_distance_m?: number | null;
     location_captured_at?: string | null;
     location_inherited_from_bucket_id?: number | null;
+    location_override_by?: number | null;
+    location_override_by_name?: string | null;
+    location_override_note?: string | null;
 }
 
 interface TicketDrawerProps {
@@ -81,6 +87,8 @@ interface TicketDrawerProps {
     onReject: () => void;
     onToggleChange: () => void;
     onUpdateHours?: (hours: number | null) => void;
+    onOverrideLocation?: (status: 'confirmed' | 'off_site' | 'not_confirmed', note?: string) => Promise<void>;
+    onRequestLocationCheck?: () => Promise<void>;
 }
 
 const formatTicketCode = (nodeName?: string, id?: number) => {
@@ -98,12 +106,17 @@ export function TicketDrawer({
     onReject,
     onToggleChange,
     onUpdateHours,
+    onOverrideLocation,
+    onRequestLocationCheck,
 }: TicketDrawerProps) {
     const [activeTab, setActiveTab] = useState<'whatsapp' | 'data'>('whatsapp');
     const [lightboxOpen, setLightboxOpen] = useState(false);
     const [lightboxIndex, setLightboxIndex] = useState(0);
     const [mediaSliderIndex, setMediaSliderIndex] = useState(0);
     const [copiedTranscript, setCopiedTranscript] = useState(false);
+    const [showManualForm, setShowManualForm] = useState(false);
+    const [overrideNote, setOverrideNote] = useState('');
+    const [locationBusy, setLocationBusy] = useState(false);
 
     // Parse image URLs safely
     const parsedImages: string[] = useMemo(() => {
@@ -210,6 +223,24 @@ export function TicketDrawer({
         const captured = bucket.location_captured_at ? formatTimeOnly(bucket.location_captured_at) : '';
         const dist = formatDistance(bucket.location_distance_m);
 
+        if (bucket.location_source === 'manual_override') {
+            const by = bucket.location_override_by_name ? ` by ${bucket.location_override_by_name}` : '';
+            const note = bucket.location_override_note ? ` — ${bucket.location_override_note}` : '';
+            if (status === 'confirmed') {
+                return {
+                    badge: 'Manager verified',
+                    detail: `Manually verified on-site${by}${captured ? ` at ${captured}` : ''}${note}`,
+                    pillClass: 'bg-indigo-100 text-indigo-900 border-indigo-300',
+                };
+            }
+            if (status === 'off_site') {
+                return {
+                    badge: 'Off-site (Manual)',
+                    detail: `Manually marked off-site${by}${captured ? ` at ${captured}` : ''}${note}`,
+                    pillClass: 'bg-amber-100 text-amber-950 border-amber-300',
+                };
+            }
+        }
         if (status === 'confirmed' && bucket.location_source === 'inherited') {
             const origin = bucket.location_inherited_from_bucket_id ? ` from #${bucket.location_inherited_from_bucket_id}` : '';
             return {
@@ -237,6 +268,28 @@ export function TicketDrawer({
             detail: 'Location not confirmed',
             pillClass: 'bg-slate-100 text-slate-700 border-slate-300',
         };
+    };
+
+    const handleManualVerify = async (status: 'confirmed' | 'off_site' | 'not_confirmed') => {
+        if (!onOverrideLocation) return;
+        setLocationBusy(true);
+        try {
+            await onOverrideLocation(status, status === 'not_confirmed' ? undefined : overrideNote);
+            setShowManualForm(false);
+            setOverrideNote('');
+        } finally {
+            setLocationBusy(false);
+        }
+    };
+
+    const handleRequestCheck = async () => {
+        if (!onRequestLocationCheck) return;
+        setLocationBusy(true);
+        try {
+            await onRequestLocationCheck();
+        } finally {
+            setLocationBusy(false);
+        }
     };
 
     const locationDisplay = getLocationDisplay();
@@ -284,13 +337,15 @@ export function TicketDrawer({
                                     Flagged CO
                                 </span>
                             )}
-                            <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold border ${locationDisplay.pillClass}`}
-                                title={locationDisplay.detail}
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('data')}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer hover:opacity-85 transition-opacity ${locationDisplay.pillClass}`}
+                                title={`${locationDisplay.detail} — Click to view or override site check`}
                             >
                                 <MapPin className="w-3 h-3" />
                                 {locationDisplay.badge}
-                            </span>
+                            </button>
                         </div>
 
                         <button
@@ -922,6 +977,90 @@ export function TicketDrawer({
                                         Coords: {Number(bucket.latitude).toFixed(5)}, {Number(bucket.longitude).toFixed(5)} (device-reported)
                                     </div>
                                 )}
+
+                                {/* Manager Manual Verification & On-Demand Worker GPS Check Controls */}
+                                {(onOverrideLocation || onRequestLocationCheck) && bucket.status !== 'rejected' && bucket.status !== 'cancelled' && (
+                                    <div className="pt-2 border-t border-slate-100 space-y-2">
+                                        {bucket.location_source === 'manual_override' ? (
+                                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                                <span className="text-[11px] text-indigo-800 font-medium">
+                                                    Recorded as manual manager override (not device GPS).
+                                                </span>
+                                                {onOverrideLocation && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={locationBusy}
+                                                        onClick={() => handleManualVerify('not_confirmed')}
+                                                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded border border-slate-300 cursor-pointer disabled:opacity-50"
+                                                    >
+                                                        <RotateCcw className="w-3 h-3" />
+                                                        Revert Override
+                                                    </button>
+                                                )}
+                                            </div>
+                                        ) : (bucket.location_status !== 'confirmed') ? (
+                                            <>
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    {onOverrideLocation && (
+                                                        <button
+                                                            type="button"
+                                                            disabled={locationBusy}
+                                                            onClick={() => setShowManualForm((v) => !v)}
+                                                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-indigo-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 rounded-md cursor-pointer disabled:opacity-50"
+                                                        >
+                                                            <ShieldCheck className="w-3.5 h-3.5" />
+                                                            Verify On-Site (Manual)
+                                                        </button>
+                                                    )}
+                                                    {onRequestLocationCheck && (
+                                                        <button
+                                                            type="button"
+                                                            disabled={locationBusy}
+                                                            onClick={handleRequestCheck}
+                                                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-sky-900 bg-sky-50 hover:bg-sky-100 border border-sky-300 rounded-md cursor-pointer disabled:opacity-50"
+                                                        >
+                                                            <Send className="w-3 h-3" />
+                                                            {locationBusy ? 'Sending...' : 'Request GPS Check'}
+                                                        </button>
+                                                    )}
+                                                </div>
+                                                {showManualForm && (
+                                                    <div className="p-2.5 rounded-lg bg-indigo-50/70 border border-indigo-200 space-y-2">
+                                                        <label className="block text-[11px] font-bold text-indigo-950">
+                                                            Manual Verification Note (optional — printed on CO packets)
+                                                        </label>
+                                                        <input
+                                                            type="text"
+                                                            value={overrideNote}
+                                                            onChange={(e) => setOverrideNote(e.target.value)}
+                                                            placeholder="e.g. Foreman confirmed on site / basement no GPS signal"
+                                                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-indigo-300 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                                                        />
+                                                        <div className="flex items-center gap-2">
+                                                            <button
+                                                                type="button"
+                                                                disabled={locationBusy}
+                                                                onClick={() => handleManualVerify('confirmed')}
+                                                                className="px-3 py-1 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-md cursor-pointer disabled:opacity-50"
+                                                            >
+                                                                {locationBusy ? 'Saving...' : 'Confirm On-Site (Manual)'}
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                disabled={locationBusy}
+                                                                onClick={() => { setShowManualForm(false); setOverrideNote(''); }}
+                                                                className="px-2.5 py-1 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                                                            >
+                                                                Cancel
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </>
+                                        ) : null}
+                                    </div>
+                                )}
+
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 border-t border-slate-100 text-[11px]">
                                     <div className="flex items-center gap-1.5 text-slate-600">
                                         <Clock className="w-3 h-3 text-slate-400 flex-shrink-0" />

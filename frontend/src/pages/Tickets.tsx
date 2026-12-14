@@ -278,6 +278,45 @@ export function Tickets() {
         }
     };
 
+    const handleOverrideLocation = async (
+        id: number,
+        status: 'confirmed' | 'off_site' | 'not_confirmed',
+        note?: string,
+    ) => {
+        try {
+            const res = await api<{ bucket: Partial<Bucket> }>(`/api/worklog/${id}/location-override`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status, note }),
+            });
+            setBuckets((prev) => prev.map((b) => (b.id === id ? { ...b, ...res.bucket } : b)));
+            toast.success(
+                status === 'confirmed'
+                    ? `Ticket #${id} manually verified on-site.`
+                    : status === 'not_confirmed'
+                        ? `Manual site verification reverted on ticket #${id}.`
+                        : `Ticket #${id} marked off-site.`
+            );
+        } catch (error) {
+            toast.error(error instanceof Error && error.message ? error.message : 'Failed to update site verification');
+        }
+    };
+
+    const handleRequestLocationCheck = async (id: number) => {
+        try {
+            const res = await api<{ sent: boolean; message: string }>(`/api/worklog/${id}/request-location-check`, {
+                method: 'POST',
+            });
+            if (res.sent) {
+                toast.success(res.message);
+            } else {
+                toast.info(res.message);
+            }
+        } catch (error) {
+            toast.error(error instanceof Error && error.message ? error.message : 'Failed to request GPS check');
+        }
+    };
+
     const getEditFields = (): EditField[] => {
         if (!editingBucket) return [];
 
@@ -620,6 +659,14 @@ export function Tickets() {
                                                             📍 Prior check
                                                         </span>
                                                     )}
+                                                    {bucket.location_status === 'confirmed' && bucket.location_source === 'manual_override' && (
+                                                        <span
+                                                            className="inline-block mt-0.5 px-1.5 py-0.2 text-[10px] font-bold rounded bg-indigo-50 text-indigo-800 border border-indigo-200"
+                                                            title={bucket.location_override_note || 'Manually verified by manager'}
+                                                        >
+                                                            ✓ Manager verified
+                                                        </span>
+                                                    )}
                                                     {bucket.location_status === 'off_site' && (
                                                         <span className="inline-block mt-0.5 px-1.5 py-0.2 text-[10px] font-bold rounded bg-amber-50 text-amber-900 border border-amber-200">
                                                             📍 Off-site
@@ -728,6 +775,8 @@ export function Tickets() {
                             onReject={() => handleReject(selectedBucket.id)}
                             onToggleChange={() => handleTogglePotentialChange(selectedBucket.id, selectedBucket.potential_change)}
                             onUpdateHours={(hours) => handleUpdateHours(selectedBucket.id, hours)}
+                            onOverrideLocation={(status, note) => handleOverrideLocation(selectedBucket.id, status, note)}
+                            onRequestLocationCheck={() => handleRequestLocationCheck(selectedBucket.id)}
                         />
                     )}
                 </div>

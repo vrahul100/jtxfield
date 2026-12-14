@@ -23,7 +23,12 @@ import { submitIntegrationInterest } from './controllers/integrations.js'
 import { getCOPackets, createCOPacket, generateCOPacketPDF } from './controllers/copackets.js'
 import { getTimesheets, getTimesheetDetails, approveTimesheet, exportTimesheetsCSV } from './controllers/timesheets.js'
 import { getRateCards, upsertRateCard, deleteRateCard, updateBaseRate } from './controllers/rateCards.js'
-import { getLocationCheckInfo, submitLocationCheck } from './controllers/locationCheck.js'
+import {
+    getLocationCheckInfo,
+    submitLocationCheck,
+    overrideBucketLocation,
+    requestBucketLocationCheck,
+} from './controllers/locationCheck.js'
 import {
     getCostSummary,
     getCostConversations,
@@ -83,6 +88,8 @@ export const createApp = (sql: Sql) => {
     app.get('/api/worklog/:id', requireOM(sql), (c) => getWorklogById(c, sql))
     app.post('/api/worklog/:id/approve', requireOM(sql), (c) => approveBucket(c, sql))
     app.post('/api/worklog/:id/reject', requireOM(sql), (c) => rejectBucket(c, sql))
+    app.post('/api/worklog/:id/location-override', requireOM(sql), (c) => overrideBucketLocation(c, sql))
+    app.post('/api/worklog/:id/request-location-check', requireOM(sql), (c) => requestBucketLocationCheck(c, sql))
     app.put('/api/worklog/:id', requireOM(sql), (c) => updateBucket(c, sql))
 
     // 4. MEMBERS API (OM & SU)

@@ -89,10 +89,12 @@ export async function generateCOPacketPDF(c: Context, sql: Sql) {
         
         // Fetch tickets
         const tickets = await sql`
-            SELECT b.*, m.full_name as member_name, p.name as project_name 
+            SELECT b.*, m.full_name as member_name, p.name as project_name,
+                   ou.full_name as location_override_by_name
             FROM buckets b
             LEFT JOIN members m ON b.member_id = m.id
             LEFT JOIN projects p ON b.project_id = p.id
+            LEFT JOIN users ou ON b.location_override_by = ou.id
             WHERE b.co_packet_id = ${packetId}
         `;
         
@@ -120,6 +122,7 @@ export async function generateCOPacketPDF(c: Context, sql: Sql) {
         let totalHours = 0;
         let directConfirmedCount = 0;
         let carriedForwardCount = 0;
+        let manualVerifiedCount = 0;
         let offSiteCount = 0;
         let notConfirmedCount = 0;
         
@@ -138,7 +141,8 @@ export async function generateCOPacketPDF(c: Context, sql: Sql) {
             }
             doc.moveDown();
             totalHours += parseFloat(t.hours || '0');
-            if (t.location_status === 'confirmed' && t.location_source === 'inherited') carriedForwardCount += 1;
+            if (t.location_status === 'confirmed' && t.location_source === 'manual_override') manualVerifiedCount += 1;
+            else if (t.location_status === 'confirmed' && t.location_source === 'inherited') carriedForwardCount += 1;
             else if (t.location_status === 'confirmed') directConfirmedCount += 1;
             else if (t.location_status === 'off_site') offSiteCount += 1;
             else notConfirmedCount += 1;
@@ -147,7 +151,7 @@ export async function generateCOPacketPDF(c: Context, sql: Sql) {
         doc.moveDown();
         doc.fontSize(14).text(`Total Hours: ${totalHours.toFixed(2)}`);
         doc.fontSize(10).text(
-            `Site Check Breakdown — Direct: ${directConfirmedCount} · Prior job check: ${carriedForwardCount} · Off-site: ${offSiteCount} · Not confirmed: ${notConfirmedCount}`,
+            `Site Check Breakdown — Direct GPS: ${directConfirmedCount} · Prior job check: ${carriedForwardCount} · Manual verified: ${manualVerifiedCount} · Off-site: ${offSiteCount} · Not confirmed: ${notConfirmedCount}`,
         );
         doc.fontSize(8).fillColor('#555555').text(
             'Note: Site checks reflect device-reported location at check time (or an earlier check on the same job shift) and serve as corroborating evidence alongside photos and server receipt timestamps.',

@@ -142,6 +142,9 @@ export async function getWorklog(c: Context, sql: Sql) {
                 b.location_distance_m,
                 b.location_captured_at,
                 b.location_inherited_from_bucket_id,
+                b.location_override_by,
+                b.location_override_note,
+                ou.full_name as location_override_by_name,
                 b.node_id,
                 b.project_id,
                 b.member_id,
@@ -156,6 +159,7 @@ export async function getWorklog(c: Context, sql: Sql) {
             FROM buckets b
             LEFT JOIN projects p ON b.project_id = p.id
             LEFT JOIN members m ON b.member_id = m.id
+            LEFT JOIN users ou ON b.location_override_by = ou.id
             LEFT JOIN nodes n ON b.node_id = n.id
             LEFT JOIN rate_cards rc ON rc.company_id = b.node_id 
                 AND LOWER(rc.position_name) = LOWER(COALESCE(m.role, 'General Labor'))
@@ -208,6 +212,7 @@ export async function getWorklogById(c: Context, sql: Sql) {
             FROM buckets b
             LEFT JOIN projects p ON b.project_id = p.id
             LEFT JOIN members m ON b.member_id = m.id
+            LEFT JOIN users ou ON b.location_override_by = ou.id
             LEFT JOIN nodes n ON b.node_id = n.id
             LEFT JOIN rate_cards rc ON rc.company_id = b.node_id 
                 AND LOWER(rc.position_name) = LOWER(COALESCE(m.role, 'General Labor'))

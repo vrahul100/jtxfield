@@ -8,7 +8,7 @@ export const LOCATION_TOKEN_TTL_MS = 15 * 60_000;
 export const LOCATION_CONSENT_VERSION = 'v1';
 
 export type LocationStatus = 'confirmed' | 'not_confirmed' | 'off_site';
-export type LocationSource = 'direct' | 'inherited';
+export type LocationSource = 'direct' | 'inherited' | 'manual_override';
 export type LocationCheckMode = 'picker' | 'confirm';
 
 export interface GeofenceProject {
@@ -202,12 +202,25 @@ export function formatLocationAuditLabel(record: {
     location_distance_m?: number | null;
     location_captured_at?: string | Date | null;
     location_inherited_from_bucket_id?: number | null;
+    location_override_by_name?: string | null;
+    location_override_note?: string | null;
 }): string {
     const status = record.location_status || 'not_confirmed';
     const captured = record.location_captured_at
         ? new Date(record.location_captured_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
         : '';
     const dist = formatDistanceLabel(record.location_distance_m);
+
+    if (record.location_source === 'manual_override') {
+        const by = record.location_override_by_name ? ` by ${record.location_override_by_name}` : '';
+        const note = record.location_override_note ? ` — ${record.location_override_note}` : '';
+        if (status === 'confirmed') {
+            return `Manually verified on-site${by}${captured ? ` at ${captured}` : ''}${note}`;
+        }
+        if (status === 'off_site') {
+            return `Manually marked off-site${by}${captured ? ` at ${captured}` : ''}${note}`;
+        }
+    }
 
     if (status === 'confirmed') {
         if (record.location_source === 'inherited') {

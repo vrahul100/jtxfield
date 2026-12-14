@@ -1268,5 +1268,52 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect(await pgDomain.appendBurstMediaAtomic(openTicket, todayStr)).toBe(false);
         const [approvedRow] = await sql`SELECT image_urls FROM buckets WHERE id = ${turn4.ticketId!}`;
         expect(approvedRow.image_urls).toBe('["https://example.test/cas-open.jpg"]');
+
+        // 12. Manual manager site verification override (honest audit trail, never fakes GPS) + on-demand GPS check request
+        const deniedOverride = await req('POST', `/api/worklog/${turn4.ticketId!}/location-override`, {
+            cookie: otherOmCookie,
+            body: { status: 'confirmed', note: 'Cross-tenant attempt' },
+        });
+        expect(deniedOverride.status).toBe(403);
+
+        const overrideRes = await req('POST', `/api/worklog/${turn4.ticketId!}/location-override`, {
+            cookie: omCookie,
+            body: { status: 'confirmed', note: 'Foreman confirmed on site (basement no signal)' },
+        });
+        expect(overrideRes.status).toBe(200);
+        expect(overrideRes.json.bucket.location_status).toBe('confirmed');
+        expect(overrideRes.json.bucket.location_source).toBe('manual_override');
+        expect(overrideRes.json.bucket.location_override_note).toContain('basement no signal');
+        expect(overrideRes.json.bucket.location_override_by_name).toBeTruthy();
+
+        const [manualRow] = await sql`SELECT latitude, longitude, location_source FROM buckets WHERE id = ${turn4.ticketId!}`;
+        expect(manualRow.latitude).toBeNull();
+        expect(manualRow.longitude).toBeNull();
+        expect(manualRow.location_source).toBe('manual_override');
+
+        // Reports summary counts manualVerified separately from directConfirmed
+        const repAfterManual = await req('GET', `/api/reports/summary?startDate=${todayStr}&endDate=${todayStr}`, { cookie: omCookie });
+        expect(repAfterManual.status).toBe(200);
+        expect(repAfterManual.json.summary.siteChecks.manualVerified).toBeGreaterThanOrEqual(1);
+
+        // Revert manual override back to not_confirmed
+        const revertRes = await req('POST', `/api/worklog/${turn4.ticketId!}/location-override`, {
+            cookie: omCookie,
+            body: { status: 'not_confirmed' },
+        });
+        expect(revertRes.status).toBe(200);
+        expect(revertRes.json.bucket.location_status).toBe('not_confirmed');
+        expect(revertRes.json.bucket.location_source).toBeNull();
+
+        // Request GPS check blocks opted-out worker (from step 8), then succeeds after re-enabling consent
+        const reqBlocked = await req('POST', `/api/worklog/${turn4.ticketId!}/request-location-check`, { cookie: omCookie });
+        expect(reqBlocked.status).toBe(400);
+
+        await req('PUT', `/api/members/${gpsWorker.id}`, { cookie: omCookie, body: { locationConsent: true } });
+        const reqOk = await req('POST', `/api/worklog/${turn4.ticketId!}/request-location-check`, { cookie: omCookie });
+        expect(reqOk.status).toBe(200);
+        expect(reqOk.json.ok).toBe(true);
+        expect(reqOk.json.token).toBeTruthy();
+        expect(reqOk.json.url).toContain(`/loc/${reqOk.json.token}`);
     });
 });
