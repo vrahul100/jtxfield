@@ -320,6 +320,15 @@ export async function submitLocationCheck(c: Context, sql: Sql) {
                             project_confirmed_at = ${now}
                         WHERE id = ${member.id} AND company_id = ${tok.node_id}
                     `;
+                } else if (params.locationStatus === 'off_site') {
+                    // Worker checked from off-site (e.g. logging on the drive in):
+                    // clear the prompted-project marker so their next log on this job
+                    // offers another optional site check once they arrive on site.
+                    await tx`
+                        UPDATE members
+                        SET last_site_check_prompted_project_id = NULL
+                        WHERE id = ${member.id} AND company_id = ${tok.node_id}
+                    `;
                 } else if (params.projectId !== null) {
                     await tx`
                         UPDATE members

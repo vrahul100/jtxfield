@@ -9,6 +9,7 @@ import {
     handleCrewWebhookTurn,
     isProgressOnly,
     isSilentFillerMessage,
+    matchProjectInText,
     type CrewMemberProfile,
     type CrewProjectInfo,
     type CrewUndoAction,
@@ -1430,5 +1431,148 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         expect(r4.lifecycleState).toBe('DRAFTING');
         expect((await domain.getTicket(1, 32))?.mediaRefs).toEqual(['https://media.example/p32.jpg']);
         expect((await domain.getTicket(1, 33))?.mediaRefs).toEqual(['https://media.example/p33.jpg']);
+    });
+
+    it('matches partial & fuzzy project names unambiguously ("change #21 to Westside project", "add to wetside project", "add to RV Home") without guessing ties or trade words', async () => {
+        const westsideMall: CrewProjectInfo = { scopeRef: '5', projectId: 5, name: 'Westside Mall Expansion', coordinatorId: 10 };
+        const rvHome: CrewProjectInfo = { scopeRef: '6', projectId: 6, name: 'RV Home project', coordinatorId: 10 };
+        const elecWarehouse: CrewProjectInfo = { scopeRef: '7', projectId: 7, name: 'Electrical Warehouse', coordinatorId: 10 };
+
+        // Direct partial & 1-edit fuzzy matches
+        expect(matchProjectInText('change #21 to Westside project', [westsideMall, rvHome])?.name).toBe('Westside Mall Expansion');
+        expect(matchProjectInText('add to wetside project', [westsideMall, rvHome])?.name).toBe('Westside Mall Expansion');
+        expect(matchProjectInText('move to RV Home', [westsideMall, rvHome])?.name).toBe('RV Home project');
+        // Trade word alone must NOT false-match "Electrical Warehouse"
+        expect(matchProjectInText('4 hours electrical', [westsideMall, rvHome, elecWarehouse])).toBeNull();
+        // Ambiguous tie between two Westside projects must NOT guess
+        const westsideDeck: CrewProjectInfo = { scopeRef: '8', projectId: 8, name: 'Westside Parking Deck', coordinatorId: 10 };
+        expect(matchProjectInText('add to westside project', [westsideMall, westsideDeck])).toBeNull();
+        expect(matchProjectInText('add to westside mall', [westsideMall, westsideDeck])?.name).toBe('Westside Mall Expansion');
+
+        // End-to-end turn: "change #21 to Westside project" moves #21 without polluting summary,
+        // and "add to RV Home" implicitly moves latest ticket #21 back to RV Home project.
+        const worker: CrewMemberProfile = {
+            id: 42,
+            nodeId: 1,
+            name: 'rv',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['5', '6'],
+        };
+        const { coordinator, domain } = setupHarness({ nextTicketId: 21, members: [worker], projects: [westsideMall, rvHome] });
+        const t0 = new Date('2026-12-14T16:56:00.000Z');
+
+        await coordinator.processTurn({
+            actor: worker,
+            text: '3 hours framing at RV Home project',
+            messageSid: 'SM-fuz-1',
+            now: t0,
+        });
+        expect((await domain.getTicket(1, 21))?.projectName).toBe('RV Home project');
+
+        const move1 = await coordinator.processTurn({
+            actor: worker,
+            text: 'change #21 to Westside project',
+            messageSid: 'SM-fuz-2',
+            now: new Date(t0.getTime() + 30_000),
+        });
+        expect(move1.reply).toBe('Moved ticket #21 to Westside Mall Expansion.');
+        const afterMove1 = await domain.getTicket(1, 21);
+        expect(afterMove1?.projectName).toBe('Westside Mall Expansion');
+        expect(afterMove1?.summary).not.toContain('Westside');
+
+        const move2 = await coordinator.processTurn({
+            actor: worker,
+            text: 'add to RV Home',
+            messageSid: 'SM-fuz-3',
+            now: new Date(t0.getTime() + 60_000),
+        });
+        expect(move2.reply).toBe('Moved ticket #21 to RV Home project.');
+        expect((await domain.getTicket(1, 21))?.projectName).toBe('RV Home project');
+    });
+
+    it('uses System 0 first ($0) and falls back to Jev bounded-choice matcher for nicknames/cities/translations', async () => {
+        const westsideMall: CrewProjectInfo = {
+            scopeRef: '5',
+            projectId: 5,
+            name: 'Westside Mall Expansion',
+            address: '9592 N Dominion Dr, Fresno, CA',
+            coordinatorId: 10,
+        };
+        const rvHome: CrewProjectInfo = {
+            scopeRef: '6',
+            projectId: 6,
+            name: 'RV Home project',
+            address: '3318 Caxton Ct, San Mateo, CA',
+            coordinatorId: 10,
+        };
+        const worker: CrewMemberProfile = {
+            id: 43,
+            nodeId: 1,
+            name: 'rv',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['5', '6'],
+        };
+        let jevCalls = 0;
+        const fakeJevMatcher = async ({ text, projects }: { nodeId: number; text: string; language: 'en' | 'es'; projects: readonly CrewProjectInfo[] }) => {
+            jevCalls += 1;
+            if (/fresno|centro comercial/i.test(text)) {
+                return projects.find((p) => p.scopeRef === '5') ?? null;
+            }
+            if (/san mateo/i.test(text)) {
+                return projects.find((p) => p.scopeRef === '6') ?? null;
+            }
+            return null;
+        };
+
+        const storage = new FakeHarnessStorage();
+        const domain = new InMemoryCrewDomainStore({
+            nextTicketId: 21,
+            timeZone: 'America/Los_Angeles',
+            members: [worker],
+            projects: [westsideMall, rvHome],
+        });
+        const coordinator = new CrewCoordinator({
+            storage,
+            domain,
+            resolveProjectWithJev: fakeJevMatcher,
+        });
+        const t0 = new Date('2026-12-14T17:00:00.000Z');
+
+        // 1. System 0 exact/token match ("Westside") does NOT call Jev (jevCalls stays 0)
+        const r1 = await coordinator.processTurn({
+            actor: worker,
+            text: '3 hours framing at Westside',
+            messageSid: 'SM-jevproj-1',
+            now: t0,
+        });
+        expect(r1.ticketId).toBe(21);
+        expect((await domain.getTicket(1, 21))?.projectName).toBe('Westside Mall Expansion');
+        expect(jevCalls).toBe(0);
+
+        // 2. City nickname ("change #21 to the San Mateo house") misses System 0 -> Jev resolves cleanly
+        const r2 = await coordinator.processTurn({
+            actor: worker,
+            text: 'change #21 to the San Mateo house',
+            messageSid: 'SM-jevproj-2',
+            now: new Date(t0.getTime() + 30_000),
+        });
+        expect(jevCalls).toBe(1);
+        expect(r2.reply).toBe('Moved ticket #21 to RV Home project.');
+        const t21 = await domain.getTicket(1, 21);
+        expect(t21?.projectName).toBe('RV Home project');
+        expect(t21?.summary).not.toContain('San Mateo');
+
+        // 3. Implicit move in Spanish ("agrega al centro comercial") -> Jev resolves back to Westside Mall Expansion
+        const r3 = await coordinator.processTurn({
+            actor: worker,
+            text: 'agrega al centro comercial',
+            messageSid: 'SM-jevproj-3',
+            now: new Date(t0.getTime() + 60_000),
+        });
+        expect(jevCalls).toBe(2);
+        expect(r3.reply).toBe('Moved ticket #21 to Westside Mall Expansion.');
+        expect((await domain.getTicket(1, 21))?.projectName).toBe('Westside Mall Expansion');
     });
 });

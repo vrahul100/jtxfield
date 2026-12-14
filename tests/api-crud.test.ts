@@ -1145,6 +1145,18 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect(txns3).toHaveLength(1);
         expect(Number(txns3[0].time)).toBe(3);
 
+        // Because the prior check on Site Beta was off_site (e.g. logged on the drive in),
+        // the next log on Site Beta offers a fresh optional 📍 confirm link once they arrive on site.
+        const turn4b = await handleCrewWebhookTurn({
+            sql,
+            member,
+            text: '1 hour wiring at Site Beta GPS',
+            messageSid: 'SM_GPS_OFFSITE_RETRY_4B',
+            now: new Date(t0.getTime() + 27 * 60_000),
+        });
+        expect(turn4b.handled).toBe(true);
+        expect(turn4b.reply).toContain('/loc/');
+
         // 7. Race condition: PENDING_PROJECT resolved by WhatsApp reply BEFORE stale web tap
         // Expire project cache to force a fresh picker
         await sql`

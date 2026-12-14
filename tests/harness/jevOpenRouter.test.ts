@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
     createOpenRouterJevClient,
+    matchProjectWithJev,
     DEFAULT_OPENROUTER_DECISIONS_URL,
     DEFAULT_OPENROUTER_JEV_MODEL,
 } from '../../src/harness/jevOpenRouter.js';
@@ -173,5 +174,52 @@ describe('createOpenRouterJevClient', () => {
                 isCompoundIntent: { kind: 'yes_no', question: 'q' },
             },
         })).rejects.toThrow('OpenRouter Jev HTTP 429');
+    });
+
+    it('matchProjectWithJev selects a project from the finite list on high confidence and returns null on low confidence or NONE', async () => {
+        const projects = [
+            { scopeRef: '5', name: 'Westside Mall Expansion', address: '9592 N Dominion Dr, Fresno, CA' },
+            { scopeRef: '6', name: 'RV Home project', address: '3318 Caxton Ct, San Mateo, CA' },
+        ];
+
+        // 1. High-confidence match on Spanish / city nickname
+        const hitFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+            const body = JSON.parse(String(init?.body));
+            expect(body.questions.projectMatch.type).toBe('choice');
+            expect(body.questions.projectMatch.criteria['project:5']).toContain('Fresno');
+            expect(body.questions.projectMatch.criteria['none_or_unclear']).toBeTruthy();
+            return new Response(JSON.stringify({
+                model: 'typesafe/jev-latest',
+                answers: {
+                    projectMatch: { type: 'choice', selection: 'project:5', confidence: 0.92 },
+                },
+            }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        });
+        const hit = await matchProjectWithJev({
+            nodeId: 2,
+            text: 'ponlo en el centro comercial de Fresno',
+            language: 'es',
+            projects,
+            apiKey: 'or-test-key',
+            fetchImpl: hitFetch as unknown as typeof fetch,
+        });
+        expect(hit?.name).toBe('Westside Mall Expansion');
+
+        // 2. Low-confidence guess (< 0.75) returns null (never guesses)
+        const lowFetch = vi.fn(async () => new Response(JSON.stringify({
+            model: 'typesafe/jev-latest',
+            answers: {
+                projectMatch: { type: 'choice', selection: 'project:6', confidence: 0.52 },
+            },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        const low = await matchProjectWithJev({
+            nodeId: 2,
+            text: 'somewhere downtown',
+            language: 'en',
+            projects,
+            apiKey: 'or-test-key',
+            fetchImpl: lowFetch as unknown as typeof fetch,
+        });
+        expect(low).toBeNull();
     });
 });

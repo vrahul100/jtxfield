@@ -625,6 +625,11 @@ export function Tickets() {
                                                             📍 Off-site
                                                         </span>
                                                     )}
+                                                    {(!bucket.location_status || bucket.location_status === 'not_confirmed') && (
+                                                        <span className="inline-block mt-0.5 px-1.5 py-0.2 text-[10px] font-semibold rounded bg-slate-100 text-slate-600 border border-slate-200">
+                                                            📍 Not confirmed
+                                                        </span>
+                                                    )}
                                                 </td>
                                                 <td className="p-3 text-slate-900 text-sm font-medium leading-snug max-w-[340px]">
                                                     <span className="line-clamp-2" title={bucket.summary || bucket.raw_text || ''}>

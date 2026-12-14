@@ -20,6 +20,7 @@ import {
     type LifecycleState,
 } from '../services/ticketLifecycle.js';
 import { getDomainPack } from './pack.js';
+import { matchProjectWithJev } from './jevOpenRouter.js';
 import { listConstructionProjectCoordinators } from './constructionScopes.js';
 import { PostgresHarnessStorage } from './postgres.js';
 import { PostgresMediaJobQueue, processDueMediaJobsFromSql } from './media.js';
@@ -95,6 +96,7 @@ export interface CrewProjectInfo {
     projectId?: number;
     name: string;
     aliases?: string[];
+    address?: string | null;
     coordinatorId?: number;
     coordinatorIds?: readonly number[];
 }
@@ -401,7 +403,70 @@ function escapeRegExp(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export function extractTicketDetailNote(text: string, projects: readonly CrewProjectInfo[] = []): string {
+const PROJECT_MATCH_STOPWORDS = new Set([
+    // Generic project/place words
+    'project', 'projects', 'proyecto', 'proyectos', 'site', 'sites', 'sitio', 'obra', 'obras',
+    'job', 'jobs', 'phase', 'fase', 'expansion', 'building', 'edificio', 'complex', 'complejo',
+    'center', 'centre', 'centro', 'tower', 'torre', 'plaza', 'mall', 'home', 'house', 'casa',
+    'office', 'oficina', 'renovation', 'remodel', 'remodeling', 'commercial', 'residential',
+    'construction', 'construccion', 'work', 'trabajo', 'the', 'and', 'for', 'with', 'from',
+    'new', 'old', 'north', 'south', 'east', 'west', 'main', 'unit', 'lot', 'block', 'apt',
+    'suite', 'floor', 'room', 'street', 'road', 'ave', 'avenue', 'blvd', 'drive', 'court',
+    // Command / preposition filler
+    'add', 'move', 'change', 'switch', 'put', 'assign', 'set', 'update', 'ticket', 'details',
+    'cambia', 'cambiar', 'mueve', 'mover', 'pon', 'poner', 'agrega', 'agregar', 'para', 'sobre',
+    'hours', 'hour', 'hrs', 'hr', 'horas', 'hora', 'today', 'hoy', 'this', 'that', 'please',
+    // Common trade/work words so a trade description never accidentally matches a project name alone
+    'electrical', 'plumbing', 'drywall', 'framing', 'roofing', 'painting', 'tiling', 'masonry',
+    'concrete', 'rebar', 'wiring', 'hvac', 'carpentry', 'demolition', 'demo', 'landscaping',
+    'cleaning', 'flooring', 'welding', 'insulation', 'siding', 'fencing', 'paving', 'grading',
+    'excavation', 'pouring', 'slab', 'wall', 'roof', 'pipe', 'panel', 'trench', 'taping',
+    'cleanup', 'repair', 'install', 'installation', 'maintenance', 'inspection', 'material',
+    'materials', 'labor', 'crew', 'team', 'photo', 'photos', 'foto', 'fotos',
+]);
+
+function tokenizeForProjectMatch(input: string): string[] {
+    return input
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+}
+
+function editDistanceAtMostOne(a: string, b: string): boolean {
+    if (a === b) return true;
+    if (Math.abs(a.length - b.length) > 1) return false;
+    let i = 0;
+    let j = 0;
+    let edits = 0;
+    while (i < a.length && j < b.length) {
+        if (a[i] === b[j]) {
+            i += 1;
+            j += 1;
+        } else {
+            edits += 1;
+            if (edits > 1) return false;
+            if (a.length > b.length) i += 1;
+            else if (b.length > a.length) j += 1;
+            else {
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    if (i < a.length || j < b.length) edits += 1;
+    return edits <= 1;
+}
+
+export function extractTicketDetailNote(
+    text: string,
+    projects: readonly CrewProjectInfo[] = [],
+    matchedProjectOverride?: CrewProjectInfo | null,
+): string {
+    const matchedProject = matchedProjectOverride ?? matchProjectInText(text, projects);
     let working = normalizeNumberWords(text)
         .replace(/\bticket\s*#?\s*(?:number|no\.?|num)?\s*\d+\b/gi, ' ')
         .replace(/#\d+\b/g, ' ')
@@ -417,12 +482,41 @@ export function extractTicketDetailNote(text: string, projects: readonly CrewPro
         }
     }
 
+    if (matchedProject) {
+        const projTokens = new Set(tokenizeForProjectMatch([
+            matchedProject.name,
+            ...(matchedProject.aliases ?? []),
+            matchedProject.address ?? '',
+        ].join(' ')));
+        working = working
+            .replace(/\b(?:change|move|switch|add|assign|put|set|cambia|cambiar|mueve|mover|agrega|agregar|pon|poner)\b/gi, ' ')
+            .replace(/\b(?:project|proyecto|site|sitio|obra|job|mall|house|home|place|el|la|los|las|centro|comercial|del|al)\b/gi, ' ');
+        for (const tok of working.split(/\s+/)) {
+            const cleanTok = tok.toLowerCase().replace(/[^a-z0-9]/g, '');
+            if (!cleanTok) continue;
+            const matchesProjTok = projTokens.has(cleanTok)
+                || (cleanTok.length >= 5 && [...projTokens].some((pt) => pt.length >= 5 && editDistanceAtMostOne(cleanTok, pt)));
+            if (matchesProjTok) {
+                working = working.replace(new RegExp(`\\b${escapeRegExp(cleanTok)}\\b`, 'gi'), ' ');
+            }
+        }
+        // If this was a pure project-move phrasing (e.g. "change #21 to the Fresno place")
+        // resolved via Jev, do not leak the leftover nickname words into the ticket's work summary.
+        if (
+            matchedProjectOverride
+            && /^\s*(?:change|move|switch|put|add|assign|set|cambia|cambiar|mueve|mover|pon|poner|agrega|agregar)\b/i.test(text)
+            && !/[,;\n]/.test(text)
+        ) {
+            return '';
+        }
+    }
+
     working = working
         .replace(/^[\s,.:;\-—]+|[\s,.:;\-—]+$/g, '')
         .replace(/\s+/g, ' ')
         .trim();
 
-    if (!working || /^(?:on|for|about|to|at|in|en|de|a|para|sobre|please|por favor|actually|hours?|horas?)$/i.test(working)) {
+    if (!working || /^(?:on|for|about|to|at|in|en|de|a|para|sobre|please|por favor|actually|hours?|horas?|the|this|that|it|project|proyecto|site|obra)$/i.test(working)) {
         return '';
     }
     return working;
@@ -553,16 +647,82 @@ function formatProgressReply(lang: 'en' | 'es', ticket: CrewTicket): string {
         : `Recorded progress update #${ticket.id}${where}.`;
 }
 
-function matchProjectInText(text: string, projects: readonly CrewProjectInfo[]): CrewProjectInfo | null {
+export function matchProjectInText(text: string, projects: readonly CrewProjectInfo[]): CrewProjectInfo | null {
+    if (!text.trim() || projects.length === 0) return null;
     const lower = text.toLowerCase();
+
+    // Pass 1: Exact full project name or alias word-boundary match (prefer longest match).
+    let exactBest: { proj: CrewProjectInfo; len: number } | null = null;
     for (const proj of projects) {
         const candidates = [proj.name, ...(proj.aliases ?? [])].filter(Boolean);
         for (const candidate of candidates) {
             const pattern = new RegExp(`\\b${escapeRegExp(candidate.toLowerCase())}\\b`, 'i');
-            if (pattern.test(lower)) return proj;
+            if (pattern.test(lower)) {
+                if (!exactBest || candidate.length > exactBest.len) {
+                    exactBest = { proj, len: candidate.length };
+                }
+            }
         }
     }
-    return null;
+    if (exactBest) return exactBest.proj;
+
+    // Pass 2: Unambiguous partial/token + 1-edit fuzzy match (e.g. "Westside project",
+    // "wetside", "RV Home" -> "Westside Mall Expansion" / "RV Home project").
+    // Never matches generic/trade stopwords alone and never guesses when two projects tie.
+    const textTokens = tokenizeForProjectMatch(text);
+    if (textTokens.length === 0) return null;
+    const textHasProjectCue = textTokens.some((t) =>
+        ['project', 'proyecto', 'site', 'sitio', 'obra', 'job', 'to', 'at', 'on', 'en', 'a'].includes(t),
+    );
+
+    const scored: Array<{ proj: CrewProjectInfo; score: number }> = [];
+    for (const proj of projects) {
+        const nameTokens = Array.from(new Set(tokenizeForProjectMatch([proj.name, ...(proj.aliases ?? [])].join(' '))));
+        const distinctive = nameTokens.filter((t) => t.length >= 3 && !PROJECT_MATCH_STOPWORDS.has(t));
+        const shortDistinctive = nameTokens.filter((t) => t.length === 2 && !PROJECT_MATCH_STOPWORDS.has(t));
+
+        let distinctiveHits = 0;
+        let fuzzyHits = 0;
+        let overlapHits = 0;
+
+        for (const pt of nameTokens) {
+            if (textTokens.includes(pt)) {
+                if (!['project', 'proyecto', 'site', 'sitio', 'obra', 'the', 'and', 'for', 'of', 'in', 'on', 'at', 'to'].includes(pt)) {
+                    overlapHits += 1;
+                }
+            }
+        }
+
+        for (const dt of distinctive) {
+            if (textTokens.includes(dt)) {
+                distinctiveHits += 1;
+            } else if (dt.length >= 5 && textTokens.some((tt) => tt.length >= 5 && !PROJECT_MATCH_STOPWORDS.has(tt) && editDistanceAtMostOne(tt, dt))) {
+                fuzzyHits += 1;
+            }
+        }
+
+        // Allow a 2-letter distinctive identifier (e.g., "rv" in "RV Home project") when paired
+        // with another word from the project name (e.g. "rv home") or a project cue ("rv project").
+        let shortHit = 0;
+        for (const st of shortDistinctive) {
+            if (textTokens.includes(st) && (overlapHits >= 2 || textHasProjectCue)) {
+                shortHit += 1;
+            }
+        }
+
+        const totalStrong = distinctiveHits * 3 + fuzzyHits * 2 + shortHit * 2;
+        if (totalStrong > 0 || overlapHits >= 2) {
+            scored.push({ proj, score: totalStrong * 10 + overlapHits });
+        }
+    }
+
+    if (scored.length === 0) return null;
+    scored.sort((a, b) => b.score - a.score);
+    // Strict tie-break: if top 2 projects have the same score, do NOT guess.
+    if (scored.length >= 2 && scored[0].score === scored[1].score) {
+        return null;
+    }
+    return scored[0].proj;
 }
 
 function matchProjectSelectionReply(text: string, projects: readonly CrewProjectInfo[]): CrewProjectInfo | null {
@@ -824,7 +984,7 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
 
     async listProjects(nodeId: number): Promise<CrewProjectInfo[]> {
         const [rows, coordinators] = await Promise.all([this.sql`
-            SELECT id, name, aliases
+            SELECT id, name, aliases, address
             FROM projects
             WHERE node_id = ${nodeId} AND COALESCE(is_active, true) = true AND COALESCE(is_inbox, false) = false
             ORDER BY id ASC
@@ -835,15 +995,30 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
             ids.push(coordinator.coordinator_id);
             coordinatorIds.set(coordinator.scope_ref, ids);
         }
-        return rows.map((row) => ({
-            scopeRef: String(row.id),
-            projectId: Number(row.id),
-            name: String(row.name),
-            coordinatorIds: coordinatorIds.get(String(row.id)) ?? [],
-            aliases: typeof row.aliases === 'string' && row.aliases.trim()
-                ? row.aliases.split(',').map((a: string) => a.trim()).filter(Boolean)
-                : [],
-        }));
+        return rows.map((row) => {
+            let aliases: string[] = [];
+            if (typeof row.aliases === 'string' && row.aliases.trim()) {
+                const raw = row.aliases.trim();
+                if (raw.startsWith('[')) {
+                    try {
+                        const parsed = JSON.parse(raw);
+                        if (Array.isArray(parsed)) aliases = parsed.map((a) => String(a).trim()).filter(Boolean);
+                    } catch {
+                        aliases = raw.split(',').map((a: string) => a.trim()).filter(Boolean);
+                    }
+                } else {
+                    aliases = raw.split(',').map((a: string) => a.trim()).filter(Boolean);
+                }
+            }
+            return {
+                scopeRef: String(row.id),
+                projectId: Number(row.id),
+                name: String(row.name),
+                address: typeof row.address === 'string' && row.address.trim() ? row.address.trim() : null,
+                coordinatorIds: coordinatorIds.get(String(row.id)) ?? [],
+                aliases,
+            };
+        });
     }
 
     async getMember(nodeId: number, memberId: number): Promise<CrewMemberProfile | null> {
@@ -1240,22 +1415,56 @@ export interface ClosedBurstItem {
     intent: OutboundIntent | null;
 }
 
+export type ProjectJevMatcher = (input: {
+    nodeId: number;
+    text: string;
+    language: 'en' | 'es';
+    projects: readonly CrewProjectInfo[];
+}) => Promise<CrewProjectInfo | null>;
+
 export class CrewCoordinator {
     private readonly storage: HarnessStorage;
     readonly domain: CrewDomainStore;
     private config: ConstructionConfig;
     private readonly autoReconcile: boolean;
+    private readonly resolveProjectWithJev?: ProjectJevMatcher;
 
     constructor(deps: {
         storage: HarnessStorage;
         autoReconcile?: boolean;
         domain: CrewDomainStore;
         config?: ConstructionConfig;
+        resolveProjectWithJev?: ProjectJevMatcher;
     }) {
         this.storage = deps.storage;
         this.domain = deps.domain;
         this.config = deps.config ?? DEFAULT_CONSTRUCTION_CONFIG;
         this.autoReconcile = deps.autoReconcile !== false;
+        this.resolveProjectWithJev = deps.resolveProjectWithJev;
+    }
+
+    private async resolveProjectMention(
+        nodeId: number,
+        text: string,
+        language: 'en' | 'es',
+        projects: readonly CrewProjectInfo[],
+        mode: 'picker' | 'move' | 'work_log',
+    ): Promise<CrewProjectInfo | null> {
+        if (!text.trim() || projects.length === 0) return null;
+
+        // System 0 first: 0ms, $0 deterministic exact/alias/token/1-edit matcher
+        const deterministic = mode === 'picker'
+            ? matchProjectSelectionReply(text, projects)
+            : matchProjectInText(text, projects);
+        if (deterministic) return deterministic;
+
+        // System 1 Jev fallback: only when System 0 misses and message plausibly names a project
+        if (!this.resolveProjectWithJev || projects.length === 0) return null;
+        if (mode === 'work_log') {
+            const hasLocationCue = /\b(?:at|on|in|for|to|from|en|para|del|al|project|proyecto|site|sitio|obra|job)\b/i.test(text);
+            if (!hasLocationCue) return null;
+        }
+        return this.resolveProjectWithJev({ nodeId, text, language, projects });
     }
 
     private async reconcileEvidenceIfNeeded(
@@ -1522,8 +1731,8 @@ export class CrewCoordinator {
         projects: readonly CrewProjectInfo[],
         now: Date,
     ): Promise<{ resolved: CrewProjectInfo | null; ambiguous: boolean }> {
-        // 1. Explicit project mention in the message always wins.
-        const mentioned = matchProjectInText(text, projects);
+        // 1. Explicit project mention in the message always wins (System 0 -> Jev fallback).
+        const mentioned = await this.resolveProjectMention(nodeId, text, langOf(actor.language), projects, 'work_log');
         if (mentioned) {
             return { resolved: mentioned, ambiguous: false };
         }
@@ -2008,7 +2217,11 @@ export class CrewCoordinator {
             }
 
             const statedHours = trailingHours(text) ?? extractStatedHours(text);
-            const mentionedProject = matchProjectInText(text, projects);
+            const looksLikeProjectMove = /^\s*(?:change|move|switch|put|add|assign|set|cambia|cambiar|mueve|mover|pon|poner|agrega|agregar)\b/i.test(text)
+                || /\b(?:project|proyecto|site|sitio|obra|to|at|on|en|a)\b/i.test(text);
+            const mentionedProject = looksLikeProjectMove
+                ? await this.resolveProjectMention(nodeId, text, lang, projects, 'move')
+                : matchProjectInText(text, projects);
             const blocker = extractBlockerSignal(text);
             const readiness = extractReadinessSignal(text);
             const isDraftMergeRequest = explicitTicketId !== null && (
@@ -2031,7 +2244,7 @@ export class CrewCoordinator {
 
             const rawDetailNote = mergedFromDraft
                 ? (mergedFromDraft.rawText.trim() || (mergedFromDraft.summary && !/^(?:site photo|work|photo)$/i.test(mergedFromDraft.summary.trim()) ? mergedFromDraft.summary.trim() : ''))
-                : extractTicketDetailNote(text, projects);
+                : extractTicketDetailNote(text, projects, mentionedProject);
             const detailNote = rawDetailNote;
             const mergedMediaRefs = mergedFromDraft
                 ? Array.from(new Set([...mediaRefs, ...mergedFromDraft.mediaRefs]))
@@ -2600,7 +2813,7 @@ export class CrewCoordinator {
             }
 
             if (projectDraft && extractStatedHours(text) === null) {
-                const chosen = matchProjectSelectionReply(text, projects);
+                const chosen = await this.resolveProjectMention(nodeId, text, lang, projects, 'picker');
                 if (chosen) {
                     const transition = await this.resolvePendingProjectSelection({
                         nodeId,
@@ -2615,6 +2828,48 @@ export class CrewCoordinator {
                     if (transition.resolved) {
                         return finish(transition.result);
                     }
+                }
+            }
+        }
+
+        // 7b-2. Implicit project move on the worker's latest ticket today
+        //       (e.g. "add to westside project" / "move to RV Home" / "change to westside" without #id)
+        if (
+            mediaRefs.length === 0
+            && projects.length > 0
+            && extractStatedHours(text) === null
+            && /^(?:change|move|switch|put|add|assign|set|cambia|cambiar|mueve|mover|pon|poner|agrega|agregar)\b/i.test(text)
+        ) {
+            const targetProject = await this.resolveProjectMention(nodeId, text, lang, projects, 'move');
+            const remainingDetail = extractTicketDetailNote(text, projects, targetProject);
+            if (targetProject && !remainingDetail) {
+                const memberTickets = await this.domain.listMemberTickets(nodeId, actor.id);
+                const latestEditable = [...memberTickets]
+                    .filter((t) => t.effectiveDate === localDate && isEditable(t.lifecycleState) && t.lifecycleState !== 'PENDING_PROJECT')
+                    .sort((a, b) => b.id - a.id)[0] ?? null;
+                if (latestEditable) {
+                    latestEditable.scopeRef = targetProject.scopeRef;
+                    latestEditable.projectName = targetProject.name;
+                    latestEditable.revision += 1;
+                    latestEditable.updatedAt = nowIso;
+                    await this.domain.saveTicket(latestEditable);
+                    if (latestEditable.lifecycleState === 'ACTIVE_TODAY') {
+                        await this.domain.syncTimesheetForTicket(latestEditable);
+                    }
+                    await this.domain.updateMemberProjectCache(nodeId, actor.id, targetProject.scopeRef, nowIso);
+                    const evidence = this.buildEvidenceEvent(latestEditable, source, actor.id, nowIso, correlationKey);
+                    await this.storage.appendEvidence(evidence);
+                    return finish({
+                        handled: true,
+                        ticketId: latestEditable.id,
+                        revision: latestEditable.revision,
+                        lifecycleState: latestEditable.lifecycleState,
+                        verdict: { decision: 'ALLOW_FREEFORM' },
+                        evidence,
+                        reply: lang === 'es'
+                            ? `Moví el ticket #${latestEditable.id} a ${latestEditable.projectName}.`
+                            : `Moved ticket #${latestEditable.id} to ${latestEditable.projectName}.`,
+                    });
                 }
             }
         }
@@ -3178,6 +3433,7 @@ export interface CrewWebhookTurn {
     ) => Promise<{ reply: string; effectKey: string; foremanName?: string } | null>;
     workLogVerified?: boolean;
     publicBaseUrl?: string;
+    resolveProjectWithJev?: ProjectJevMatcher;
     config?: ConstructionConfig;
     now?: Date;
 }
@@ -3217,6 +3473,9 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
             : null,
     };
 
+    const resolveProjectWithJev: ProjectJevMatcher | undefined = input.resolveProjectWithJev
+        ?? (process.env.NODE_ENV !== 'test' ? matchProjectWithJev : undefined);
+
     if (input.storage) {
         const domain = new PostgresCrewDomainStore(input.sql, {
             source: input.source ?? 'whatsapp',
@@ -3226,6 +3485,7 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
             storage: input.storage,
             domain,
             config: input.config,
+            resolveProjectWithJev,
         });
         return coordinator.processTurn({
             nodeId,
@@ -3258,6 +3518,7 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
                 storage: txStorage,
                 domain,
                 config: input.config,
+                resolveProjectWithJev,
             });
             const result = await coordinator.processTurn({
                 nodeId,
@@ -3365,6 +3626,7 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
             storage: innerStorage,
             domain,
             config: input.config,
+            resolveProjectWithJev,
         });
         capturedResult = await coordinator.processTurn({
             receipt: effectiveReceipt,
