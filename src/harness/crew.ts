@@ -443,7 +443,9 @@ const PROJECT_MATCH_STOPWORDS = new Set([
 ]);
 
 function tokenizeForProjectMatch(input: string): string[] {
-    return input
+    // Collapse dotted acronyms like "R.V." / "R. V." -> "rv" before stripping punctuation
+    const collapsedAcronyms = input.replace(/\b(?:[A-Za-z]\.\s*){2,}/g, (m) => m.replace(/[.\s]+/g, '') + ' ');
+    return collapsedAcronyms
         .toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
@@ -506,7 +508,8 @@ export function extractTicketDetailNote(
             matchedProject.address ?? '',
         ].join(' ')));
         working = working
-            .replace(/\b(?:change|move|switch|add|assign|put|set|cambia|cambiar|mueve|mover|agrega|agregar|pon|poner)\b/gi, ' ')
+            .replace(/\b(?:[A-Za-z]\.\s*){2,}/g, (m) => m.replace(/[.\s]+/g, '') + ' ')
+            .replace(/\b(?:change|move|switch|add|assign|put|set|update|transfer|cambia|cambiar|mueve|mover|agrega|agregar|pon|poner|asigna|asignar|actualiza|actualizar)\b/gi, ' ')
             .replace(/\b(?:project|proyecto|site|sitio|obra|job|mall|house|home|place|el|la|los|las|centro|comercial|del|al)\b/gi, ' ');
         for (const tok of working.split(/\s+/)) {
             const cleanTok = tok.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -521,7 +524,7 @@ export function extractTicketDetailNote(
         // resolved via Jev, do not leak the leftover nickname words into the ticket's work summary.
         if (
             matchedProjectOverride
-            && /^\s*(?:change|move|switch|put|add|assign|set|cambia|cambiar|mueve|mover|pon|poner|agrega|agregar)\b/i.test(text)
+            && /^\s*(?:change|move|switch|put|add|assign|set|update|transfer|cambia|cambiar|mueve|mover|pon|poner|agrega|agregar)\b/i.test(text)
             && !/[,;\n]/.test(text)
         ) {
             return '';
@@ -533,7 +536,14 @@ export function extractTicketDetailNote(
         .replace(/\s+/g, ' ')
         .trim();
 
-    if (!working || /^(?:on|for|about|to|at|in|en|de|a|para|sobre|please|por favor|actually|hours?|horas?|the|this|that|it|project|proyecto|site|obra)$/i.test(working)) {
+    const leftoverTokens = working.toLowerCase().split(/\s+/).filter(Boolean);
+    const DETAIL_NOISE_STOPWORDS = new Set([
+        'on', 'for', 'about', 'to', 'at', 'in', 'of', 'from', 'into', 'onto',
+        'en', 'de', 'a', 'para', 'sobre', 'por', 'favor', 'please', 'actually',
+        'the', 'a', 'an', 'this', 'that', 'it', 'my', 'el', 'la', 'los', 'las', 'del', 'al',
+        'hours', 'hour', 'horas', 'hora', 'project', 'proyecto', 'site', 'sitio', 'obra', 'job',
+    ]);
+    if (leftoverTokens.length === 0 || leftoverTokens.every((t) => DETAIL_NOISE_STOPWORDS.has(t))) {
         return '';
     }
     return working;
@@ -2500,6 +2510,59 @@ export class CrewCoordinator {
                 return { handled: false, reply: '' };
             }
 
+            // Guard against corrupting a ticket when the user clearly asked to change/move its project
+            // (e.g. "Change the project on ticket 41 to." when Whisper clipped the site name, or an unknown site)
+            // — prompt a 1-tap numbered project picker instead of appending "Change the project on to" as details!
+            const isUnresolvedProjectChangeCommand = explicitTicketId !== null
+                && statedHours === null
+                && !mentionedProject
+                && mergedMediaRefs.length === 0
+                && !mergedFromDraft
+                && !blocker
+                && !readiness
+                && (
+                    /\b(?:change|move|switch|update|set|put|assign|transfer|cambia|cambiar|mueve|mover|asigna|asignar|pon|poner)\b[\s\S]*\b(?:project|proyecto|site|sitio|obra|job)\b/i.test(text)
+                    || /^\s*(?:move|change|switch|transfer|mueve|mover|cambia|cambiar)\s+(?:ticket\s*)?#?\d+\s+(?:to|a)\b/i.test(text)
+                );
+            if (isUnresolvedProjectChangeCommand && isEditable(ticket.lifecycleState)) {
+                if (projects.length === 0) {
+                    return finish({
+                        handled: true,
+                        ticketId: ticket.id,
+                        revision: ticket.revision,
+                        lifecycleState: ticket.lifecycleState,
+                        verdict: { decision: 'ALLOW_FREEFORM' },
+                        reply: lang === 'es'
+                            ? 'No hay otras obras activas disponibles.'
+                            : 'There are no active projects available to move this ticket to.',
+                    });
+                }
+                const expectation: ArmedExpectation = {
+                    kind: 'expectation',
+                    expecting: 'PROJECT',
+                    targetTicketId: ticket.id,
+                    targetRevision: ticket.revision,
+                    scopeKind: 'project',
+                    scopeRef: ticket.scopeRef ?? '',
+                    expiresAt: new Date(now.getTime() + EXPECTATION_WINDOW_MS).toISOString(),
+                };
+                await this.commitSession(sessionHolder, (s) => {
+                    s.pendingTurn = expectation;
+                });
+                const numbered = projects.map((p, idx) => `${idx + 1}. ${p.name}`).join('\n');
+                const promptReply = lang === 'es'
+                    ? `¿A qué proyecto quieres mover el ticket #${ticket.id}?\n${numbered}\nResponde con el número o nombre del proyecto.`
+                    : `Which project should I move ticket #${ticket.id} to?\n${numbered}\nReply with the project number or name.`;
+                return finish({
+                    handled: true,
+                    ticketId: ticket.id,
+                    revision: ticket.revision,
+                    lifecycleState: ticket.lifecycleState,
+                    verdict: { decision: 'ALLOW_FREEFORM' },
+                    reply: promptReply,
+                });
+            }
+
             const hoursAllowed = canWorkerModifyHoursDirectly(ticket, localDate);
             const wantsHoursChange = statedHours !== null && statedHours !== ticket.hours;
 
@@ -3051,6 +3114,58 @@ export class CrewCoordinator {
                 const candidate = await this.domain.getTicket(nodeId, activeExpectation!.targetTicketId);
                 if (candidate && candidate.ownerId === actor.id && candidate.lifecycleState === 'PENDING_PROJECT') {
                     projectDraft = candidate;
+                } else if (
+                    candidate
+                    && candidate.ownerId === actor.id
+                    && isEditable(candidate.lifecycleState)
+                    && extractStatedHours(text) === null
+                ) {
+                    // Armed project-move picker on an already-active ticket (e.g. "Change the project on ticket 41" -> "2")
+                    const chosen = await this.resolveProjectMention(nodeId, text, lang, projects, 'picker');
+                    if (chosen) {
+                        const previousHours = candidate.hours;
+                        const previousMediaRefs = [...candidate.mediaRefs];
+                        const previousLifecycleState = candidate.lifecycleState;
+                        const previousRawText = candidate.rawText;
+                        const previousSummary = candidate.summary;
+                        candidate.scopeRef = chosen.scopeRef;
+                        candidate.projectName = chosen.name;
+                        candidate.revision += 1;
+                        candidate.updatedAt = nowIso;
+                        await this.domain.saveTicket(candidate);
+                        if (candidate.lifecycleState === 'ACTIVE_TODAY') {
+                            await this.domain.syncTimesheetForTicket(candidate);
+                        }
+                        await this.domain.updateMemberProjectCache(nodeId, actor.id, chosen.scopeRef, nowIso);
+                        await this.commitSession(sessionHolder, (s) => {
+                            s.pendingTurn = null;
+                            s.lastUndoableAction = {
+                                ticketId: candidate.id,
+                                bucketId: candidate.id,
+                                postEditRevision: candidate.revision,
+                                previousHours,
+                                previousMediaRefs,
+                                previousLifecycleState,
+                                previousRawText,
+                                previousSummary,
+                                expiresAt: new Date(now.getTime() + UNDO_WINDOW_MS).toISOString(),
+                            };
+                            s.shiftReconciled = false;
+                        });
+                        const evidence = this.buildEvidenceEvent(candidate, source, actor.id, nowIso, correlationKey);
+                        await this.storage.appendEvidence(evidence);
+                        return finish({
+                            handled: true,
+                            ticketId: candidate.id,
+                            revision: candidate.revision,
+                            lifecycleState: candidate.lifecycleState,
+                            verdict: { decision: 'ALLOW_FREEFORM' },
+                            evidence,
+                            reply: lang === 'es'
+                                ? `Moví el ticket #${candidate.id} a ${candidate.projectName}.`
+                                : `Moved ticket #${candidate.id} to ${candidate.projectName}.`,
+                        });
+                    }
                 }
             }
             if (!projectDraft) {

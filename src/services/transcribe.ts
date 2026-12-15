@@ -15,8 +15,26 @@ function getGroq(): Groq {
     return groq;
 }
 
-export async function transcribeAudio(audioUrl: string, contentType: string, headers?: Record<string, string>): Promise<string> {
-    const tempFilePath = path.join(os.tmpdir(), `upload-${Date.now()}.mp3`);
+function audioExtensionForMime(contentType: string): string {
+    const clean = (contentType || '').toLowerCase().split(';')[0].trim();
+    if (clean.includes('ogg') || clean.includes('opus')) return '.ogg';
+    if (clean.includes('mp4') || clean.includes('m4a') || clean.includes('aac')) return '.m4a';
+    if (clean.includes('wav')) return '.wav';
+    if (clean.includes('webm')) return '.webm';
+    if (clean.includes('amr')) return '.amr';
+    if (clean.includes('3gpp')) return '.3gp';
+    if (clean.includes('flac')) return '.flac';
+    return '.mp3';
+}
+
+export async function transcribeAudio(
+    audioUrl: string,
+    contentType: string,
+    headers?: Record<string, string>,
+    prompt?: string,
+): Promise<string> {
+    const ext = audioExtensionForMime(contentType);
+    const tempFilePath = path.join(os.tmpdir(), `upload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`);
 
     try {
         console.log(`🎙️ Transcribing audio from: ${audioUrl}`);
@@ -42,6 +60,7 @@ export async function transcribeAudio(audioUrl: string, contentType: string, hea
             model,
             response_format: "verbose_json",
             temperature: 0.0,
+            ...(prompt?.trim() ? { prompt: prompt.trim().slice(0, 400) } : {}),
         }) as { text: string; duration?: number };
         const durationSec = typeof transcription.duration === 'number' && Number.isFinite(transcription.duration)
             ? transcription.duration

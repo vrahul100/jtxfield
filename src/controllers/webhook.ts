@@ -411,10 +411,27 @@ Your message has been saved. An admin will add you to your project soon!`;
   }
 
   // 6a. Transcribe a standalone voice note up front so its content can be interpreted
-  //     as the turn's text. The audio itself is still attached to the work log.
+  //     as the turn's text. Pass active project names as a Whisper prompt hint so short
+  //     acronyms (e.g. "RV") and site/trade terms ("masonry", "Hillsdale") transcribe accurately.
   let voiceTranscript = '';
   if (audioUrls.length > 0 && !normalized.text.trim()) {
-    voiceTranscript = await transcribeAudio(audioUrls[0], 'audio/ogg', twilioAuthHeader(audioUrls[0]));
+    const firstAudioMedia = normalized.media.find((m) => m.contentType.startsWith('audio/'));
+    const audioMime = firstAudioMedia?.contentType || 'audio/ogg';
+    let whisperPrompt: string | undefined;
+    try {
+      const siteRows = await sql<{ name: string }[]>`
+        SELECT name FROM projects
+        WHERE node_id = ${member.company_id} AND is_active IS TRUE AND is_inbox IS NOT TRUE
+        ORDER BY name ASC LIMIT 12
+      `;
+      const siteNames = siteRows.map((r) => r.name).filter(Boolean).join(', ');
+      whisperPrompt = siteNames
+        ? `Construction field work log. Active projects: ${siteNames}. Terms: ticket, hours, masonry, drywall, rebar, electrical, plumbing, framing, concrete.`
+        : 'Construction field work log. Terms: ticket, hours, masonry, drywall, rebar, electrical, plumbing, framing, concrete.';
+    } catch {
+      // Non-fatal in lightweight test mocks
+    }
+    voiceTranscript = await transcribeAudio(audioUrls[0], audioMime, twilioAuthHeader(audioUrls[0]), whisperPrompt);
     console.log(`[WEBHOOK] Standalone voice transcript: "${voiceTranscript}"`);
   }
 

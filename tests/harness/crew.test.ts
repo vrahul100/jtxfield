@@ -1660,4 +1660,80 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         expect(bareResubmit.reply).toContain('Resubmitted.');
         expect((await domain.getTicket(1, 35))?.hours).toBe(4);
     });
+
+    it('moves ticket project cleanly for "change project on ticket #41 to project RV" / "R.V." and prompts picker instead of appending details when target site is clipped', async () => {
+        const projects: CrewProjectInfo[] = [
+            { scopeRef: '5', projectId: 5, name: 'Hillsdale Mall Expansion', aliases: [] },
+            { scopeRef: '6', projectId: 6, name: 'RV Home project', aliases: [] },
+        ];
+        const { coordinator, domain } = setupHarness({ nextTicketId: 41, projects });
+        const worker: CrewMemberProfile = {
+            id: 20,
+            nodeId: 1,
+            name: 'RV Worker',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['5', '6'],
+        };
+        const t0 = new Date('2026-12-15T17:50:00.000Z');
+
+        // 1. Create active ticket #41 on Hillsdale Mall Expansion
+        const created = await coordinator.processTurn({
+            actor: worker,
+            text: '1 hour masonry at Hillsdale',
+            messageSid: 'SM-rv-1',
+            now: t0,
+        });
+        expect(created.ticketId).toBe(41);
+        expect((await domain.getTicket(1, 41))?.projectName).toBe('Hillsdale Mall Expansion');
+
+        // 2. Clipped voice transcript ("Change the project on ticket 41 to.") must NOT append details;
+        //    it prompts a 1-tap numbered project picker instead!
+        const clipped = await coordinator.processTurn({
+            actor: worker,
+            text: 'Change the project on ticket 41 to.',
+            audioRefs: ['https://media.example/voice-clipped.ogg'],
+            messageSid: 'SM-rv-2',
+            now: new Date(t0.getTime() + 20_000),
+        });
+        expect(clipped.handled).toBe(true);
+        expect(clipped.reply).toContain('Which project should I move ticket #41 to?');
+        expect(clipped.reply).toContain('1. Hillsdale Mall Expansion');
+        expect(clipped.reply).toContain('2. RV Home project');
+        expect((await domain.getTicket(1, 41))?.summary).not.toContain('Change the project');
+
+        // 3. Replying "2" immediately moves #41 to RV Home project
+        const picked = await coordinator.processTurn({
+            actor: worker,
+            text: '2',
+            messageSid: 'SM-rv-3',
+            now: new Date(t0.getTime() + 40_000),
+        });
+        expect(picked.handled).toBe(true);
+        expect(picked.reply).toBe('Moved ticket #41 to RV Home project.');
+        expect((await domain.getTicket(1, 41))?.projectName).toBe('RV Home project');
+
+        // 4. Direct phrasing with acronym ("Change the project on ticket 41 to Hillsdale" then "to project RV" and "to R.V.")
+        const moveBack = await coordinator.processTurn({
+            actor: worker,
+            text: 'Change the project on ticket 41 to Hillsdale',
+            messageSid: 'SM-rv-4',
+            now: new Date(t0.getTime() + 60_000),
+        });
+        expect(moveBack.reply).toBe('Moved ticket #41 to Hillsdale Mall Expansion.');
+        expect((await domain.getTicket(1, 41))?.summary).not.toContain('the on to');
+
+        const moveRv = await coordinator.processTurn({
+            actor: worker,
+            text: 'Change the project on ticket 41 to project RV',
+            messageSid: 'SM-rv-5',
+            now: new Date(t0.getTime() + 80_000),
+        });
+        expect(moveRv.reply).toBe('Moved ticket #41 to RV Home project.');
+        expect((await domain.getTicket(1, 41))?.projectName).toBe('RV Home project');
+        expect((await domain.getTicket(1, 41))?.summary).not.toContain('the on to');
+
+        // 5. Dotted acronym ("R.V.") also resolves cleanly
+        expect(matchProjectInText('change project on ticket 41 to R.V.', projects)?.name).toBe('RV Home project');
+    });
 });

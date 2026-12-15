@@ -1,6 +1,6 @@
 # Jentyx Field — GA Readiness Design: Legal/Compliance & Full-App UI/API Polish
 
-> **Status:** Ready for Agent Execution
+> **Status:** Implemented & Verified (All WP-1..WP-5 Items Done)
 > **Companion Tracker:** [`docs/ga_readiness_tracker.md`](./ga_readiness_tracker.md)
 > **Scope:** Two parallel GA release workstreams:
 > 1. **Workstream A — License, Terms of Service & Privacy Policy (Web App + WhatsApp/SMS)**
