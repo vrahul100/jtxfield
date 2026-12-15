@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+    clampChatContextMessages,
+    getExposedToolSchemasForRole,
     listChatTools,
     parseCrewRosterCommand,
     parseHelpCommand,
@@ -42,7 +44,11 @@ describe('Chat Tools Registry & Individual Tool Parsers', () => {
     });
 
     it('parses Track 1 chat utility commands across separated tool modules without hijacking work logs', () => {
-        // translate tool
+        // translate tool (including #ticket translation!)
+        expect(parseTranslateCommand('translate #38 to english')).toEqual({ ticketId: 38, targetLanguage: 'en' });
+        expect(parseTranslateCommand('traduce #38 al español')).toEqual({ ticketId: 38, targetLanguage: 'es' });
+        expect(parseTranslateCommand('translate ticket 38')).toEqual({ ticketId: 38, targetLanguage: 'auto' });
+        expect(parseTranslateCommand('translate to english #38')).toEqual({ ticketId: 38, targetLanguage: 'en' });
         expect(parseTranslateCommand('Translate to Spanish')).toEqual({ targetLanguage: 'es' });
         expect(parseTranslateCommand('Traduce al inglés')).toEqual({ targetLanguage: 'en' });
         expect(parseTranslateCommand('Translate')).toEqual({ targetLanguage: 'auto' });
@@ -167,5 +173,30 @@ describe('Chat Tools Registry & Individual Tool Parsers', () => {
         const validator = getMediaValidator();
         expect(validator.quickValidate(payload).valid).toBe(true);
         expect((await validator.validate(payload)).valid).toBe(true);
+    });
+
+    it('clamps chat context message dial cleanly (0..30) and strictly filters LLM tool schemas by role', () => {
+        expect(clampChatContextMessages(undefined)).toBe(8);
+        expect(clampChatContextMessages(0)).toBe(0);
+        expect(clampChatContextMessages(-5)).toBe(0);
+        expect(clampChatContextMessages('12')).toBe(12);
+        expect(clampChatContextMessages(99)).toBe(30);
+
+        const workerNames = getExposedToolSchemasForRole('worker').map((t) => t.function.name);
+        const foremanNames = getExposedToolSchemasForRole('foreman').map((t) => t.function.name);
+
+        expect(workerNames).toContain('translate_ticket');
+        expect(workerNames).toContain('get_ticket_details');
+        expect(workerNames).not.toContain('onboard_crew_member');
+        expect(workerNames).not.toContain('move_crew_member');
+        expect(workerNames).not.toContain('create_site');
+        expect(workerNames).not.toContain('request_remove_worker');
+        expect(workerNames).not.toContain('request_close_site');
+
+        expect(foremanNames).toContain('onboard_crew_member');
+        expect(foremanNames).toContain('move_crew_member');
+        expect(foremanNames).toContain('create_site');
+        expect(foremanNames).toContain('request_remove_worker');
+        expect(foremanNames).toContain('request_close_site');
     });
 });

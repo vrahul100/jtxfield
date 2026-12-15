@@ -59,8 +59,11 @@ const SHORT_CONTROL_RE = /^(?:yes|no|yep|nope|ok|okay|undo|stop|busy|driving|s[i
 /**
  * Parse stored ActorSession.recentTurns JSON entries into validated memory turns.
  */
-export function parseRecentMemoryTurns(raw: readonly JsonValue[] | null | undefined): ForemanMemoryTurn[] {
-    if (!Array.isArray(raw)) return [];
+export function parseRecentMemoryTurns(
+    raw: readonly JsonValue[] | null | undefined,
+    limit: number = MAX_HISTORY_MESSAGES,
+): ForemanMemoryTurn[] {
+    if (!Array.isArray(raw) || limit <= 0) return [];
     const parsed: ForemanMemoryTurn[] = [];
     for (const item of raw) {
         if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
@@ -73,7 +76,7 @@ export function parseRecentMemoryTurns(raw: readonly JsonValue[] | null | undefi
             });
         }
     }
-    return parsed.slice(-MAX_HISTORY_MESSAGES);
+    return parsed.slice(-limit);
 }
 
 /**
@@ -524,6 +527,7 @@ export async function runForemanQA(input: {
     now: Date;
     harnessStorage?: HarnessStorage;
     recentTurns?: readonly ForemanMemoryTurn[];
+    historyLimit?: number;
     actions?: ForemanActionHandlers;
     options?: ForemanQAOptions;
 }): Promise<ForemanQAResult> {
@@ -554,12 +558,15 @@ export async function runForemanQA(input: {
         // Fall back to UTC date label if timezone lookup fails.
     }
 
-    const historyMessages: ChatCompletionMessageParam[] = (input.recentTurns ?? [])
-        .slice(-MAX_HISTORY_MESSAGES)
-        .map((turn) => ({
-            role: turn.role,
-            content: turn.text,
-        }));
+    const effectiveLimit = input.historyLimit !== undefined ? Math.max(0, input.historyLimit) : MAX_HISTORY_MESSAGES;
+    const historyMessages: ChatCompletionMessageParam[] = effectiveLimit > 0
+        ? (input.recentTurns ?? [])
+            .slice(-effectiveLimit)
+            .map((turn) => ({
+                role: turn.role,
+                content: turn.text,
+            }))
+        : [];
 
     const messages: ChatCompletionMessageParam[] = [
         { role: 'system', content: buildSystemPrompt(foremanName, lang, todayLabel) },

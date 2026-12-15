@@ -1,11 +1,12 @@
 import Groq from 'groq-sdk';
 import { recordUsageEvent } from '../../costTracker.js';
-import { actorLang, lookupOutboundMessage } from '../shared.js';
+import { actorLang, actorRole, lookupOutboundMessage } from '../shared.js';
 import type { ChatLanguage, ChatTool, ChatToolContext } from '../types.js';
 
 export interface TranslateMatch {
     targetLanguage: ChatLanguage | 'auto';
     inlineText?: string;
+    ticketId?: number;
 }
 
 let groqClient: Groq | null = null;
@@ -16,20 +17,51 @@ function getGroqClient(): Groq {
     return groqClient;
 }
 
+function parseTargetLanguage(rawTarget?: string): ChatLanguage | 'auto' {
+    if (!rawTarget) return 'auto';
+    const lower = rawTarget.toLowerCase();
+    if (lower.startsWith('span') || lower.startsWith('espa')) return 'es';
+    if (lower.startsWith('eng') || lower.startsWith('ingl')) return 'en';
+    return 'auto';
+}
+
 export function parseTranslateCommand(text: string): TranslateMatch | null {
     const raw = text.trim();
     if (!raw) return null;
 
-    // 1. Bare / quote-reply translate: "translate", "translate to spanish", "traduce al inglés", "en español"
+    // 1. Ticket translation: "translate #38 to english", "translate ticket 38", "traduce #38 al inglés"
+    const ticketFirst = raw.match(
+        /^(?:please\s+)?(?:translate|traduce|traducir|trad[uú]celo)\s+(?:ticket\s*)?#?(\d+)(?:\s+(?:to|into|in|a|al|en)\s+(spanish|espa[nñ]ol|english|ingl[eé]s))?[.!?]*$/i,
+    );
+    if (ticketFirst) {
+        const ticketId = parseInt(ticketFirst[1], 10);
+        if (Number.isFinite(ticketId) && ticketId > 0) {
+            return {
+                ticketId,
+                targetLanguage: parseTargetLanguage(ticketFirst[2]),
+            };
+        }
+    }
+
+    const ticketAfterLang = raw.match(
+        /^(?:please\s+)?(?:translate|traduce|traducir)\s+(?:to|into|in|a|al|en)\s+(spanish|espa[nñ]ol|english|ingl[eé]s)\s+(?:ticket\s*)?#(\d+)[.!?]*$/i,
+    );
+    if (ticketAfterLang) {
+        const ticketId = parseInt(ticketAfterLang[2], 10);
+        if (Number.isFinite(ticketId) && ticketId > 0) {
+            return {
+                ticketId,
+                targetLanguage: parseTargetLanguage(ticketAfterLang[1]),
+            };
+        }
+    }
+
+    // 2. Bare / quote-reply translate: "translate", "translate to spanish", "traduce al inglés", "en español"
     const bareTranslate = raw.match(
-        /^(?:please\s+)?(?:translate|traduce|traducir|trad[uú]celo)(?:\s+(?:this|that|it|message|esto|eso))?(?:\s+(?:to|into|in|a|al|en)\s+(spanish|espa[nñ]ol|english|ingl[eé]s))?[.!?]*$/i,
+        /^(?:please\s+)?(?:translate|traduce|traducir|trad[uú]celo)(?:\s+(?:this|that|it|message|last\s+(?:message|ticket)|esto|eso))?(?:\s+(?:to|into|in|a|al|en)\s+(spanish|espa[nñ]ol|english|ingl[eé]s))?[.!?]*$/i,
     );
     if (bareTranslate) {
-        const target = bareTranslate[1]?.toLowerCase();
-        if (!target) return { targetLanguage: 'auto' };
-        return {
-            targetLanguage: target.startsWith('span') || target.startsWith('espa') ? 'es' : 'en',
-        };
+        return { targetLanguage: parseTargetLanguage(bareTranslate[1]) };
     }
 
     if (/^(?:en\s+espa[nñ]ol|in\s+spanish)[.!?]*$/i.test(raw)) {
@@ -39,25 +71,23 @@ export function parseTranslateCommand(text: string): TranslateMatch | null {
         return { targetLanguage: 'en' };
     }
 
-    // 2. Inline translate: "translate: <text>", "translate to spanish: <text>", "traduce: <text>"
+    // 3. Inline translate: "translate: <text>", "translate to spanish: <text>", "traduce: <text>"
     const inlineTranslate = raw.match(
         /^(?:please\s+)?(?:translate|traduce|traducir)(?:\s+(?:to|into|a|al)\s+(spanish|espa[nñ]ol|english|ingl[eé]s))?\s*[:\-]\s*(.+)$/is,
     );
     if (inlineTranslate && inlineTranslate[2]?.trim()) {
-        const target = inlineTranslate[1]?.toLowerCase();
-        const targetLanguage: ChatLanguage | 'auto' = !target
-            ? 'auto'
-            : (target.startsWith('span') || target.startsWith('espa') ? 'es' : 'en');
-        return { targetLanguage, inlineText: inlineTranslate[2].trim() };
+        return {
+            targetLanguage: parseTargetLanguage(inlineTranslate[1]),
+            inlineText: inlineTranslate[2].trim(),
+        };
     }
 
-    // 3. Natural inline without colon: "translate to spanish <text>" / "traduce al inglés <text>"
+    // 4. Natural inline without colon: "translate to spanish <text>" / "traduce al inglés <text>"
     const inlineNatural = raw.match(
         /^(?:translate|traduce|traducir)\s+(?:to|into|a|al)\s+(spanish|espa[nñ]ol|english|ingl[eé]s)\s+(.+)$/is,
     );
     if (inlineNatural && inlineNatural[2]?.trim()) {
-        const target = inlineNatural[1].toLowerCase();
-        const targetLanguage: ChatLanguage = target.startsWith('span') || target.startsWith('espa') ? 'es' : 'en';
+        const targetLanguage = parseTargetLanguage(inlineNatural[1]);
         const body = inlineNatural[2].trim();
         if (!/^(?:this|that|it|message|esto|eso)[.!?]*$/i.test(body)) {
             return { targetLanguage, inlineText: body };
@@ -106,10 +136,35 @@ export async function translateTextWithGroq(input: {
     return out;
 }
 
+async function fetchTicketTextForTranslation(
+    ctx: ChatToolContext,
+    ticketId: number,
+): Promise<{ id: number; text: string; projectName: string | null } | null> {
+    const isForeman = actorRole(ctx.actor) === 'foreman';
+    const [row] = await ctx.sql<{
+        id: number;
+        member_id: number;
+        raw_text: string | null;
+        summary: string | null;
+        project_name: string | null;
+    }[]>`
+        SELECT b.id, b.member_id, b.raw_text, b.summary, p.name AS project_name
+        FROM buckets b
+        LEFT JOIN projects p ON p.id = b.project_id
+        WHERE b.id = ${ticketId}
+          AND b.node_id = ${ctx.actor.company_id}
+        LIMIT 1
+    `;
+    if (!row || (!isForeman && Number(row.member_id) !== ctx.actor.id)) return null;
+    const text = (row.raw_text || row.summary || '').trim();
+    if (!text) return null;
+    return { id: Number(row.id), text, projectName: row.project_name };
+}
+
 export const translateTool: ChatTool<TranslateMatch> = {
     id: 'chat.translate',
     name: 'Translate',
-    description: 'Quote-reply or inline EN ↔ ES translation via GENERAL_MODEL (metered).',
+    description: 'Translates a ticket (#38), quote-replied message, or inline text EN ↔ ES via GENERAL_MODEL.',
     riskTier: 'read',
     allowedRoles: ['worker', 'foreman'],
     priority: 20,
@@ -124,8 +179,77 @@ export const translateTool: ChatTool<TranslateMatch> = {
         const es = lang === 'es';
         const translate = ctx.translateFn ?? translateTextWithGroq;
 
-        const sourceText = matched.inlineText
+        // 1. Explicit ticket translation ("translate #38 to english")
+        if (matched.ticketId) {
+            const ticket = await fetchTicketTextForTranslation(ctx, matched.ticketId);
+            if (!ticket) {
+                return {
+                    handled: true,
+                    toolId: this.id,
+                    kind: 'translate_ticket',
+                    reply: es
+                        ? `No encontré contenido para traducir en el ticket #${matched.ticketId}.`
+                        : `I couldn’t find text to translate on ticket #${matched.ticketId}.`,
+                };
+            }
+            const effectiveTarget: ChatLanguage | 'auto' = matched.targetLanguage !== 'auto'
+                ? matched.targetLanguage
+                : (lang === 'es' ? 'en' : 'es');
+            try {
+                const translated = await translate({ text: ticket.text, targetLanguage: effectiveTarget });
+                const tag = effectiveTarget === 'en' ? 'EN' : effectiveTarget === 'es' ? 'ES' : '';
+                const header = tag ? `🌐 *Ticket #${ticket.id}* (${tag}):` : `🌐 *Ticket #${ticket.id}*:`;
+                return {
+                    handled: true,
+                    toolId: this.id,
+                    kind: 'translate_ticket',
+                    reply: `${header}\n${translated}`,
+                };
+            } catch (err) {
+                console.warn('[ChatTools:translate] Ticket translation failed:', err instanceof Error ? err.message : err);
+                return {
+                    handled: true,
+                    toolId: this.id,
+                    kind: 'translate_ticket',
+                    reply: es
+                        ? 'No pude traducir ese ticket ahora mismo. Inténtalo de nuevo en un momento.'
+                        : 'I couldn’t translate that ticket right now. Please try again in a moment.',
+                };
+            }
+        }
+
+        // 2. Inline or quote-reply / recent-message translation
+        let sourceText = matched.inlineText
             ?? await lookupOutboundMessage(ctx.sql, ctx.actor.company_id, ctx.actor.id, ctx.replyToProviderId);
+
+        // Smart fallback: if the user did NOT quote-reply and asked "translate to english" right after
+        // receiving a short English receipt like "Got it. 4h on ticket #38 ...", translate ticket #38's
+        // actual work text instead of rewording our own English receipt!
+        if (
+            !matched.inlineText
+            && !ctx.replyToProviderId
+            && matched.targetLanguage === 'en'
+            && sourceText
+            && /^(?:Got it\.|Added details to ticket|Photo saved on)/i.test(sourceText)
+        ) {
+            const refMatch = sourceText.match(/ticket\s*#(\d+)/i);
+            if (refMatch) {
+                const ticket = await fetchTicketTextForTranslation(ctx, parseInt(refMatch[1], 10));
+                if (ticket) {
+                    try {
+                        const translated = await translate({ text: ticket.text, targetLanguage: 'en' });
+                        return {
+                            handled: true,
+                            toolId: this.id,
+                            kind: 'translate_ticket',
+                            reply: `🌐 *Ticket #${ticket.id}* (EN):\n${translated}`,
+                        };
+                    } catch {
+                        // Fall through to standard translation below
+                    }
+                }
+            }
+        }
 
         if (!sourceText) {
             return {
@@ -133,8 +257,8 @@ export const translateTool: ChatTool<TranslateMatch> = {
                 toolId: this.id,
                 kind: 'translate',
                 reply: es
-                    ? 'Responde a un mensaje con "Traduce" o envía "Traduce al inglés: <texto>".'
-                    : 'Reply to any message with "Translate to Spanish" or send "Translate to Spanish: <text>".',
+                    ? 'Responde a un mensaje con "Traduce", escribe "Traduce #38 al inglés" o "Traduce: <texto>".'
+                    : 'Reply to any message with "Translate to Spanish", send "Translate #38 to English", or "Translate: <text>".',
             };
         }
 

@@ -79,6 +79,12 @@ export async function updateNode(c: Context, sql: Sql) {
         const locationRetentionDays = body.locationRetentionDays !== undefined && body.locationRetentionDays !== ''
             ? Math.max(1, Math.min(3650, parseInt(String(body.locationRetentionDays), 10) || 90))
             : null;
+        const parsedContextMessages = body.chatContextMessages !== undefined && body.chatContextMessages !== ''
+            ? parseInt(String(body.chatContextMessages), 10)
+            : NaN;
+        const chatContextMessages = Number.isFinite(parsedContextMessages)
+            ? Math.max(0, Math.min(30, parsedContextMessages))
+            : null;
 
         const [node] = await sql`
             UPDATE nodes
@@ -86,7 +92,8 @@ export async function updateNode(c: Context, sql: Sql) {
                 default_hourly_rate = COALESCE(${defaultHourlyRate}, default_hourly_rate),
                 gps_site_check_enabled = COALESCE(${gpsSiteCheckEnabled}, gps_site_check_enabled),
                 default_geofence_radius_m = COALESCE(${defaultGeofenceRadiusM}, default_geofence_radius_m),
-                location_retention_days = COALESCE(${locationRetentionDays}, location_retention_days)
+                location_retention_days = COALESCE(${locationRetentionDays}, location_retention_days),
+                chat_context_messages = COALESCE(${chatContextMessages}, chat_context_messages)
             WHERE id = ${nodeId}
             RETURNING *
         `;

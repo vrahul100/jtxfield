@@ -18,7 +18,13 @@ vi.mock('../src/services/transactionService.js', () => ({
 import { createApp } from '../src/app.js';
 import { PostgresMediaJobQueue, processDueMediaJobsFromSql } from '../src/harness/media.js';
 import { PostgresCrewDomainStore, handleCrewWebhookTurn } from '../src/harness/crew.js';
-import { recordOutboundMessage, runChatTools } from '../src/services/chatTools/index.js';
+import {
+    buildWorkingMemoryPacket,
+    recordConversationTurn,
+    recordOutboundMessage,
+    runChatTools,
+    runSmartChatRouter,
+} from '../src/services/chatTools/index.js';
 import { purgeExpiredRawCoordinates } from '../src/services/locationCheck.js';
 import { createUser } from '../src/services/auth.js';
 import {
@@ -1652,5 +1658,149 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect((await assign(alpha.id, foreman.id)).status).toBe(200);
         await sql`UPDATE members SET member_kind = 'worker' WHERE id = ${foreman.id}`;
         expect((await sql`SELECT foreman_id FROM projects WHERE id = ${alpha.id}`)[0].foreman_id).toBeNull();
+    });
+
+    it('Chat Context Window Dial, Working-Memory Packet, Ticket Translation, and Unified LLM Tool Router end-to-end', async () => {
+        // 1. Configure context window dial via PUT /api/nodes/:id (and verify clamping)
+        const clampHighRes = await req('PUT', `/api/nodes/${nodeId}`, {
+            cookie: suCookie,
+            body: { name: 'Apex Builders', chatContextMessages: 99 },
+        });
+        expect(clampHighRes.status).toBe(200);
+        expect(clampHighRes.json.node.chat_context_messages).toBe(30);
+
+        const setZeroRes = await req('PUT', `/api/nodes/${nodeId}`, {
+            cookie: suCookie,
+            body: { name: 'Apex Builders', chatContextMessages: 0 },
+        });
+        expect(setZeroRes.status).toBe(200);
+        expect(setZeroRes.json.node.chat_context_messages).toBe(0);
+
+        // Create a dedicated worker and a Spanish voice-note ticket
+        const [esWorkerRow] = await sql`
+            INSERT INTO members (phone_number, full_name, status, company_id, role, member_kind, language_preference)
+            VALUES ('+15558880011', 'Mateo Context', 'active', ${nodeId}, 'Electrician', 'worker', 'en')
+            RETURNING id, company_id, full_name, phone_number, member_kind, language_preference
+        `;
+        const esWorker = {
+            id: Number(esWorkerRow.id),
+            company_id: nodeId,
+            full_name: 'Mateo Context',
+            phone_number: '+15558880011',
+            member_kind: 'worker',
+            language_preference: 'en',
+        };
+        const [siteRow] = await sql`
+            SELECT id, name FROM projects WHERE node_id = ${nodeId} AND is_active IS TRUE AND is_inbox IS NOT TRUE LIMIT 1
+        `;
+        const [esBucket] = await sql`
+            INSERT INTO buckets (
+                member_id, node_id, project_id, source, from_phone, raw_text, summary,
+                hours, status, lifecycle_state
+            ) VALUES (
+                ${esWorker.id}, ${nodeId}, ${siteRow.id}, 'whatsapp', ${esWorker.phone_number},
+                '4 horas instalando cableado eléctrico en el segundo piso',
+                'Instalando cableado eléctrico en el segundo piso',
+                4.0, 'submitted', 'ACTIVE_TODAY'
+            ) RETURNING id
+        `;
+        const ticketId = Number(esBucket.id);
+
+        // 2. Record 4 conversation turns and verify dial = 0 vs dial = 2
+        await recordConversationTurn(sql, { nodeId, memberId: esWorker.id, role: 'user', text: 'Turn 1: hello' });
+        await recordConversationTurn(sql, { nodeId, memberId: esWorker.id, role: 'assistant', text: 'Turn 2: hi there' });
+        await recordConversationTurn(sql, { nodeId, memberId: esWorker.id, role: 'user', text: '[voice] 4 horas instalando cableado eléctrico' });
+        await recordConversationTurn(sql, { nodeId, memberId: esWorker.id, role: 'assistant', text: `Got it. 4h on ticket #${ticketId} · ${siteRow.name}.` });
+
+        const statelessPacket = await buildWorkingMemoryPacket(sql, esWorker);
+        expect(statelessPacket.contextLimit).toBe(0);
+        expect(statelessPacket.recentTurns).toHaveLength(0);
+        expect(statelessPacket.recentTickets.some((t) => t.id === ticketId)).toBe(true);
+
+        const setDial2Res = await req('PUT', `/api/nodes/${nodeId}`, {
+            cookie: suCookie,
+            body: { name: 'Apex Builders', chatContextMessages: 2 },
+        });
+        expect(setDial2Res.status).toBe(200);
+        expect(setDial2Res.json.node.chat_context_messages).toBe(2);
+
+        const dial2Packet = await buildWorkingMemoryPacket(sql, esWorker);
+        expect(dial2Packet.contextLimit).toBe(2);
+        expect(dial2Packet.recentTurns).toHaveLength(2);
+        expect(dial2Packet.recentTurns[0].text).toContain('cableado');
+        expect(dial2Packet.recentTurns[1].text).toContain(`#${ticketId}`);
+
+        // 3. Screenshot regression: non-detail question/command mentioning #id MUST NOT corrupt the ticket!
+        const nonDetailCrewTurn = await handleCrewWebhookTurn({
+            sql,
+            member: esWorker,
+            text: `why was #${ticketId} flagged?`,
+            messageSid: 'SM_NON_DETAIL_GUARD_1',
+        });
+        expect(nonDetailCrewTurn.handled).toBe(false);
+        const [untouchedBucket] = await sql`SELECT raw_text, summary FROM buckets WHERE id = ${ticketId}`;
+        expect(untouchedBucket.raw_text).not.toContain('why was');
+        expect(untouchedBucket.summary).not.toContain('why was');
+
+        // 4. Screenshot regression: "translate #<id> to english" translates actual ticket text without corrupting ticket
+        const ticketTranslateRes = await runChatTools({
+            sql,
+            actor: esWorker,
+            text: `translate #${ticketId} to english`,
+            hasMedia: false,
+            translateFn: async ({ text, targetLanguage }) => {
+                expect(text).toContain('cableado eléctrico');
+                expect(targetLanguage).toBe('en');
+                return '4 hours installing electrical wiring on the second floor';
+            },
+        });
+        expect(ticketTranslateRes.handled).toBe(true);
+        expect(ticketTranslateRes.toolId).toBe('chat.translate');
+        expect(ticketTranslateRes.kind).toBe('translate_ticket');
+        expect(ticketTranslateRes.reply).toContain('4 hours installing electrical wiring');
+
+        // 5. Tier 2 Unified Context-Aware LLM Tool Router:
+        //    - Passes exact dialed history (2 messages) + working-memory system prompt
+        //    - Exposes only worker tools to a worker
+        //    - Executes translate_ticket(save_to_ticket=true) cleanly
+        let capturedHistoryCount = -1;
+        let capturedToolNames: string[] = [];
+        const smartRes = await runSmartChatRouter(
+            {
+                sql,
+                actor: esWorker,
+                text: `please put ticket #${ticketId} in english and save it`,
+                hasMedia: false,
+                translateFn: async () => 'Installing electrical wiring on the second floor',
+            },
+            {
+                complete: async ({ messages, tools }) => {
+                    capturedHistoryCount = messages.length - 2;
+                    capturedToolNames = tools.map((t) => t.function.name);
+                    return {
+                        content: null,
+                        toolCalls: [{
+                            id: 'call_translate_1',
+                            name: 'translate_ticket',
+                            arguments: { ticket_id: ticketId, target_language: 'en', save_to_ticket: true },
+                        }],
+                    };
+                },
+            },
+        );
+        expect(capturedHistoryCount).toBe(2);
+        expect(capturedToolNames).toContain('translate_ticket');
+        expect(capturedToolNames).not.toContain('create_site');
+        expect(smartRes.handled).toBe(true);
+        expect(smartRes.toolId).toBe('chat.smart_router:translate_ticket');
+        expect(smartRes.reply).toContain('Installing electrical wiring on the second floor');
+        const [savedBucket] = await sql`SELECT summary FROM buckets WHERE id = ${ticketId}`;
+        expect(savedBucket.summary).toBe('Installing electrical wiring on the second floor');
+
+        // Restore node dial to default 8
+        await req('PUT', `/api/nodes/${nodeId}`, {
+            cookie: suCookie,
+            body: { name: 'Apex Builders', chatContextMessages: 8 },
+        });
     });
 });

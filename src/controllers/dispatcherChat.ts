@@ -8,7 +8,11 @@ import { recordTurnCommitment } from '../harness/turnLog.js';
 import type { InboundReceipt, OutboundIntent } from '../harness/types.js';
 import type { User } from '../services/auth.js';
 import { handleForemanTurn, maybeForwardWorkerRelay } from '../services/foremanAgent/index.js';
-import { runChatTools } from '../services/chatTools/index.js';
+import {
+    recordConversationTurn,
+    runChatTools,
+    runSmartChatRouter,
+} from '../services/chatTools/index.js';
 import { getLang } from '../services/i18n.js';
 import {
     buildWebConversationId,
@@ -395,6 +399,15 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
     const intentText = wordsToDigits(rawText);
     const conversationId = buildWebConversationId(foreman.company_id, foreman.id, turnAt.slice(0, 10));
     const withSuCost = async (payload: Record<string, unknown>) => {
+        if (typeof payload.reply === 'string' && payload.reply.trim() && !payload.silent) {
+            await recordConversationTurn(sql, {
+                nodeId: foreman.company_id,
+                memberId: foreman.id,
+                role: 'assistant',
+                surface: 'web_chat',
+                text: payload.reply,
+            });
+        }
         if (user.role !== 'SU') return payload;
         const interactionCostUsd = await getInteractionCostUsd(sql, foreman.company_id, eventId);
         return { ...payload, interactionCostUsd };
@@ -408,6 +421,14 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
         interactionId: eventId,
         surface: 'web_chat',
     }, async () => {
+    await recordConversationTurn(sql, {
+        nodeId: foreman.company_id,
+        memberId: foreman.id,
+        role: 'user',
+        surface: 'web_chat',
+        text: rawText,
+    });
+
     // 0. Registered Chat Tools (confirmations, translate, self-service, site directory, help,
     //    foreman crew roster & site management — shared with WhatsApp/SMS via single registry)
     const toolOutcome = await runChatTools({
@@ -505,7 +526,7 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
             now: new Date(receipt.receivedAt),
         }),
     });
-    if (crewTurn.handled) {
+    if (crewTurn.handled && !crewTurn.nonWorkChatter) {
         if (crewTurn.ticketId) {
             await linkInteractionToTicket(sql, foreman.company_id, eventId, crewTurn.ticketId);
         }
@@ -522,7 +543,7 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
         }));
     }
 
-    // 4. Filler or greeting
+    // 4. Filler
     if (isSilentFillerMessage(intentText)) {
         await storage.completeReceipt(tenant, source, '');
         return c.json(await withSuCost({
@@ -531,6 +552,36 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
             reply: 'Got it.',
             silent: true,
             decidedBy: 'filler',
+            foreman: toForemanSummary(foreman),
+        }));
+    }
+
+    // 5. Tier 2 Context-Aware LLM Tool Router (uses node's `chat_context_messages` dial)
+    const smartOutcome = await runSmartChatRouter({
+        sql,
+        actor: foreman,
+        text: intentText,
+        hasMedia: false,
+        surface: 'web_chat',
+        now: new Date(turnAt),
+    });
+    if (smartOutcome.handled && smartOutcome.reply) {
+        await storage.completeReceipt(tenant, source, smartOutcome.reply);
+        return c.json(await withSuCost({
+            ok: true,
+            id: eventId,
+            reply: smartOutcome.reply,
+            decidedBy: smartOutcome.toolId ?? 'chat.smart_router',
+            foreman: toForemanSummary(foreman),
+        }));
+    }
+
+    if (crewTurn.handled && crewTurn.reply) {
+        return c.json(await withSuCost({
+            ok: true,
+            id: eventId,
+            reply: crewTurn.reply,
+            decidedBy: 'crew_handler',
             foreman: toForemanSummary(foreman),
         }));
     }

@@ -13,6 +13,7 @@ interface Node {
     gps_site_check_enabled?: boolean;
     default_geofence_radius_m?: number;
     location_retention_days?: number;
+    chat_context_messages?: number;
     created_at: string;
 }
 
@@ -28,6 +29,7 @@ export function Nodes() {
         gpsSiteCheckEnabled: false,
         defaultGeofenceRadiusM: '250',
         locationRetentionDays: '90',
+        chatContextMessages: '8',
     });
     const [refreshing, setRefreshing] = useState(false);
 
@@ -67,6 +69,7 @@ export function Nodes() {
                     gpsSiteCheckEnabled: formData.gpsSiteCheckEnabled,
                     defaultGeofenceRadiusM: Number(formData.defaultGeofenceRadiusM) || 250,
                     locationRetentionDays: Number(formData.locationRetentionDays) || 90,
+                    chatContextMessages: Math.max(0, Math.min(30, Number(formData.chatContextMessages) || 0)),
                 }),
             });
             resetForm();
@@ -83,6 +86,7 @@ export function Nodes() {
             gpsSiteCheckEnabled: Boolean(node.gps_site_check_enabled),
             defaultGeofenceRadiusM: String(node.default_geofence_radius_m ?? 250),
             locationRetentionDays: String(node.location_retention_days ?? 90),
+            chatContextMessages: String(node.chat_context_messages ?? 8),
         });
         setShowForm(true);
     };
@@ -111,6 +115,7 @@ export function Nodes() {
             gpsSiteCheckEnabled: false,
             defaultGeofenceRadiusM: '250',
             locationRetentionDays: '90',
+            chatContextMessages: '8',
         });
         setEditingId(null);
         setShowForm(false);
@@ -224,6 +229,28 @@ export function Nodes() {
                                                 className="input-field"
                                             />
                                         </div>
+                                    </div>
+                                    <div className="pt-3 border-t border-slate-200">
+                                        <div className="flex items-center justify-between mb-1">
+                                            <label className="block text-xs font-semibold text-slate-800">
+                                                Chat Conversation Context Window (messages)
+                                            </label>
+                                            <span className="text-xs font-mono font-semibold text-sky-700 bg-sky-50 px-2 py-0.5 rounded">
+                                                {formData.chatContextMessages} msgs
+                                            </span>
+                                        </div>
+                                        <input
+                                            type="range"
+                                            min="0"
+                                            max="30"
+                                            step="1"
+                                            value={formData.chatContextMessages}
+                                            onChange={(e) => setFormData({ ...formData, chatContextMessages: e.target.value })}
+                                            className="w-full accent-sky-600"
+                                        />
+                                        <p className="text-[11px] text-slate-500 mt-1">
+                                            Controls how many recent chat messages (0 = stateless, default 8, max 30) are passed into the AI chat router for conversational continuity.
+                                        </p>
                                     </div>
                                 </div>
                             )}

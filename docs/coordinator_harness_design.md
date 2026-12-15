@@ -1117,6 +1117,12 @@ Shared across both WhatsApp/SMS (`src/controllers/webhook.ts`) and the Web Chat 
 | `foreman.crew_roster` | `tools/crewRoster.ts` | `effect_confirm` | `foreman` | `Move <worker> to <site>`, `Move everyone from <A> to <B>`, and `Remove <worker>` (arms 1-step `YES` confirm). |
 | `foreman.site_management` | `tools/siteManagement.ts` | `effect_confirm` | `foreman` | `New site` (auto-geocoded), `Update address`, `Set radius`, `Add alias`, `Set pin`, and `Close site` (arms 1-step `YES` confirm). |
 
+#### Tier 2 Unified Context-Aware LLM Tool Router & Configurable Context Dial (`src/services/chatTools/memory.ts`, `llmRouter.ts`)
+
+- **Configurable Context Window Dial (`0–30` messages):** Stored per company in `nodes.chat_context_messages` (migration `0014_chat_context_dial.sql`, editable in Nodes UI & `PUT /api/nodes/:id`, fallback `CHAT_CONTEXT_MESSAGES` env var, default `8`). `0` runs stateless; `N > 0` injects the last `N` messages from `chat_conversation_turns` (including `[voice]` transcripts and `[photo]` markers) into both the Unified Smart Chat Router and Foreman System 2 QA.
+- **Compact Working-Memory Packet (`buildWorkingMemoryPacket`):** Combines the dialed rolling turns with live state (actor role, language, 3h MRU site, active site names, last 4 tickets with raw text/flags/GPS status, and any pending `YES/NO` confirmation).
+- **Tier 2 Fallback (`runSmartChatRouter`):** Any non-filler conversational or ambiguous message that does not match a high-precision Tier 1 fast path or concrete work log routes to `GENERAL_MODEL` with **role-filtered tool schemas** (workers only receive worker-safe tools; RBAC and `YES/NO` destructive confirmations remain strictly enforced in TypeScript code).
+
 ---
 
 ### 12.3 System 0 — Deterministic Crew & Working-Foreman Tools (`src/harness/system0.ts`, `src/harness/crew.ts`)

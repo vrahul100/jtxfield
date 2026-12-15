@@ -1466,6 +1466,8 @@ export interface CrewTurnResult {
     verdict?: CrewPolicyVerdict;
     evidence?: EvidenceEvent | null;
     explicitTicketUpdate?: ExplicitTicketUpdateInfo;
+    /** True when the turn was classified as non-work chatter so callers can route to Tier 2 smart chat. */
+    nonWorkChatter?: boolean;
 }
 
 export interface CloseBurstInput {
@@ -2479,6 +2481,25 @@ export class CrewCoordinator {
                 ? Array.from(new Set([...audioRefs, ...mergedFromDraft.audioRefs]))
                 : audioRefs;
 
+            // Guard against corrupting a ticket when a user asks a question or issues a non-edit command
+            // mentioning #ticket (e.g. "translate #38 to english", "why was #38 flagged?", "show me #38",
+            // "delete #38"). Let the conversational LLM tool router handle those instead!
+            const looksLikeQuestionOrCommandOnTicket = explicitTicketId !== null
+                && statedHours === null
+                && !mentionedProject
+                && mergedMediaRefs.length === 0
+                && mergedAudioRefs.length === 0
+                && !mergedFromDraft
+                && !blocker
+                && !readiness
+                && (
+                    /\?\s*$/.test(text.trim())
+                    || /^\s*(?:translate|traduce|traducir|show|view|explain|why|what|who|when|where|how|is|was|did|can|could|check|status|delete|remove|cancel|ask|tell|send|help|por\s+qu[eé]|qu[eé]|qui[eé]n|c[oó]mo|d[oó]nde|cu[aá]ndo|muestra|ver|explica|borra|elimina|cancela)\b/i.test(text)
+                );
+            if (looksLikeQuestionOrCommandOnTicket) {
+                return { handled: false, reply: '' };
+            }
+
             const hoursAllowed = canWorkerModifyHoursDirectly(ticket, localDate);
             const wantsHoursChange = statedHours !== null && statedHours !== ticket.hours;
 
@@ -3421,6 +3442,7 @@ export class CrewCoordinator {
             }
             return finish({
                 handled: true,
+                nonWorkChatter: true,
                 verdict: { decision: 'ALLOW_FREEFORM' },
                 reply: formatNonWorkReply(lang),
             });

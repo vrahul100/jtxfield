@@ -25,6 +25,7 @@ import {
     type CrewMemberDay,
 } from './snapshot.js';
 import { ticketIdFromText } from '../ticketLifecycle.js';
+import { loadRecentConversationTurns, resolveChatContextLimit } from '../chatTools/memory.js';
 import { isQuietHours, zonedDayBounds } from './time.js';
 
 export interface ForemanActor {
@@ -281,6 +282,12 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
             }
         }
 
+        const historyLimit = await resolveChatContextLimit(input.sql, input.foreman.company_id);
+        const dbTurns = await loadRecentConversationTurns(input.sql, input.foreman.company_id, input.foreman.id, historyLimit);
+        const effectiveTurns = dbTurns.length > 0
+            ? dbTurns.map((t) => ({ role: t.role, text: t.text, at: t.at }))
+            : parseRecentMemoryTurns(session?.recentTurns, historyLimit);
+
         const qa = await runForemanQA({
             sql: input.sql,
             foreman: input.foreman,
@@ -288,7 +295,8 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
             hasMedia: input.hasMedia,
             now,
             harnessStorage: input.harnessStorage,
-            recentTurns: parseRecentMemoryTurns(session?.recentTurns),
+            recentTurns: effectiveTurns,
+            historyLimit,
             actions,
             options: input.qaOptions,
         });
@@ -347,6 +355,12 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
         // give System 2 QA a chance to interpret the foreman's intent before replying "can't find".
         if (matchCrewMember(crew, intent.workerName).length === 0) {
             const { session } = await loadForemanSession(input.sql, input.harnessStorage, input.foreman, now);
+            const historyLimit = await resolveChatContextLimit(input.sql, input.foreman.company_id);
+            const dbTurns = await loadRecentConversationTurns(input.sql, input.foreman.company_id, input.foreman.id, historyLimit);
+            const effectiveTurns = dbTurns.length > 0
+                ? dbTurns.map((t) => ({ role: t.role, text: t.text, at: t.at }))
+                : parseRecentMemoryTurns(session?.recentTurns, historyLimit);
+
             const qa = await runForemanQA({
                 sql: input.sql,
                 foreman: input.foreman,
@@ -354,7 +368,8 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
                 hasMedia: input.hasMedia,
                 now,
                 harnessStorage: input.harnessStorage,
-                recentTurns: parseRecentMemoryTurns(session?.recentTurns),
+                recentTurns: effectiveTurns,
+                historyLimit,
                 actions: {
                     askWorker: (workerName, question) =>
                         askWorker(input, { kind: 'ask_worker', workerName, question }, crew, timeZone, now, lang),

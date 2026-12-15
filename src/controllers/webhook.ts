@@ -39,7 +39,13 @@ interface Member {
 import { handleJoinRequest } from './joinHandler.js'
 import { confirmMemberByPhone } from './members.js'
 import { applyCrewOnboarding, parseCrewOnboarding } from '../services/foremanAgent/crewOnboarding.js';
-import { locationConsentTool, recordOutboundMessage, runChatTools } from '../services/chatTools/index.js';
+import {
+  locationConsentTool,
+  recordConversationTurn,
+  recordOutboundMessage,
+  runChatTools,
+  runSmartChatRouter,
+} from '../services/chatTools/index.js';
 import { readTwilioContactCard } from '../services/vcard.js';
 import {
   findActiveTicketRelay,
@@ -249,6 +255,13 @@ Your message has been saved. An admin will add you to your project soon!`;
         channel: normalized.source,
         body: message,
       });
+      await recordConversationTurn(sql, {
+        nodeId: member.company_id,
+        memberId: member.id,
+        role: 'assistant',
+        surface: normalized.source,
+        text: message,
+      });
     }
     return c.text(
       message ? `<Response><Message>${escapeXml(message)}</Message></Response>` : '<Response></Response>',
@@ -353,6 +366,22 @@ Your message has been saved. An admin will add you to your project soon!`;
   const intentText = wordsToDigits((normalized.text.trim() || voiceTranscript || '').trim());
   const hasVisualMedia = imageUrls.length > 0;
 
+  // Record user turn into rolling conversation memory (captures voice transcripts & photo tags)
+  const memoryUserText = [
+    voiceTranscript ? `[voice] ${voiceTranscript}` : normalized.text.trim(),
+    hasVisualMedia ? `[${imageUrls.length} photo${imageUrls.length > 1 ? 's' : ''}]` : '',
+    normalized.location ? `[location pin: ${normalized.location.latitude.toFixed(4)},${normalized.location.longitude.toFixed(4)}]` : '',
+  ].filter(Boolean).join(' ');
+  if (memoryUserText) {
+    await recordConversationTurn(sql, {
+      nodeId: member.company_id,
+      memberId: member.id,
+      role: 'user',
+      surface: normalized.source,
+      text: memoryUserText,
+    });
+  }
+
   // 6a-2. Registered Chat Tools (confirmations/pins, translate, language, self-service,
   //       site directory, help, crew onboarding, foreman crew roster & site management)
   const toolOutcome = await runChatTools({
@@ -455,19 +484,40 @@ Your message has been saved. An admin will add you to your project soon!`;
       now: new Date(receipt.receivedAt),
     }),
   });
-  if (crewTurn.handled) {
+  if (crewTurn.handled && !crewTurn.nonWorkChatter) {
     if (crewTurn.ticketId) {
       await linkInteractionToTicket(sql, member.company_id, interactionId, crewTurn.ticketId);
     }
     return reply(crewTurn.reply || '');
   }
 
-  // Filler ("ok", "thanks", "👍") stays silent. Actual greetings get a short prompt.
+  // Filler ("ok", "thanks", "👍") stays silent without invoking the Tier 2 LLM.
   if (isSilentFillerMessage(intentText)) {
     if (messageSid) {
       await storage.completeReceipt(tenant, source, '');
     }
     return reply('');
+  }
+
+  // Tier 2: Context-aware LLM Tool Router (uses the node's configurable `chat_context_messages`
+  // dial + Working-Memory Packet + role-filtered tool schemas) before falling back to generic text.
+  if (intentText && !hasVisualMedia) {
+    const smartOutcome = await runSmartChatRouter({
+      sql,
+      actor: member,
+      text: intentText,
+      hasMedia: false,
+      surface: normalized.source,
+      replyToProviderId,
+      now: new Date(turnAt),
+    });
+    if (smartOutcome.handled && smartOutcome.reply) {
+      return completeAndReply(smartOutcome.reply);
+    }
+  }
+
+  if (crewTurn.handled && crewTurn.reply) {
+    return reply(crewTurn.reply);
   }
 
   const greeting = greetingReply(normalized.text);

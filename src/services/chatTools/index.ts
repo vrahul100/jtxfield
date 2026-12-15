@@ -24,6 +24,30 @@ export {
     listActiveProjects,
 } from './shared.js';
 
+export {
+    DEFAULT_CHAT_CONTEXT_MESSAGES,
+    MIN_CHAT_CONTEXT_MESSAGES,
+    MAX_CHAT_CONTEXT_MESSAGES,
+    clampChatContextMessages,
+    resolveChatContextLimit,
+    recordConversationTurn,
+    loadRecentConversationTurns,
+    buildWorkingMemoryPacket,
+    formatWorkingMemoryState,
+    type ConversationTurn,
+    type WorkingMemoryPacket,
+    type WorkingMemoryTicket,
+} from './memory.js';
+
+export {
+    getExposedToolSchemasForRole,
+    runSmartChatRouter,
+    type SmartChatRouterOptions,
+    type SmartRouterCompletionFn,
+    type SmartRouterCompletionResult,
+    type SmartRouterToolCall,
+} from './llmRouter.js';
+
 export { parseTranslateCommand, translateTextWithGroq, translateTool } from './tools/translate.js';
 export { parseLanguagePreferenceCommand, languagePreferenceTool } from './tools/languagePreference.js';
 export { locationConsentTool } from './tools/locationConsent.js';
