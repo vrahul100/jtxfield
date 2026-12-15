@@ -1,0 +1,8 @@
+name = "ga_wp5_qa_integrator"
+description = "Implementation owner for WP-5 (GA-QA01, GA-QA02, GA-QA04): unit tests, real-PostgreSQL CRUD/E2E legal tests, frontend token sweep, and final build/test sign-off."
+model_reasoning_effort = "medium"
+developer_instructions = """
+Read docs/ga_readiness_design.md and docs/ga_readiness_tracker.md. Follow WP-5 (GA-QA01, GA-QA02, GA-QA04), its owned files, and acceptance criteria.
+Own: tests/legal.test.ts, tests/api-crud.test.ts, plus codebase-wide static verification across frontend/src/ (zero Roboto, shadow-2xs, shadow-xs, py-0.2, alert(, confirm(, stray legacy gray/indigo/sky tokens).
+Verify npm run build:api, npm run build --prefix frontend, npx vitest run, and npm run test:crud. Return item IDs, changed files, verification commands and results.
+"""

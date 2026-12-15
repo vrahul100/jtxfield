@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { MapPin, CheckCircle2, AlertCircle, ShieldCheck, Loader2 } from 'lucide-react';
 
 interface ProjectOption {
@@ -189,7 +189,7 @@ export function LocationCheck() {
         if (loading) {
             return (
                 <div className="flex flex-col items-center justify-center py-12 text-slate-500 gap-3">
-                    <Loader2 className="w-7 h-7 animate-spin text-sky-600" />
+                    <Loader2 className="w-7 h-7 animate-spin text-primary-600" />
                     <p className="text-sm font-medium">Loading site check...</p>
                 </div>
             );
@@ -257,8 +257,8 @@ export function LocationCheck() {
             if (result.status === 'already_resolved') {
                 return (
                     <div className="text-center space-y-3 py-4">
-                        <div className="mx-auto w-12 h-12 rounded-full bg-sky-100 flex items-center justify-center">
-                            <CheckCircle2 className="w-6 h-6 text-sky-600" />
+                        <div className="mx-auto w-12 h-12 rounded-full bg-primary-100 flex items-center justify-center">
+                            <CheckCircle2 className="w-6 h-6 text-primary-600" />
                         </div>
                         <h2 className="text-lg font-bold text-slate-900">
                             {isEs ? 'Proyecto ya seleccionado' : 'Job already selected'}
@@ -333,11 +333,11 @@ export function LocationCheck() {
                                     type="button"
                                     disabled={submitting}
                                     onClick={() => handleSelectProject(p.id)}
-                                    className="w-full flex items-center justify-between px-4 py-3.5 rounded-xl border-2 border-sky-200 bg-sky-50/70 hover:bg-sky-100 text-left font-semibold text-slate-900 transition-colors cursor-pointer disabled:opacity-50"
+                                    className="w-full flex items-center justify-between px-4 py-3.5 rounded-xl border-2 border-primary-200 bg-primary-50/70 hover:bg-primary-100 text-left font-semibold text-slate-900 transition-colors cursor-pointer disabled:opacity-50"
                                 >
                                     <span>{p.name}</span>
                                     {p.distanceMeters !== undefined && (
-                                        <span className="text-xs font-bold text-sky-800 bg-white px-2 py-0.5 rounded-full border border-sky-200">
+                                        <span className="text-xs font-bold text-primary-800 bg-white px-2 py-0.5 rounded-full border border-primary-200">
                                             {formatDistance(p.distanceMeters)}
                                         </span>
                                     )}
@@ -432,7 +432,7 @@ export function LocationCheck() {
                         type="button"
                         disabled={submitting}
                         onClick={handleShareLocation}
-                        className="w-full flex items-center justify-center gap-2 py-4 px-5 rounded-xl bg-sky-600 hover:bg-sky-700 active:bg-sky-800 text-white font-bold text-base shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+                        className="w-full flex items-center justify-center gap-2 py-4 px-5 rounded-xl bg-primary-600 hover:bg-primary-700 active:bg-primary-800 text-white font-bold text-base shadow-sm transition-colors cursor-pointer disabled:opacity-60"
                     >
                         {submitting ? (
                             <Loader2 className="w-5 h-5 animate-spin" />
@@ -505,20 +505,37 @@ export function LocationCheck() {
     };
 
     return (
-        <div className="min-h-screen bg-slate-100 flex flex-col items-center justify-center p-4">
-            <div className="w-full max-w-md bg-white rounded-2xl shadow-md border border-slate-200 overflow-hidden">
-                <div className="bg-slate-900 px-5 py-4 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-orange-500 text-white font-black text-xs tracking-wider">
-                            JENTYX
-                        </span>
-                        <span className="text-white font-semibold text-sm">
-                            {isEs ? 'Verificación de Obra' : 'Site Check'}
-                        </span>
+        <div className="h-screen overflow-y-auto bg-slate-100">
+            <div className="min-h-full flex flex-col items-center justify-center p-4 gap-4">
+                <div className="w-full max-w-md bg-white rounded-2xl shadow-md border border-slate-200 overflow-hidden">
+                    <div className="bg-slate-900 px-5 py-4 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded bg-accent-500 text-white font-black text-xs tracking-wider">
+                                JENTYX
+                            </span>
+                            <span className="text-white font-semibold text-sm">
+                                {isEs ? 'Verificación de Obra' : 'Site Check'}
+                            </span>
+                        </div>
+                        <MapPin className="w-4 h-4 text-accent-400" />
                     </div>
-                    <MapPin className="w-4 h-4 text-orange-400" />
+                    <div className="p-5">{renderBody()}</div>
                 </div>
-                <div className="p-5">{renderBody()}</div>
+                <footer className="text-center text-xs text-slate-500">
+                    <div className="flex items-center justify-center gap-2 flex-wrap">
+                        <Link to="/legal/terms" className="hover:text-primary-700 hover:underline">
+                            {isEs ? 'Términos' : 'Terms'}
+                        </Link>
+                        <span aria-hidden="true">&middot;</span>
+                        <Link to="/legal/privacy" className="hover:text-primary-700 hover:underline">
+                            {isEs ? 'Privacidad' : 'Privacy'}
+                        </Link>
+                        <span aria-hidden="true">&middot;</span>
+                        <Link to="/legal/license" className="hover:text-primary-700 hover:underline">
+                            {isEs ? 'Licencia' : 'License'}
+                        </Link>
+                    </div>
+                </footer>
             </div>
         </div>
     );

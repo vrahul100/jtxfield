@@ -3,6 +3,7 @@ import { crewOnboardingTool } from './tools/crewOnboarding.js';
 import { crewRosterTool } from './tools/crewRoster.js';
 import { helpTool } from './tools/help.js';
 import { languagePreferenceTool } from './tools/languagePreference.js';
+import { legalInfoTool } from './tools/legal.js';
 import { locationConsentTool } from './tools/locationConsent.js';
 import { pendingForemanActionTool } from './tools/pendingConfirmation.js';
 import { siteDirectoryTool } from './tools/siteDirectory.js';
@@ -18,6 +19,7 @@ import type { ChatTool, ChatToolContext, ChatToolDescriptor, ChatToolOutcome } f
 export const DEFAULT_CHAT_TOOLS: readonly ChatTool<any>[] = [
     pendingForemanActionTool, // 10: YES/NO destructive confirmations & WhatsApp Location Pins
     locationConsentTool,      // 15: LOCATION ON / OFF / UBICACION ON / OFF
+    legalInfoTool,            // 16: TERMS / PRIVACY / LICENSE / LEGAL
     translateTool,            // 20: Quote-reply & inline translation
     languagePreferenceTool,   // 25: Persistent EN/ES language toggle
     workerSelfServiceTool,    // 30: My hours / TOTAL, My tickets, Show #id

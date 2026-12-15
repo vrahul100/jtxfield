@@ -340,7 +340,7 @@ export function Costs() {
                         <button
                             type="button"
                             onClick={toggleRates}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-primary-200 bg-white px-3 py-2 text-xs font-semibold text-primary-950 hover:bg-primary-50"
+                            className="btn-secondary btn-sm"
                         >
                             <SlidersHorizontal className="w-3.5 h-3.5" />
                             Rates
@@ -350,7 +350,7 @@ export function Costs() {
                             type="button"
                             onClick={handleReconcileTwilio}
                             disabled={reconciling}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-primary-700 px-3 py-2 text-xs font-semibold text-white hover:bg-primary-800 disabled:opacity-50"
+                            className="btn-primary btn-sm"
                         >
                             <RefreshCw className={`w-3.5 h-3.5 ${reconciling ? 'animate-spin' : ''}`} />
                             Reconcile Twilio
@@ -374,7 +374,7 @@ export function Costs() {
                     <div className="rounded-xl border border-primary-200 bg-white p-4">
                         <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
                             <span>Avg / Conversation</span>
-                            <MessageSquare className="w-4 h-4 text-sky-600" />
+                            <MessageSquare className="w-4 h-4 text-primary-600" />
                         </div>
                         <div className="mt-2 text-2xl font-bold text-primary-950">
                             {fmtUsd(s?.avgCostPerConversationUsd ?? 0)}
@@ -385,7 +385,7 @@ export function Costs() {
                     <div className="rounded-xl border border-primary-200 bg-white p-4">
                         <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
                             <span>Avg / Interaction</span>
-                            <Activity className="w-4 h-4 text-indigo-600" />
+                            <Activity className="w-4 h-4 text-accent-600" />
                         </div>
                         <div className="mt-2 text-2xl font-bold text-primary-950">
                             {fmtUsd(s?.avgCostPerInteractionUsd ?? 0)}
@@ -500,7 +500,7 @@ export function Costs() {
                                                     type="button"
                                                     disabled={savingRateId === r.id}
                                                     onClick={() => handleSaveRate(r)}
-                                                    className="rounded bg-primary-700 px-2.5 py-1 text-white font-semibold hover:bg-primary-800 disabled:opacity-50"
+                                                    className="btn-primary btn-xs"
                                                 >
                                                     {savingRateId === r.id ? 'Saving…' : 'Save'}
                                                 </button>
@@ -590,7 +590,7 @@ export function Costs() {
                             <button
                                 type="button"
                                 onClick={() => setSortBy(prev => (prev === 'cost' ? 'recent' : 'cost'))}
-                                className="inline-flex items-center gap-1 rounded-md border border-primary-200 px-2.5 py-1 text-xs font-semibold text-primary-900 hover:bg-primary-50"
+                                className="btn-secondary btn-xs"
                             >
                                 <ArrowUpDown className="w-3.5 h-3.5" />
                                 Sort: {sortBy === 'cost' ? 'Highest Cost' : 'Most Recent'}
@@ -732,7 +732,7 @@ export function Costs() {
                                                                 ({ev.modelOrChannel})
                                                             </span>
                                                             {ev.costSource !== 'estimated' && (
-                                                                <span className="ml-1 rounded bg-emerald-100 px-1 py-0.2 text-[9px] font-semibold text-emerald-800">
+                                                                <span className="ml-1 rounded bg-emerald-100 px-1 py-0.5 text-[9px] font-semibold text-emerald-800">
                                                                     {ev.costSource === 'reconciled' ? 'billed' : 'exact'}
                                                                 </span>
                                                             )}

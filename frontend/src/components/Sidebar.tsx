@@ -63,9 +63,9 @@ export function Sidebar({ open, onClose }: SidebarProps) {
         <>
             {open && <div className="fixed inset-0 top-14 z-30 bg-primary-950/50 md:hidden print:hidden" onClick={onClose} />}
             <aside id="app-sidebar" onKeyDown={event => { if (event.key === 'Escape') onClose(); }}
-                className={`fixed bottom-0 left-0 top-14 z-40 w-64 overflow-y-auto bg-gradient-to-b from-primary-950 via-primary-800 to-primary-900 transition-transform duration-300 md:visible md:translate-x-0 print:hidden
+                className={`fixed bottom-0 left-0 top-14 z-40 w-64 flex flex-col overflow-y-auto bg-gradient-to-b from-primary-950 via-primary-800 to-primary-900 transition-transform duration-300 md:visible md:translate-x-0 print:hidden
                     ${open ? 'visible translate-x-0' : 'invisible -translate-x-full'}`}>
-                <nav aria-label="Main navigation" className="space-y-6 p-4 pt-5">
+                <nav aria-label="Main navigation" className="flex-1 space-y-6 p-4 pt-5">
                     {groups.map(group => (
                         <div key={group.label}>
                             <p className="mb-2 px-3 text-lg font-bold uppercase tracking-wider text-primary-100">{group.label}</p>
@@ -85,6 +85,34 @@ export function Sidebar({ open, onClose }: SidebarProps) {
                         </div>
                     ))}
                 </nav>
+                <div className="border-t border-white/10 px-4 py-3 text-xs text-primary-200 flex items-center justify-center gap-2">
+                    <a
+                        href="/legal/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs text-primary-200 hover:text-white underline-offset-2 hover:underline"
+                    >
+                        Terms
+                    </a>
+                    <span aria-hidden="true">·</span>
+                    <a
+                        href="/legal/privacy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs text-primary-200 hover:text-white underline-offset-2 hover:underline"
+                    >
+                        Privacy
+                    </a>
+                    <span aria-hidden="true">·</span>
+                    <a
+                        href="/legal/license"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs text-primary-200 hover:text-white underline-offset-2 hover:underline"
+                    >
+                        License
+                    </a>
+                </div>
             </aside>
         </>
     );

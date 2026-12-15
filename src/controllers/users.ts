@@ -26,6 +26,8 @@ export async function getUsersList(c: Context, sql: Sql) {
             nodeName: u.node_name,
             fullName: u.full_name,
             isActive: u.is_active,
+            termsAcceptedAt: u.terms_accepted_at ?? null,
+            termsVersion: u.terms_version ?? null,
             createdAt: u.created_at,
         }));
 
@@ -74,6 +76,8 @@ export async function createNewUser(c: Context, sql: Sql) {
                 nodeId: user.nodeId,
                 fullName: user.fullName,
                 isActive: user.isActive,
+                termsAcceptedAt: user.termsAcceptedAt ?? null,
+                termsVersion: user.termsVersion ?? null,
             },
         });
     } catch (error: any) {
@@ -125,6 +129,8 @@ export async function updateUserInfo(c: Context, sql: Sql) {
                 nodeId: user.node_id,
                 fullName: user.full_name,
                 isActive: user.is_active,
+                termsAcceptedAt: user.terms_accepted_at ?? null,
+                termsVersion: user.terms_version ?? null,
             },
         });
     } catch (error: any) {

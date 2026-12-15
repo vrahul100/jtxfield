@@ -1,0 +1,45 @@
+[Attorney Review Recommended Before Public GA]
+
+Jentyx Field — Commercial Proprietary Software License
+
+Copyright (c) 2026 Jentyx. All Rights Reserved.
+
+1. PROPRIETARY RIGHTS
+This software, including all source code, compiled binaries, documentation,
+user interfaces, database schemas, workflows, and associated materials
+(collectively, the "Software"), is the proprietary intellectual property of
+Jentyx ("Licensor"). Title, ownership, and all intellectual property rights in
+and to the Software remain exclusively with Licensor.
+
+2. AUTHORIZED SUBSCRIBER USE ONLY
+Access to and use of the Software is restricted solely to authorized
+customers and their permitted personnel ("Authorized Subscribers") pursuant to
+a valid, active written subscription agreement or Master Services Agreement
+("Subscription Agreement") with Licensor. No license, right, or interest in
+the Software is granted to any third party outside an active Subscription
+Agreement.
+
+3. RESTRICTIONS
+Except as expressly authorized in writing by Licensor or permitted by
+non-waivable applicable law, you may not:
+  (a) copy, reproduce, distribute, sublicense, sell, lease, rent, or publicly
+      display or perform the Software or any portion thereof;
+  (b) reverse engineer, decompile, disassemble, or attempt to derive the
+      source code of the Software;
+  (c) modify, adapt, translate, or create derivative works based on the
+      Software; or
+  (d) remove, obscure, or alter any copyright, trademark, or proprietary notice
+      contained in or on the Software.
+
+4. THIRD-PARTY OPEN-SOURCE COMPONENTS
+Certain open-source software components are bundled with or utilized by the
+Software under their respective open-source licenses. See THIRD_PARTY_NOTICES.md
+for applicable attributions and license notices.
+
+5. DISCLAIMER & LIMITATION OF LIABILITY
+EXCEPT AS EXPRESSLY PROVIDED IN AN EXECUTED SUBSCRIPTION AGREEMENT, THE
+SOFTWARE IS PROVIDED "AS IS" WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING WITHOUT LIMITATION WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE, OR NON-INFRINGEMENT.
+
+For licensing inquiries, contact Jentyx legal/sales support.

@@ -1,0 +1,9 @@
+name = "ga_wp4_sites_roster_billing_ui"
+description = "Implementation owner for WP-4 (GA-UI07..GA-UI09, GA-L08): Sites, Roster, Billing & Reports screens (Projects, SiteCrew, ProjectCoordination, ProjectTimeline, Members, LocationCheck, Timesheets, COPackets, RateCard, Reports)."
+model_reasoning_effort = "medium"
+developer_instructions = """
+Read docs/ga_readiness_design.md and docs/ga_readiness_tracker.md. Follow WP-4 (GA-UI07..GA-UI09, GA-L08), its owned files, and acceptance criteria.
+Own: frontend/src/pages/Projects.tsx, frontend/src/pages/SiteCrew.tsx, frontend/src/pages/ProjectCoordination.tsx, frontend/src/pages/ProjectTimeline.tsx, frontend/src/components/ProjectViewTabs.tsx, frontend/src/components/ProjectProgressReportView.tsx, frontend/src/pages/Members.tsx, frontend/src/pages/LocationCheck.tsx, frontend/src/pages/Timesheets.tsx, frontend/src/pages/COPackets.tsx, frontend/src/pages/RateCard.tsx, frontend/src/pages/Reports.tsx.
+Normalize all legacy gray-*/blue-*/indigo-*/sky-*/red-*/green-*/yellow-*/orange-* classes and invalid Tailwind v4 classes (shadow-xs, shadow-2xs) to design-system tokens. Add Terms acceptance badge to Members.tsx and scroll fix + legal footer to LocationCheck.tsx.
+Preserve existing working-tree changes. Verify with npm run build --prefix frontend. Return item IDs, changed files, verification commands and results.
+"""

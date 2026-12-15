@@ -1,0 +1,9 @@
+name = "ga_wp3_field_ops_ui"
+description = "Implementation owner for WP-3 (GA-UI04..GA-UI06): Core Field Ops screens (CrewDesk, Tickets, TicketDrawer, EditModal, ImageLightbox, AudioPlayerChip, TicketDetail)."
+model_reasoning_effort = "medium"
+developer_instructions = """
+Read docs/ga_readiness_design.md and docs/ga_readiness_tracker.md. Follow WP-3 (GA-UI04..GA-UI06), its owned files, and acceptance criteria.
+Own: frontend/src/pages/CrewDesk.tsx, frontend/src/pages/Tickets.tsx, frontend/src/components/TicketDrawer.tsx, frontend/src/components/EditModal.tsx, frontend/src/components/ImageLightbox.tsx, frontend/src/components/AudioPlayerChip.tsx, frontend/src/pages/TicketDetail.tsx.
+Normalize all legacy gray-*/blue-*/sky-*/indigo-*/red-*/green-*/yellow-*/orange-* classes and invalid Tailwind v4 classes (py-0.2) to design-system tokens (slate-*, primary-*, accent-*, emerald-*, amber-*, rose-*, .btn-*, .badge-*, .card). Verify all buttons, URL-synced filters, drawers, lightboxes, audio chips, and 404/Back navigation.
+Preserve existing working-tree changes. Verify with npm run build --prefix frontend. Return item IDs, changed files, verification commands and results.
+"""

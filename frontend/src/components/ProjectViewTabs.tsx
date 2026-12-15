@@ -1,10 +1,10 @@
 import { NavLink } from 'react-router-dom';
 
 const tabClass = ({ isActive }: { isActive: boolean }) =>
-    `px-4 py-2 text-sm font-semibold border-b-2 -mb-px transition-colors ${
+    `px-4 py-2 text-sm border-b-2 -mb-px transition-colors ${
         isActive
-            ? 'border-sky-600 text-sky-800'
-            : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
+            ? 'tab-nav-active'
+            : 'tab-nav-inactive'
     }`;
 
 export function ProjectViewTabs({ projectId }: { projectId: string }) {

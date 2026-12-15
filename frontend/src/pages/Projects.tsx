@@ -243,6 +243,7 @@ export function Projects() {
                 body: JSON.stringify(payload),
             });
             resetForm();
+            toast.success(editingId ? 'Site updated' : 'Site created');
             await fetchProjects();
         } catch (error) {
             console.error('Failed to save project:', error);
@@ -350,6 +351,7 @@ export function Projects() {
 
         try {
             await api(`/api/projects/${id}`, { method: 'DELETE' });
+            toast.success('Site deleted');
             await fetchProjects();
         } catch (error) {
             console.error('Failed to delete project:', error);
@@ -368,7 +370,7 @@ export function Projects() {
         return (
             <Layout>
                 <div className="flex items-center justify-center h-64">
-                    <div className="text-gray-600">Loading...</div>
+                    <div className="text-slate-600">Loading...</div>
                 </div>
             </Layout>
         );
@@ -378,13 +380,16 @@ export function Projects() {
         <Layout>
             <div className="relative">
                 <div className="sticky top-0 z-10 bg-primary-50 pt-2 pb-3 mb-4">
-                    <div className="flex justify-between items-center">
-                        <h1 className="text-3xl font-bold text-gray-900">Sites</h1>
+                    <div className="flex justify-between items-center gap-3 flex-wrap">
+                        <div>
+                            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">Sites</h1>
+                            <p className="text-xs text-slate-500 mt-0.5">Manage job sites, geofences, and assigned foremen.</p>
+                        </div>
                         <div className="flex gap-2">
                             <button
                                 onClick={() => fetchProjects()}
                                 disabled={refreshing}
-                                className="btn-primary btn-sm"
+                                className="btn-secondary btn-sm"
                                 style={refreshing ? { cursor: 'wait' } : {}}
                             >
                                 {refreshing && (
@@ -449,7 +454,7 @@ export function Projects() {
                         </h2>
                         <form onSubmit={handleSubmit} className="space-y-4">
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">
+                                <label className="block text-sm font-medium text-slate-700 mb-1">
                                     Site Name
                                 </label>
                                 <input
@@ -461,7 +466,7 @@ export function Projects() {
                                 />
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">
+                                <label className="block text-sm font-medium text-slate-700 mb-1">
                                     Description
                                 </label>
                                 <textarea
@@ -472,7 +477,7 @@ export function Projects() {
                                 />
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">
+                                <label className="block text-sm font-medium text-slate-700 mb-1">
                                     Aliases (comma-separated)
                                 </label>
                                 <input
@@ -482,14 +487,14 @@ export function Projects() {
                                     className="input-field"
                                     placeholder="mall site, downtown mall, city center"
                                 />
-                                <p className="text-xs text-gray-500 mt-1">
+                                <p className="text-xs text-slate-500 mt-1">
                                     Alternative names workers might use to refer to this site
                                 </p>
                             </div>
                             <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
                                 <div className="flex items-center justify-between flex-wrap gap-2">
                                     <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
-                                        <MapPin className="w-4 h-4 text-sky-600" />
+                                        <MapPin className="w-4 h-4 text-primary-600" />
                                         <span>Site Geofence (Optional GPS Site Check)</span>
                                     </div>
                                     <div className="flex items-center gap-2 flex-wrap">
@@ -512,7 +517,7 @@ export function Projects() {
                                     </div>
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-medium text-gray-700 mb-1">
+                                    <label className="block text-xs font-medium text-slate-700 mb-1">
                                         Site Address
                                     </label>
                                     <input
@@ -525,7 +530,7 @@ export function Projects() {
                                 </div>
                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                     <div>
-                                        <label className="block text-xs font-medium text-gray-700 mb-1">
+                                        <label className="block text-xs font-medium text-slate-700 mb-1">
                                             Latitude
                                         </label>
                                         <input
@@ -546,7 +551,7 @@ export function Projects() {
                                         />
                                     </div>
                                     <div>
-                                        <label className="block text-xs font-medium text-gray-700 mb-1">
+                                        <label className="block text-xs font-medium text-slate-700 mb-1">
                                             Longitude
                                         </label>
                                         <input
@@ -559,7 +564,7 @@ export function Projects() {
                                         />
                                     </div>
                                     <div>
-                                        <label className="block text-xs font-medium text-gray-700 mb-1">
+                                        <label className="block text-xs font-medium text-slate-700 mb-1">
                                             Geofence Radius (m)
                                         </label>
                                         <input
@@ -573,7 +578,7 @@ export function Projects() {
                                         />
                                     </div>
                                 </div>
-                                <p className="text-xs text-gray-500">
+                                <p className="text-xs text-slate-500">
                                     Set coordinates to enable optional one-tap GPS site confirmation on job transitions (default 250m radius).
                                 </p>
                             </div>
@@ -583,15 +588,15 @@ export function Projects() {
                                     id="isActive"
                                     checked={formData.isActive}
                                     onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
-                                    className="h-4 w-4 text-primary-600 focus:ring-primary-500 border-gray-300 rounded"
+                                    className="h-4 w-4 text-primary-600 focus:ring-primary-500 border-slate-300 rounded"
                                 />
-                                <label htmlFor="isActive" className="ml-2 block text-sm text-gray-900">
+                                <label htmlFor="isActive" className="ml-2 block text-sm text-slate-900">
                                     Active Site
                                 </label>
                             </div>
                             {user?.role === 'SU' && nodes.length > 0 && (
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                                    <label className="block text-sm font-medium text-slate-700 mb-1">
                                         Node
                                     </label>
                                     <select
@@ -633,28 +638,25 @@ export function Projects() {
                             <div className="flex flex-col gap-4 lg:flex-row lg:justify-between lg:items-start">
                                 <div className="flex-1">
                                     <div className="flex items-center gap-3 mb-2">
-                                        <h3 className="text-xl font-semibold text-gray-900">
-                                            <Link to={`/projects/${project.id}/coordination`} className="text-sky-800 hover:underline">{project.name}</Link>
+                                        <h3 className="text-xl font-semibold text-slate-900">
+                                            <Link to={`/projects/${project.id}/coordination`} className="text-primary-700 hover:text-primary-800 hover:underline">{project.name}</Link>
                                         </h3>
                                         <span
-                                            className={`px-2 py-1 text-xs font-semibold rounded-full ${getIsActive(project)
-                                                ? 'bg-green-100 text-green-800'
-                                                : 'bg-gray-100 text-gray-800'
-                                                }`}
+                                            className={getIsActive(project) ? 'badge-emerald' : 'badge-neutral'}
                                         >
                                             {getIsActive(project) ? 'Active' : 'Inactive'}
                                         </span>
                                     </div>
                                     {project.description && (
-                                        <p className="text-gray-600 mb-3">{project.description}</p>
+                                        <p className="text-slate-600 mb-3">{project.description}</p>
                                     )}
                                     {parseAliases(project.aliases).length > 0 && (
                                         <div className="flex flex-wrap gap-2 mb-2">
-                                            <span className="text-sm text-gray-500">Aliases:</span>
+                                            <span className="text-sm text-slate-500">Aliases:</span>
                                             {parseAliases(project.aliases).map((alias, idx) => (
                                                 <span
                                                     key={idx}
-                                                    className="badge-indigo"
+                                                    className="badge-primary"
                                                 >
                                                     {alias}
                                                 </span>
@@ -662,7 +664,7 @@ export function Projects() {
                                         </div>
                                     )}
                                     {user?.role === 'SU' && (project.node_name || project.nodeName) && (
-                                        <p className="text-sm text-gray-500 mb-2">Node: {project.node_name || project.nodeName}</p>
+                                        <p className="text-sm text-slate-500 mb-2">Node: {project.node_name || project.nodeName}</p>
                                     )}
                                     {project.latitude !== null && project.latitude !== undefined && project.longitude !== null && project.longitude !== undefined ? (
                                         <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold mb-2">
@@ -673,11 +675,12 @@ export function Projects() {
                                             </span>
                                         </p>
                                     ) : project.radius !== null && project.radius !== undefined ? (
-                                        <p className="text-sm text-gray-500 mb-2">📍 Radius: {project.radius}m (set coordinates to activate GPS site check)</p>
+                                        <p className="text-sm text-slate-500 mb-2">📍 Radius: {project.radius}m (set coordinates to activate GPS site check)</p>
                                     ) : null}
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2">
                                     <Link to={`/projects/${project.id}/coordination`} className="btn-secondary btn-sm">Plan &amp; updates</Link>
+                                    <Link to={`/projects/${project.id}/timeline`} className="btn-secondary btn-sm">Timeline</Link>
                                     <Link
                                         to={`/reports?tab=project-report&projectId=${project.id}`}
                                         className="btn-soft-primary"
@@ -688,14 +691,14 @@ export function Projects() {
                                     </Link>
                                     <button
                                         onClick={() => handleEdit(project)}
-                                        className="p-1.5 text-slate-500 hover:text-sky-600 hover:bg-slate-100 rounded-lg transition-colors"
+                                        className="p-1.5 text-slate-500 hover:text-primary-600 hover:bg-slate-100 rounded-lg transition-colors"
                                         title="Edit Site"
                                     >
                                         <PencilIcon className="w-4 h-4" />
                                     </button>
                                     <button
                                         onClick={() => handleDelete(project.id)}
-                                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
                                         title="Delete Site"
                                     >
                                         <TrashIcon className="w-4 h-4" />
@@ -706,7 +709,7 @@ export function Projects() {
                         </div>
                     ))}
                     {projects.length === 0 && (
-                        <div className="card p-8 text-center text-gray-500">
+                        <div className="card p-8 text-center text-slate-500">
                             No sites found. Click "Add Site" to create one.
                         </div>
                     )}
@@ -715,24 +718,24 @@ export function Projects() {
                 {/* Pagination */}
                 {totalPages > 1 && (
                     <div className="flex justify-between items-center mt-6">
-                        <span className="text-sm text-gray-600">
+                        <span className="text-sm text-slate-600">
                             Showing {projects.length} of {total} sites
                         </span>
-                        <div className="flex gap-2">
+                        <div className="flex items-center gap-2">
                             <button
                                 onClick={() => setPage(p => Math.max(1, p - 1))}
                                 disabled={page === 1}
-                                className="px-3 py-1 border rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="btn-secondary btn-sm"
                             >
                                 Previous
                             </button>
-                            <span className="px-3 py-1 text-sm">
+                            <span className="px-3 py-1 text-sm text-slate-700">
                                 Page {page} of {totalPages}
                             </span>
                             <button
                                 onClick={() => setPage(p => Math.min(totalPages, p + 1))}
                                 disabled={page === totalPages}
-                                className="px-3 py-1 border rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="btn-secondary btn-sm"
                             >
                                 Next
                             </button>

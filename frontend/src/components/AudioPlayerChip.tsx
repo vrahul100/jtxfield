@@ -15,6 +15,11 @@ export function AudioPlayerChip({ src, label, className = '' }: AudioPlayerChipP
     const audioRef = useRef<HTMLAudioElement | null>(null);
 
     useEffect(() => {
+        setHasError(false);
+        setIsPlaying(false);
+        setCurrentTime(0);
+        setDuration(0);
+
         const audio = new Audio(src);
         audioRef.current = audio;
 
@@ -84,8 +89,8 @@ export function AudioPlayerChip({ src, label, className = '' }: AudioPlayerChipP
     return (
         <div 
             onClick={togglePlay}
-            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-sky-50/90 hover:bg-sky-100/90 border border-sky-200/80 transition-all cursor-pointer select-none text-slate-800 shadow-2xs ${className}`}
-            title={label || 'Voice Note'}
+            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary-50/90 hover:bg-primary-100/90 border border-primary-200/80 transition-all cursor-pointer select-none text-slate-800 shadow-sm ${className}`}
+            title={hasError ? 'Audio unavailable' : (label || 'Voice Note')}
         >
             <button
                 type="button"
@@ -95,10 +100,10 @@ export function AudioPlayerChip({ src, label, className = '' }: AudioPlayerChipP
                     hasError 
                         ? 'bg-rose-100 text-rose-600' 
                         : isPlaying 
-                        ? 'bg-sky-500 text-white shadow-xs' 
-                        : 'bg-sky-500 text-white hover:bg-sky-600'
+                        ? 'bg-primary-600 text-white shadow-sm' 
+                        : 'bg-primary-600 text-white hover:bg-primary-700'
                 }`}
-                aria-label={isPlaying ? 'Pause voice message' : 'Play voice message'}
+                aria-label={hasError ? 'Audio unavailable' : (isPlaying ? 'Pause voice message' : 'Play voice message')}
             >
                 {hasError ? (
                     <AlertCircle className="w-3.5 h-3.5" />
@@ -119,8 +124,8 @@ export function AudioPlayerChip({ src, label, className = '' }: AudioPlayerChipP
                             key={i}
                             className={`w-1 rounded-full transition-all duration-150 ${
                                 isPlayed 
-                                    ? 'bg-sky-500' 
-                                    : 'bg-sky-200'
+                                    ? 'bg-primary-600' 
+                                    : 'bg-primary-200'
                             } ${isPlaying ? 'animate-pulse' : ''}`}
                             style={{ 
                                 height: `${Math.max(20, height)}%`,
@@ -132,8 +137,8 @@ export function AudioPlayerChip({ src, label, className = '' }: AudioPlayerChipP
             </div>
 
             {/* Time progress */}
-            <span className="text-[11px] font-mono font-medium text-slate-600 min-w-[28px]">
-                {isPlaying ? formatTime(currentTime) : (duration > 0 ? formatTime(duration) : '0:14')}
+            <span className={`text-[11px] font-mono font-medium min-w-[28px] ${hasError ? 'text-rose-600' : 'text-slate-600'}`}>
+                {hasError ? 'Error' : isPlaying ? formatTime(currentTime) : formatTime(duration)}
             </span>
         </div>
     );

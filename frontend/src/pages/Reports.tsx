@@ -160,7 +160,7 @@ export function Reports() {
                             <select
                                 value={dateRange}
                                 onChange={(e) => setDateRange(e.target.value)}
-                                className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-sky-400 cursor-pointer shadow-2xs"
+                                className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-primary-500 cursor-pointer shadow-sm"
                             >
                                 <option value="week">Last 7 Days</option>
                                 <option value="month">Last 30 Days</option>
@@ -169,7 +169,7 @@ export function Reports() {
                             <button
                                 onClick={() => setRefreshTrigger(prev => prev + 1)}
                                 disabled={refreshing}
-                                className="btn-primary btn-sm shadow-2xs"
+                                className="btn-primary btn-sm shadow-sm"
                             >
                                 <RotateCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                                 <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
@@ -230,21 +230,21 @@ export function Reports() {
                     <div className="space-y-6">
                         {/* Summary Cards */}
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                            <div className="card p-5 bg-white border border-slate-200 rounded-xl shadow-xs">
+                            <div className="card p-5 bg-white border border-slate-200 rounded-xl shadow-sm">
                                 <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Total Rollup Hours</div>
-                                <div className="text-2xl sm:text-3xl font-black text-sky-600">
+                                <div className="text-2xl sm:text-3xl font-black text-primary-600">
                                     {data?.summary.totalHours?.toFixed(1) || '0'} <span className="text-xs font-normal text-slate-400">hrs</span>
                                 </div>
                             </div>
-                            <div className="card p-5 bg-white border border-slate-200 rounded-xl shadow-xs">
+                            <div className="card p-5 bg-white border border-slate-200 rounded-xl shadow-sm">
                                 <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Active Projects</div>
                                 <div className="text-2xl sm:text-3xl font-black text-emerald-600">
                                     {data?.summary.activeProjects || 0}
                                 </div>
                             </div>
-                            <div className="card p-5 bg-white border border-slate-200 rounded-xl shadow-xs">
+                            <div className="card p-5 bg-white border border-slate-200 rounded-xl shadow-sm">
                                 <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Active Crew Members</div>
-                                <div className="text-2xl sm:text-3xl font-black text-blue-600">
+                                <div className="text-2xl sm:text-3xl font-black text-primary-600">
                                     {data?.summary.activeMembers || 0}
                                 </div>
                             </div>
@@ -252,7 +252,7 @@ export function Reports() {
 
                         {/* Honest Site Check Coverage Breakdown */}
                         {data?.summary.siteChecks && (
-                            <div className="card p-4 bg-white border border-slate-200 rounded-xl shadow-xs">
+                            <div className="card p-4 bg-white border border-slate-200 rounded-xl shadow-sm">
                                 <div className="flex items-center justify-between mb-3">
                                     <span className="text-xs font-black uppercase tracking-wider text-slate-700">
                                         📍 Site Check Coverage (Device-Reported)
@@ -266,13 +266,13 @@ export function Reports() {
                                         <div className="text-[11px] font-bold text-emerald-800 uppercase">Direct GPS</div>
                                         <div className="text-xl font-black text-emerald-950">{data.summary.siteChecks.directConfirmed}</div>
                                     </div>
-                                    <div className="p-3 rounded-lg bg-sky-50 border border-sky-200">
-                                        <div className="text-[11px] font-bold text-sky-800 uppercase">Prior Job Check</div>
-                                        <div className="text-xl font-black text-sky-950">{data.summary.siteChecks.carriedForward}</div>
+                                    <div className="p-3 rounded-lg bg-primary-50 border border-primary-200">
+                                        <div className="text-[11px] font-bold text-primary-800 uppercase">Prior Job Check</div>
+                                        <div className="text-xl font-black text-primary-950">{data.summary.siteChecks.carriedForward}</div>
                                     </div>
-                                    <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200">
-                                        <div className="text-[11px] font-bold text-indigo-800 uppercase">Manual Verified</div>
-                                        <div className="text-xl font-black text-indigo-950">{data.summary.siteChecks.manualVerified ?? 0}</div>
+                                    <div className="p-3 rounded-lg bg-accent-50 border border-accent-200">
+                                        <div className="text-[11px] font-bold text-accent-800 uppercase">Manual Verified</div>
+                                        <div className="text-xl font-black text-accent-950">{data.summary.siteChecks.manualVerified ?? 0}</div>
                                     </div>
                                     <div className="p-3 rounded-lg bg-amber-50 border border-amber-200">
                                         <div className="text-[11px] font-bold text-amber-800 uppercase">Off-Site</div>
@@ -287,14 +287,14 @@ export function Reports() {
                         )}
 
                         {/* Projects Table */}
-                        <div className="card bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+                        <div className="card bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
                             <div className="p-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
                                 <span className="text-xs font-black uppercase tracking-wider text-slate-700">Project Hours & Worker Distribution</span>
                                 <span className="text-xs text-slate-500 font-medium">{data?.byProject.length || 0} projects listed</span>
                             </div>
                             <div className="overflow-x-auto">
                                 <table className="table-auto w-full text-left">
-                                    <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase tracking-wider">
+                                    <thead className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase tracking-wider">
                                         <tr>
                                             <th className="px-6 py-3.5">Project</th>
                                             <th className="px-6 py-3.5">Total Hours</th>
@@ -349,21 +349,21 @@ export function Reports() {
                     <div className="space-y-6">
                         {/* Summary Cards */}
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                            <div className="card p-5 bg-white border border-slate-200 rounded-xl shadow-xs">
+                            <div className="card p-5 bg-white border border-slate-200 rounded-xl shadow-sm">
                                 <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Total Rollup Hours</div>
-                                <div className="text-2xl sm:text-3xl font-black text-sky-600">
+                                <div className="text-2xl sm:text-3xl font-black text-primary-600">
                                     {data?.summary.totalHours?.toFixed(1) || '0'} <span className="text-xs font-normal text-slate-400">hrs</span>
                                 </div>
                             </div>
-                            <div className="card p-5 bg-white border border-slate-200 rounded-xl shadow-xs">
+                            <div className="card p-5 bg-white border border-slate-200 rounded-xl shadow-sm">
                                 <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Active Projects</div>
                                 <div className="text-2xl sm:text-3xl font-black text-emerald-600">
                                     {data?.summary.activeProjects || 0}
                                 </div>
                             </div>
-                            <div className="card p-5 bg-white border border-slate-200 rounded-xl shadow-xs">
+                            <div className="card p-5 bg-white border border-slate-200 rounded-xl shadow-sm">
                                 <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Active Crew Members</div>
-                                <div className="text-2xl sm:text-3xl font-black text-blue-600">
+                                <div className="text-2xl sm:text-3xl font-black text-primary-600">
                                     {data?.summary.activeMembers || 0}
                                 </div>
                             </div>
@@ -371,7 +371,7 @@ export function Reports() {
 
                         {/* Honest Site Check Coverage Breakdown */}
                         {data?.summary.siteChecks && (
-                            <div className="card p-4 bg-white border border-slate-200 rounded-xl shadow-xs">
+                            <div className="card p-4 bg-white border border-slate-200 rounded-xl shadow-sm">
                                 <div className="flex items-center justify-between mb-3">
                                     <span className="text-xs font-black uppercase tracking-wider text-slate-700">
                                         📍 Site Check Coverage (Device-Reported)
@@ -385,13 +385,13 @@ export function Reports() {
                                         <div className="text-[11px] font-bold text-emerald-800 uppercase">Direct GPS</div>
                                         <div className="text-xl font-black text-emerald-950">{data.summary.siteChecks.directConfirmed}</div>
                                     </div>
-                                    <div className="p-3 rounded-lg bg-sky-50 border border-sky-200">
-                                        <div className="text-[11px] font-bold text-sky-800 uppercase">Prior Job Check</div>
-                                        <div className="text-xl font-black text-sky-950">{data.summary.siteChecks.carriedForward}</div>
+                                    <div className="p-3 rounded-lg bg-primary-50 border border-primary-200">
+                                        <div className="text-[11px] font-bold text-primary-800 uppercase">Prior Job Check</div>
+                                        <div className="text-xl font-black text-primary-950">{data.summary.siteChecks.carriedForward}</div>
                                     </div>
-                                    <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200">
-                                        <div className="text-[11px] font-bold text-indigo-800 uppercase">Manual Verified</div>
-                                        <div className="text-xl font-black text-indigo-950">{data.summary.siteChecks.manualVerified ?? 0}</div>
+                                    <div className="p-3 rounded-lg bg-accent-50 border border-accent-200">
+                                        <div className="text-[11px] font-bold text-accent-800 uppercase">Manual Verified</div>
+                                        <div className="text-xl font-black text-accent-950">{data.summary.siteChecks.manualVerified ?? 0}</div>
                                     </div>
                                     <div className="p-3 rounded-lg bg-amber-50 border border-amber-200">
                                         <div className="text-[11px] font-bold text-amber-800 uppercase">Off-Site</div>
@@ -406,14 +406,14 @@ export function Reports() {
                         )}
 
                         {/* Member Table */}
-                        <div className="card bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+                        <div className="card bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
                             <div className="p-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
                                 <span className="text-xs font-black uppercase tracking-wider text-slate-700">Member Work Allocation</span>
                                 <span className="text-xs text-slate-500 font-medium">{data?.byMember.length || 0} crew members listed</span>
                             </div>
                             <div className="overflow-x-auto">
                                 <table className="table-auto w-full text-left">
-                                    <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase tracking-wider">
+                                    <thead className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase tracking-wider">
                                         <tr>
                                             <th className="px-6 py-3.5">Member</th>
                                             <th className="px-6 py-3.5">Total Hours</th>

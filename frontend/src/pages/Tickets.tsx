@@ -55,9 +55,9 @@ export function Tickets() {
     const nodeId = searchParams.get('nodeId');
     const projectFilter = searchParams.get('project') || 'all';
     const changeFilter = searchParams.get('change') || 'all';
-    const locationFilter = searchParams.get('location') || 'all';
+    const locationFilter = searchParams.get('location') || searchParams.get('locationStatus') || 'all';
     const sortCombined = searchParams.get('sort') || 'created_at:desc';
-    const urlSearch = searchParams.get('q') || '';
+    const urlSearch = searchParams.get('q') || searchParams.get('search') || '';
     const pageRaw = Number(searchParams.get('page'));
     const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
 
@@ -75,6 +75,8 @@ export function Tickets() {
     const [selectionMode, setSelectionMode] = useState(false);
     const [selectedTickets, setSelectedTickets] = useState<number[]>([]);
     const [creatingPacket, setCreatingPacket] = useState(false);
+    const [showPacketModal, setShowPacketModal] = useState(false);
+    const [packetTitle, setPacketTitle] = useState('');
     const [selectedBucketId, setSelectedBucketId] = useState<number | null>(null);
     const listAbortRef = useRef<AbortController | null>(null);
 
@@ -88,6 +90,7 @@ export function Tickets() {
             if (next === urlSearch) return;
             setSearchParams(prev => {
                 const params = new URLSearchParams(prev);
+                params.delete('search');
                 if (next) params.set('q', next);
                 else params.delete('q');
                 params.delete('page');
@@ -100,6 +103,7 @@ export function Tickets() {
     const updateListParam = (key: string, value: string, defaultValue: string) => {
         setSearchParams(prev => {
             const params = new URLSearchParams(prev);
+            if (key === 'location') params.delete('locationStatus');
             if (!value || value === defaultValue) params.delete(key);
             else params.set(key, value);
             params.delete('page');
@@ -222,7 +226,8 @@ export function Tickets() {
         if (!ok) return;
         try {
             await api(`/api/worklog/${id}/approve`, { method: 'POST' });
-            fetchBuckets();
+            await fetchBuckets();
+            toast.success(`Ticket #${id} approved and submitted.`);
         } catch (error) {
             console.error('Error submitting ticket:', error);
             toast.error(error instanceof Error && error.message ? error.message : 'Failed to submit ticket');
@@ -239,7 +244,8 @@ export function Tickets() {
         if (!ok) return;
         try {
             await api(`/api/worklog/${id}/reject`, { method: 'POST' });
-            fetchBuckets();
+            await fetchBuckets();
+            toast.success(`Ticket #${id} rejected.`);
         } catch (error) {
             console.error('Error rejecting ticket:', error);
             toast.error(error instanceof Error && error.message ? error.message : 'Failed to reject ticket');
@@ -258,8 +264,10 @@ export function Tickets() {
             setBuckets(prev => prev.map(b =>
                 b.id === id ? { ...b, potential_change: !currentValue } : b
             ));
+            toast.success(!currentValue ? `Ticket #${id} flagged as potential CO.` : `CO flag removed from ticket #${id}.`);
         } catch (error) {
             console.error('Error toggling potential change:', error);
+            toast.error(error instanceof Error && error.message ? error.message : 'Failed to update CO flag');
         }
     };
 
@@ -275,6 +283,7 @@ export function Tickets() {
             ));
         } catch (error) {
             console.error('Error updating hours:', error);
+            toast.error(error instanceof Error && error.message ? error.message : 'Failed to update hours');
         }
     };
 
@@ -357,14 +366,17 @@ export function Tickets() {
         ];
     };
 
-    const handleCreatePacket = async () => {
+    const openCreatePacketModal = () => {
         if (!selectedTickets.length) return;
+        setPacketTitle(`CO Packet - ${new Date().toLocaleDateString()}`);
+        setShowPacketModal(true);
+    };
+
+    const handleCreatePacket = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const title = packetTitle.trim();
+        if (!selectedTickets.length || !title) return;
         setCreatingPacket(true);
-        const title = prompt('Enter a title for the CO Packet:', `CO Packet - ${new Date().toLocaleDateString()}`);
-        if (!title) {
-            setCreatingPacket(false);
-            return;
-        }
 
         try {
             const data = await api<PacketResponse>('/api/copackets', {
@@ -381,6 +393,8 @@ export function Tickets() {
                 console.error('PDF gen failed');
             }
             toast.success('Packet created successfully.');
+            setShowPacketModal(false);
+            setPacketTitle('');
             setSelectionMode(false);
             setSelectedTickets([]);
             fetchBuckets();
@@ -405,9 +419,9 @@ export function Tickets() {
             case 'draft_project':
                 return 'bg-accent-100 text-accent-950 font-bold border-accent-300';
             case 'rejected':
-                return 'bg-rose-600 text-white font-bold border-rose-700 shadow-2xs';
+                return 'bg-rose-600 text-white font-bold border-rose-700 shadow-sm';
             default:
-                return 'bg-slate-700 text-white font-bold border-slate-800 shadow-2xs';
+                return 'bg-slate-700 text-white font-bold border-slate-800 shadow-sm';
         }
     };
 
@@ -429,8 +443,8 @@ export function Tickets() {
         return (
             <Layout>
                 <div className="flex items-center justify-center h-64">
-                    <div className="text-gray-600 font-medium flex items-center gap-2">
-                        <RotateCw className="w-5 h-5 animate-spin text-sky-600" />
+                    <div role="status" className="text-slate-600 font-medium flex items-center gap-2">
+                        <RotateCw className="w-5 h-5 animate-spin text-primary-600" />
                         Loading work entries...
                     </div>
                 </div>
@@ -454,15 +468,17 @@ export function Tickets() {
                             {selectionMode ? (
                                 <>
                                     <button 
+                                        type="button"
                                         className="btn-secondary btn-sm" 
                                         onClick={() => { setSelectionMode(false); setSelectedTickets([]); }}
                                     >
                                         Cancel
                                     </button>
                                     <button 
+                                        type="button"
                                         className="btn-primary btn-sm" 
                                         disabled={selectedTickets.length === 0 || creatingPacket} 
-                                        onClick={handleCreatePacket}
+                                        onClick={openCreatePacketModal}
                                     >
                                         <CheckSquare className="w-3.5 h-3.5" />
                                         {creatingPacket ? 'Creating...' : `Create CO Packet (${selectedTickets.length})`}
@@ -470,6 +486,7 @@ export function Tickets() {
                                 </>
                             ) : (
                                 <button 
+                                    type="button"
                                     className="btn-secondary btn-sm" 
                                     onClick={() => setSelectionMode(true)}
                                 >
@@ -479,6 +496,7 @@ export function Tickets() {
                             )}
 
                             <button
+                                type="button"
                                 onClick={fetchBuckets}
                                 disabled={refreshing}
                                 className="btn-primary btn-sm"
@@ -581,27 +599,27 @@ export function Tickets() {
                     </div>
                 </div>
 
-                {loadError && <p role="alert" className="mb-2 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-900">{loadError}</p>}
+                {loadError && <p role="alert" className="mb-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900">{loadError}</p>}
                 <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2.5 items-stretch overflow-hidden">
                     
                     {/* Left Pane: Compact Table */}
                     <div className="flex-1 min-h-0 flex flex-col card overflow-hidden border-primary-200">
                         <div className="flex-1 min-h-0 overflow-auto">
                             <table className="w-full text-left border-collapse min-w-[620px]">
-                                <thead className="bg-primary-100 border-b border-primary-200 sticky top-0 z-10">
+                                <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10">
                                     <tr>
-                                        {selectionMode && <th className="p-3 w-9 text-center"></th>}
-                                        <th className="p-3 text-xs font-bold text-slate-600 uppercase tracking-wider w-20">ID</th>
-                                        <th className="p-3 text-xs font-bold text-slate-600 uppercase tracking-wider w-32">Worker</th>
-                                        <th className="p-3 text-xs font-bold text-slate-600 uppercase tracking-wider w-28">Date</th>
-                                        <th className="p-3 text-xs font-bold text-slate-600 uppercase tracking-wider w-40">Project</th>
-                                        <th className="p-3 text-xs font-bold text-slate-600 uppercase tracking-wider">Summary / Raw Task</th>
-                                        <th className="p-3 text-xs font-bold text-slate-600 uppercase tracking-wider w-20 text-center">Hours</th>
-                                        <th className="p-3 text-xs font-bold text-slate-600 uppercase tracking-wider w-14 text-center">Flag</th>
-                                        <th className="p-3 text-xs font-bold text-slate-600 uppercase tracking-wider w-28 text-center">Status</th>
+                                        {selectionMode && <th className="px-3 py-3 w-9 text-center"></th>}
+                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500 w-20">ID</th>
+                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500 w-32">Worker</th>
+                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500 w-28">Date</th>
+                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500 w-40">Project</th>
+                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Summary / Raw Task</th>
+                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500 w-20 text-center">Hours</th>
+                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500 w-14 text-center">Flag</th>
+                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500 w-28 text-center">Status</th>
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y divide-primary-100 bg-white">
+                                <tbody className="divide-y divide-slate-200 bg-white">
                                     {buckets.map((bucket) => {
                                         const isSelected = selectedBucketId === bucket.id;
                                         const dateStr = formatDate(bucket.created_at);
@@ -611,7 +629,7 @@ export function Tickets() {
                                                 key={bucket.id}
                                                 onClick={() => setSelectedBucketId(bucket.id)}
                                                 className={`cursor-pointer transition-colors ${
-                                                    isSelected ? 'bg-accent-500 hover:bg-accent-400' : 'odd:bg-primary-50/40 hover:bg-primary-50'
+                                                    isSelected ? 'bg-accent-100/90 hover:bg-accent-100' : 'hover:bg-slate-50/80'
                                                 }`}
                                             >
                                                 {selectionMode && (
@@ -624,7 +642,7 @@ export function Tickets() {
                                                                     ? prev.filter(id => id !== bucket.id) 
                                                                     : [...prev, bucket.id]
                                                             )}
-                                                            className="w-4 h-4 text-sky-600 rounded border-gray-300 focus:ring-sky-500 cursor-pointer"
+                                                            className="w-4 h-4 text-primary-600 rounded border-slate-300 focus:ring-primary-500 cursor-pointer"
                                                         />
                                                     </td>
                                                 )}
@@ -650,30 +668,30 @@ export function Tickets() {
                                                 <td className="p-3 text-slate-800 text-sm font-semibold max-w-[175px]">
                                                     <div className="truncate">{bucket.project_name || 'No Project'}</div>
                                                     {bucket.location_status === 'confirmed' && bucket.location_source === 'direct' && (
-                                                        <span className="inline-block mt-0.5 px-1.5 py-0.2 text-[10px] font-bold rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                                        <span className="inline-block mt-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
                                                             📍 Site confirmed
                                                         </span>
                                                     )}
                                                     {bucket.location_status === 'confirmed' && bucket.location_source === 'inherited' && (
-                                                        <span className="inline-block mt-0.5 px-1.5 py-0.2 text-[10px] font-bold rounded bg-sky-50 text-sky-800 border border-sky-200">
+                                                        <span className="inline-block mt-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded bg-primary-50 text-primary-800 border border-primary-200">
                                                             📍 Prior check
                                                         </span>
                                                     )}
                                                     {bucket.location_status === 'confirmed' && bucket.location_source === 'manual_override' && (
                                                         <span
-                                                            className="inline-block mt-0.5 px-1.5 py-0.2 text-[10px] font-bold rounded bg-indigo-50 text-indigo-800 border border-indigo-200"
+                                                            className="inline-block mt-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded bg-primary-100 text-primary-900 border border-primary-300"
                                                             title={bucket.location_override_note || 'Manually verified by manager'}
                                                         >
                                                             ✓ Manager verified
                                                         </span>
                                                     )}
                                                     {bucket.location_status === 'off_site' && (
-                                                        <span className="inline-block mt-0.5 px-1.5 py-0.2 text-[10px] font-bold rounded bg-amber-50 text-amber-900 border border-amber-200">
+                                                        <span className="inline-block mt-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-50 text-amber-900 border border-amber-200">
                                                             📍 Off-site
                                                         </span>
                                                     )}
                                                     {(!bucket.location_status || bucket.location_status === 'not_confirmed') && (
-                                                        <span className="inline-block mt-0.5 px-1.5 py-0.2 text-[10px] font-semibold rounded bg-slate-100 text-slate-600 border border-slate-200">
+                                                        <span className="inline-block mt-0.5 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-slate-100 text-slate-600 border border-slate-200">
                                                             📍 Not confirmed
                                                         </span>
                                                     )}
@@ -715,7 +733,7 @@ export function Tickets() {
                                                     </div>
                                                 </td>
                                                 <td className="p-3 text-center whitespace-nowrap">
-                                                    <span className={`px-2.5 py-1 rounded-md text-xs font-bold uppercase tracking-wide border shadow-2xs ${getStatusColors(bucket.status)}`}>
+                                                    <span className={`px-2.5 py-1 rounded-md text-xs font-bold uppercase tracking-wide border shadow-sm ${getStatusColors(bucket.status)}`}>
                                                         {bucket.status.replace(/_/g, ' ')}
                                                     </span>
                                                 </td>
@@ -741,9 +759,10 @@ export function Tickets() {
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                     <button
+                                        type="button"
                                         onClick={() => setPageParam(Math.max(1, page - 1))}
                                         disabled={page === 1}
-                                        className="btn-secondary btn-xs"
+                                        className="btn-secondary btn-sm"
                                     >
                                         <SquareChevronLeft className="w-3.5 h-3.5" />
                                         Prev
@@ -752,9 +771,10 @@ export function Tickets() {
                                         {page} / {totalPages}
                                     </span>
                                     <button
+                                        type="button"
                                         onClick={() => setPageParam(Math.min(totalPages, page + 1))}
                                         disabled={page === totalPages}
-                                        className="btn-secondary btn-xs"
+                                        className="btn-secondary btn-sm"
                                     >
                                         Next
                                         <SquareChevronRight className="w-3.5 h-3.5" />
@@ -789,6 +809,45 @@ export function Tickets() {
                 onSave={handleSave}
                 onClose={() => setEditingBucket(null)}
             />
+
+            {showPacketModal && (
+                <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="packet-modal-title">
+                    <form onSubmit={handleCreatePacket} className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4">
+                        <h2 id="packet-modal-title" className="text-lg font-semibold text-primary-950">Create CO Packet</h2>
+                        <div>
+                            <label htmlFor="co-packet-title" className="block text-sm font-medium text-slate-700 mb-1">
+                                Packet title ({selectedTickets.length} {selectedTickets.length === 1 ? 'ticket' : 'tickets'} selected)
+                            </label>
+                            <input
+                                id="co-packet-title"
+                                type="text"
+                                className="input-field"
+                                value={packetTitle}
+                                onChange={(e) => setPacketTitle(e.target.value)}
+                                required
+                                autoFocus
+                            />
+                        </div>
+                        <div className="flex justify-end gap-2 pt-2">
+                            <button
+                                type="button"
+                                className="btn-secondary btn-sm"
+                                disabled={creatingPacket}
+                                onClick={() => setShowPacketModal(false)}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                className="btn-primary btn-sm"
+                                disabled={creatingPacket || !packetTitle.trim()}
+                            >
+                                {creatingPacket ? 'Creating...' : 'Create Packet'}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
         </Layout>
     );
 }

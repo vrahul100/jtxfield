@@ -169,12 +169,12 @@ export function Timesheets() {
     const renderDailyBreakdown = (rowId: string, tickets: any[] | undefined) => {
         if (loadingDetails[rowId]) {
             return (
-                <p className="text-gray-500 flex items-center gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin" /> Loading tickets…
+                <p className="text-slate-500 flex items-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-primary-600" /> Loading tickets…
                 </p>
             );
         }
-        if (!tickets || tickets.length === 0) return <p className="text-gray-500">No tickets found.</p>;
+        if (!tickets || tickets.length === 0) return <p className="text-slate-500">No tickets found.</p>;
 
         const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
         const grouped: Record<string, any[]> = {};
@@ -188,22 +188,22 @@ export function Timesheets() {
         return (
             <div className="grid grid-cols-1 md:grid-cols-7 gap-4">
                 {days.map((day) => (
-                    <div key={day} className="bg-white p-3 rounded-md shadow-sm border border-gray-100 min-h-[100px]">
-                        <h5 className="font-semibold text-xs text-gray-500 uppercase mb-2 border-b pb-1">{day}</h5>
+                    <div key={day} className="bg-white p-3 rounded-md shadow-sm border border-slate-200 min-h-[100px]">
+                        <h5 className="font-semibold text-xs text-slate-500 uppercase mb-2 border-b border-slate-100 pb-1">{day}</h5>
                         {grouped[day] ? (
                             <div className="space-y-2">
                                 {grouped[day].map((t) => (
-                                    <div key={t.id} onClick={() => navigate(`/tickets/${t.id}`)} className="text-xs bg-gray-50 p-2 rounded border border-gray-200 cursor-pointer hover:bg-sky-50 hover:border-sky-200 transition-colors">
+                                    <div key={t.id} onClick={() => navigate(`/tickets/${t.id}`)} className="text-xs bg-slate-50 p-2 rounded border border-slate-200 cursor-pointer hover:bg-primary-50 hover:border-primary-200 transition-colors">
                                         <div className="flex justify-between font-bold mb-1">
-                                            <span className="text-sky-600">#{t.id}</span>
+                                            <span className="text-primary-600">#{t.id}</span>
                                             <span>{t.hours}h</span>
                                         </div>
-                                        <div className="text-gray-500 truncate">{t.project_name || 'Unassigned'}</div>
+                                        <div className="text-slate-500 truncate">{t.project_name || 'Unassigned'}</div>
                                     </div>
                                 ))}
                             </div>
                         ) : (
-                            <div className="text-xs text-gray-400 text-center mt-4">-</div>
+                            <div className="text-xs text-slate-400 text-center mt-4">-</div>
                         )}
                     </div>
                 ))}
@@ -220,14 +220,14 @@ export function Timesheets() {
     return (
         <Layout>
             <div className="relative">
-                <div className="sticky top-0 z-10 bg-primary-50 pt-2 pb-2 mb-4">
+                <div className="sticky top-0 z-10 bg-primary-50 pt-2 pb-3 mb-4">
                     <div className="flex justify-between items-end gap-3 flex-wrap">
                         <div>
-                            <h1 className="text-3xl font-bold text-gray-900 flex items-center gap-2">
-                                <Calendar className="w-8 h-8 text-sky-600" />
+                            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 flex items-center gap-2">
+                                <Calendar className="w-7 h-7 text-primary-600" />
                                 Timesheets
                             </h1>
-                            <p className="text-gray-500 mt-2">Aggregate verified buckets into payroll-ready weekly timesheets.</p>
+                            <p className="text-xs sm:text-sm text-slate-500 mt-1">Aggregate verified buckets into payroll-ready weekly timesheets.</p>
                         </div>
                         <div className="flex items-center gap-2 flex-wrap">
                             <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
@@ -236,7 +236,7 @@ export function Timesheets() {
                                         key={option.id}
                                         type="button"
                                         onClick={() => setWeekFilter(option.id)}
-                                        className={`px-3 py-1.5 text-sm font-semibold rounded-md ${
+                                        className={`px-3 py-1.5 text-sm font-semibold rounded-md transition-colors ${
                                             weekFilter === option.id
                                                 ? 'bg-primary-600 text-white'
                                                 : 'text-slate-600 hover:bg-slate-100'
@@ -250,12 +250,12 @@ export function Timesheets() {
                                 type="button"
                                 onClick={handleBulkApprove}
                                 disabled={bulkApproving}
-                                className="btn-primary btn-md disabled:opacity-60"
+                                className="btn-primary btn-sm disabled:opacity-60"
                             >
                                 {bulkApproving && <Loader2 className="w-4 h-4 animate-spin" />}
                                 Bulk Approve
                             </button>
-                            <button onClick={handleExportCSV} className="btn-secondary btn-md">
+                            <button onClick={handleExportCSV} className="btn-secondary btn-sm">
                                 <Download className="w-4 h-4" /> Export Approved (CSV)
                             </button>
                         </div>
@@ -264,23 +264,23 @@ export function Timesheets() {
 
             <div className="card overflow-hidden overflow-x-auto">
                 <table className="w-full text-left">
-                    <thead className="bg-gray-50 border-b border-gray-200">
+                    <thead className="bg-slate-50 border-b border-slate-200">
                         <tr>
-                            <th className="p-4 font-semibold text-gray-600 w-8"></th>
-                            <th className="p-4 font-semibold text-gray-600">Worker</th>
-                            <th className="p-4 font-semibold text-gray-600">Week Start</th>
-                            <th className="p-4 font-semibold text-gray-600">Tickets</th>
-                            <th className="p-4 font-semibold text-gray-600">Total Hours</th>
-                            <th className="p-4 font-semibold text-gray-600">Billable</th>
-                            <th className="p-4 font-semibold text-gray-600">Status</th>
-                            <th className="p-4 font-semibold text-gray-600 text-right">Action</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 w-8"></th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">Worker</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">Week Start</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">Tickets</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">Total Hours</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">Billable</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">Status</th>
+                            <th className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-slate-500">Action</th>
                         </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-100">
+                    <tbody className="divide-y divide-slate-200 bg-white">
                         {loading ? (
-                            <tr><td colSpan={8} className="p-8 text-center text-gray-500">Loading timesheets...</td></tr>
+                            <tr><td colSpan={8} className="p-8 text-center text-slate-500">Loading timesheets...</td></tr>
                         ) : visibleTimesheets.length === 0 ? (
-                            <tr><td colSpan={8} className="p-8 text-center text-gray-500">No timesheets available.</td></tr>
+                            <tr><td colSpan={8} className="p-8 text-center text-slate-500">No timesheets available.</td></tr>
                         ) : visibleTimesheets.map((ts, i) => {
                             const rowId = `${ts.member_id}-${ts.week_start}`;
                             const isExpanded = expandedRows.has(rowId);
@@ -288,18 +288,18 @@ export function Timesheets() {
 
                             return (
                                 <React.Fragment key={i}>
-                                    <tr className={`cursor-pointer transition-colors ${isExpanded ? 'bg-accent-500 hover:bg-accent-400' : 'hover:bg-gray-50'}`} onClick={() => toggleRow(rowId, ts.member_id, ts.week_start)}>
+                                    <tr className={`cursor-pointer transition-colors ${isExpanded ? 'bg-primary-50/80 hover:bg-primary-50' : 'hover:bg-slate-50/80'}`} onClick={() => toggleRow(rowId, ts.member_id, ts.week_start)}>
                                         <td className="p-4">
-                                            {isExpanded ? <ChevronDown className="w-5 h-5 text-gray-800" /> : <ChevronRight className="w-5 h-5 text-gray-400" />}
+                                            {isExpanded ? <ChevronDown className="w-5 h-5 text-slate-800" /> : <ChevronRight className="w-5 h-5 text-slate-400" />}
                                         </td>
-                                        <td className="p-4 font-medium text-gray-900">{ts.member_name}</td>
-                                        <td className="p-4 text-gray-700">{new Date(ts.week_start).toLocaleDateString()}</td>
-                                        <td className="p-4 text-gray-700">{ts.ticket_count}</td>
-                                        <td className="p-4 font-mono font-bold text-gray-900">{parseFloat(ts.total_hours).toFixed(2)}h</td>
-                                        <td className="p-4 font-mono text-green-900">{parseFloat(ts.billable_hours).toFixed(2)}h</td>
+                                        <td className="p-4 font-medium text-slate-900">{ts.member_name}</td>
+                                        <td className="p-4 text-slate-700">{new Date(ts.week_start).toLocaleDateString()}</td>
+                                        <td className="p-4 text-slate-700">{ts.ticket_count}</td>
+                                        <td className="p-4 font-mono font-bold text-slate-900">{parseFloat(ts.total_hours).toFixed(2)}h</td>
+                                        <td className="p-4 font-mono text-emerald-800">{parseFloat(ts.billable_hours).toFixed(2)}h</td>
                                         <td className="p-4">
                                             {isApproved ? (
-                                                <span className="badge-indigo">
+                                                <span className="badge-primary">
                                                     <Lock className="w-3 h-3" /> Locked
                                                 </span>
                                             ) : (
@@ -318,9 +318,9 @@ export function Timesheets() {
                                     </tr>
                                     {isExpanded && (
                                         <tr>
-                                            <td colSpan={8} className="p-0 border-b border-gray-200 bg-gray-50">
+                                            <td colSpan={8} className="p-0 border-b border-slate-200 bg-slate-50">
                                                 <div className="p-6">
-                                                    <h4 className="font-bold text-gray-700 mb-4 flex items-center gap-2">
+                                                    <h4 className="font-bold text-slate-700 mb-4 flex items-center gap-2">
                                                         Daily Breakdown
                                                     </h4>
                                                     {renderDailyBreakdown(rowId, details[rowId])}

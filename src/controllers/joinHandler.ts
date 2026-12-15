@@ -1,6 +1,7 @@
 import { Context } from 'hono';
 import { Sql } from 'postgres';
 import { sendVCard } from '../services/vcard.js';
+import { getLegalUrls } from '../services/legal.js';
 
 /**
  * Handle JOIN JTX request - onboard new user
@@ -34,6 +35,7 @@ export async function handleJoinRequest(
   console.log(`[JOIN] Created new pending member: ${normalized.sender}`);
 
   // Send VCard
+  const { termsUrl, privacyUrl } = getLegalUrls();
   const welcomeMessage = `🎉 *Welcome to Jentyx*!
 
 Save this contact, then your admin will assign you to a project.
@@ -43,7 +45,11 @@ Just send:
 • Voice notes describing what you did
 • Details of your work like hours, materials used, etc.
 
-I'll track everything automatically!`;
+I'll track everything automatically!
+
+Once assigned to your team, reply ACCEPT to confirm our Terms & Privacy Policy.
+• Terms: ${termsUrl}
+• Privacy: ${privacyUrl}`;
 
   await sendVCard(normalized.sender, welcomeMessage);
 

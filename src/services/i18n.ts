@@ -38,8 +38,8 @@ const translations: Record<string, Record<MessageKey, string>> = {
         welcome: '🎉 *Welcome to Jentyx{name}!{team}*\n\n*You\'re now activated and ready to go!*\n\nJust send:\n• 📸 Photos of your work\n• 🎤 Voice notes describing what you did\n• ⏱️ Details of your work like hours, materials used, etc.',
         not_registered: '👋 Hi! You\'re not registered. Please contact your admin.',
         hours_question: 'How many hours did this take?',
-        invitation: '👋 Hello{name}! You\'ve been invited to join {company} on Jentyx.\n\nReply YES to accept and start logging your work.',
-        confirmation_request: '👋 Hello{name}! You\'ve been added to the Jentyx system.\n\nPlease reply with YES to activate your account and start logging work.',
+        invitation: '👋 Hello{name}! You\'ve been invited to join {company} on Jentyx.\n\nReply YES to join & accept our Terms ({termsUrl}) and Privacy Policy ({privacyUrl}).',
+        confirmation_request: '👋 Hello{name}! You\'ve been added to the Jentyx system.\n\nReply YES to activate your account & accept our Terms ({termsUrl}) and Privacy Policy ({privacyUrl}).',
     },
     es: {
         ticket_opened: '📋 Ticket #{id} abierto.',
@@ -57,8 +57,8 @@ const translations: Record<string, Record<MessageKey, string>> = {
         welcome: '🎉 *¡Bienvenido a Jentyx{name}!{team}*\n\n*¡Ya estás activado y listo para empezar!*\n\nSolo envía:\n• 📸 Fotos de tu trabajo\n• 🎤 Notas de voz describiendo lo que hiciste\n• ⏱️ Detalles de tu trabajo como horas, materiales usados, etc.',
         not_registered: '👋 ¡Hola! No estás registrado. Contacta a tu administrador.',
         hours_question: '¿Cuántas horas tomó esto?',
-        invitation: '👋 ¡Hola{name}! Has sido invitado a unirte a {company} en Jentyx.\n\nResponde SI para aceptar y comenzar a registrar tu trabajo.',
-        confirmation_request: '👋 ¡Hola{name}! Has sido agregado al sistema Jentyx.\n\nPor favor responde SI para activar tu cuenta y comenzar a registrar tu trabajo.',
+        invitation: '👋 ¡Hola{name}! Has sido invitado a unirte a {company} en Jentyx.\n\nResponde SI para unirte y aceptar nuestros Términos ({termsUrl}) y Política de Privacidad ({privacyUrl}).',
+        confirmation_request: '👋 ¡Hola{name}! Has sido agregado al sistema Jentyx.\n\nResponde SI para activar tu cuenta y aceptar nuestros Términos ({termsUrl}) y Política de Privacidad ({privacyUrl}).',
     },
 };
 

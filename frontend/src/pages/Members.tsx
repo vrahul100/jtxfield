@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
 import { useConfirm } from '../lib/confirm';
-import { TrashIcon, PencilIcon } from 'lucide-react';
+import { Check, Clock, TrashIcon, PencilIcon } from 'lucide-react';
 
 interface Member {
     id: number;
@@ -25,6 +25,9 @@ interface Member {
     base_rate?: number;
     location_consent_at?: string | null;
     location_consent_version?: string | null;
+    terms_accepted_at?: string | null;
+    terms_version?: string | null;
+    terms_accepted_channel?: string | null;
     created_at: string;
 }
 
@@ -101,9 +104,11 @@ export function Members() {
         setActionLoading(id);
         try {
             await api(`/api/members/${id}/approve`, { method: 'POST' });
+            toast.success('Member approved!');
             fetchMembers();
         } catch (error) {
             console.error('Failed to approve member:', error);
+            toast.error(error instanceof Error ? error.message : 'Failed to approve member');
         } finally {
             setActionLoading(null);
         }
@@ -223,13 +228,13 @@ export function Members() {
     const getStatusBadge = (status: string) => {
         switch (status) {
             case 'active':
-                return 'bg-green-100 text-green-800';
+                return 'badge-emerald';
             case 'pending':
-                return 'bg-amber-100 text-yellow-800';
+                return 'badge-amber';
             case 'inactive':
-                return 'bg-gray-100 text-gray-800';
+                return 'badge-neutral';
             default:
-                return 'bg-gray-100 text-gray-800';
+                return 'badge-neutral';
         }
     };
 
@@ -262,7 +267,7 @@ export function Members() {
         return (
             <Layout>
                 <div className="flex items-center justify-center h-64">
-                    <div className="text-gray-600">Loading...</div>
+                    <div className="text-slate-600">Loading...</div>
                 </div>
             </Layout>
         );
@@ -272,13 +277,18 @@ export function Members() {
         <Layout>
             <div className="relative">
                 <div className="sticky top-0 z-10 bg-primary-50 pt-2 pb-3 mb-4">
-                    <div className="flex justify-between items-center">
-                        <h1 className="text-3xl font-bold text-gray-900">Crew directory</h1>
+                    <div className="flex justify-between items-center gap-3 flex-wrap">
+                        <div>
+                            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">Crew directory</h1>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                                Manage crew members, foremen, GPS opt-ins, and Terms compliance.
+                            </p>
+                        </div>
                         <div className="flex gap-2">
                             <button
                                 onClick={() => fetchMembers()}
                                 disabled={refreshing}
-                                className="btn-primary btn-sm"
+                                className="btn-secondary btn-sm"
                                 style={refreshing ? { cursor: 'wait' } : {}}
                             >
                                 {refreshing && (
@@ -312,7 +322,7 @@ export function Members() {
                 {(showAddForm || editingMember) && (
                     <div className="card p-6 mb-6">
                         <div className="flex justify-between items-center mb-4">
-                            <h2 className="text-xl font-semibold">
+                            <h2 className="text-xl font-semibold text-slate-900">
                                 {editingMember ? 'Edit crew member' : 'Invite worker'}
                             </h2>
                             <button
@@ -321,19 +331,19 @@ export function Members() {
                                     setEditingMember(null);
                                     setFormData(EMPTY_FORM);
                                 }}
-                                className="text-gray-500 hover:text-gray-700"
+                                className="text-slate-500 hover:text-slate-700"
                             >
                                 &times;
                             </button>
                         </div>
                         {formError && (
-                            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded mb-4">
+                            <div className="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3 rounded mb-4">
                                 {formError}
                             </div>
                         )}
                         <form onSubmit={editingMember ? handleUpdateMember : handleAddMember} className="space-y-4">
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">
+                                <label className="block text-sm font-medium text-slate-700 mb-1">
                                     Name
                                 </label>
                                 <input
@@ -345,30 +355,30 @@ export function Members() {
                                 />
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">
+                                <label className="block text-sm font-medium text-slate-700 mb-1">
                                     Phone Number
                                 </label>
                                 <input
                                     type="tel"
                                     value={formData.phone}
                                     onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                                    className={`input-field ${editingMember ? 'bg-gray-100 cursor-not-allowed' : ''}`}
+                                    className={`input-field ${editingMember ? 'bg-slate-100 cursor-not-allowed' : ''}`}
                                     placeholder="+15551234567"
                                     required
                                     disabled={!!editingMember}
                                 />
                                 {!editingMember && (
-                                    <p className="text-sm text-gray-500 mt-1">
+                                    <p className="text-sm text-slate-500 mt-1">
                                         Member will receive a WhatsApp invitation to join your team.
                                     </p>
                                 )}
                                 {editingMember && (
-                                    <p className="text-sm text-gray-500 mt-1">
+                                    <p className="text-sm text-slate-500 mt-1">
                                         Phone number cannot be changed.
                                     </p>
                                 )}
                             </div>
-                            <label className="block text-sm font-medium text-gray-700">
+                            <label className="block text-sm font-medium text-slate-700">
                                 Language preference
                                 <select
                                     value={formData.language}
@@ -382,7 +392,7 @@ export function Members() {
                             {editingMember && (
                                 <>
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                                        <label className="block text-sm font-medium text-slate-700 mb-1">
                                             Domain
                                         </label>
                                         <select
@@ -397,7 +407,7 @@ export function Members() {
                                 </>
                             )}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">
+                                <label className="block text-sm font-medium text-slate-700 mb-1">
                                     Role / Trade Position (Determines Rate)
                                 </label>
                                 <input
@@ -419,13 +429,13 @@ export function Members() {
                                     <option value="Plumber" />
                                     <option value="Welder" />
                                 </datalist>
-                                <p className="text-xs text-gray-500 mt-1">
-                                    Worker rate will automatically calculate from the node's <a href="/rate-card" className="text-sky-600 font-semibold hover:underline">Rate Card</a>.
+                                <p className="text-xs text-slate-500 mt-1">
+                                    Worker rate will automatically calculate from the node's <Link to="/rate-card" className="text-primary-600 font-semibold hover:underline">Rate Card</Link>.
                                 </p>
                             </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-gray-100">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                                    <label className="block text-sm font-medium text-slate-700 mb-1">
                                         Crew Access Role
                                     </label>
                                     <select
@@ -442,7 +452,7 @@ export function Members() {
                                         <option value="worker">Worker (Crew Member)</option>
                                         <option value="foreman">Foreman (Crew Lead)</option>
                                     </select>
-                                    <p className="text-xs text-gray-500 mt-1">
+                                    <p className="text-xs text-slate-500 mt-1">
                                         Foremen can use the AI Dispatcher, view crew status, relay instructions, and receive daily digests.
                                     </p>
                                 </div>
@@ -453,7 +463,7 @@ export function Members() {
                                                 type="checkbox"
                                                 checked={formData.locationConsent}
                                                 onChange={(e) => setFormData({ ...formData, locationConsent: e.target.checked })}
-                                                className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                                                className="h-4 w-4 rounded border-slate-300 text-primary-600 focus:ring-primary-500"
                                             />
                                             <span>GPS Site Check Opt-In (One-tap on job transitions only)</span>
                                         </label>
@@ -494,9 +504,9 @@ export function Members() {
                             className="input-field w-full"
                         />
                     </div>
-                    <div className="flex gap-4">
+                    <div className="flex flex-wrap gap-4">
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">
+                            <label className="block text-sm font-medium text-slate-700 mb-1">
                                 Filter by Status
                             </label>
                             <select
@@ -516,7 +526,7 @@ export function Members() {
                             </select>
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">
+                            <label className="block text-sm font-medium text-slate-700 mb-1">
                                 Sort by
                             </label>
                             <select
@@ -535,83 +545,105 @@ export function Members() {
                 {/* Members List */}
                 <div className="card overflow-hidden">
                     <div className="overflow-x-auto">
-                        <table className="min-w-full divide-y divide-gray-200">
-                            <thead className="bg-gray-50">
+                        <table className="min-w-full divide-y divide-slate-200">
+                            <thead className="bg-slate-50">
                                 <tr>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                                         Name
                                     </th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                                         Phone
                                     </th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                                         Status
                                     </th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                                        Terms
+                                    </th>
+                                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                                         Role / Position
                                     </th>
-                                    <th className="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-6 py-3 text-center text-xs font-semibold uppercase tracking-wider text-slate-500">
                                         Rate ($/hr)
                                     </th>
                                     {user?.role === 'SU' && (
-                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                        <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                                             Node
                                         </th>
                                     )}
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                                         Language
                                     </th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                                         Domain
                                     </th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-6 py-3 text-right text-xs font-semibold uppercase tracking-wider text-slate-500">
                                         Actions
                                     </th>
                                 </tr>
                             </thead>
-                            <tbody className="bg-white divide-y divide-gray-200">
-                                {sortedMembers.map((member: Member) => (
-                                    <tr key={member.id} className="hover:bg-gray-50">
+                            <tbody className="bg-white divide-y divide-slate-200">
+                                {sortedMembers.map((member: Member) => {
+                                    const termsTitle = member.terms_version
+                                        ? `Accepted ${member.terms_version}${
+                                              member.terms_accepted_at
+                                                  ? ` on ${new Date(member.terms_accepted_at).toLocaleDateString()}`
+                                                  : ''
+                                          }${member.terms_accepted_channel ? ` via ${member.terms_accepted_channel}` : ''}`
+                                        : 'Pending Terms acceptance';
+                                    return (
+                                    <tr key={member.id} className="hover:bg-slate-50/80 transition-colors">
                                         <td className="px-6 py-4 whitespace-nowrap">
                                             <div className="flex items-center gap-2">
-                                                <span className="text-sm font-medium text-gray-900">
+                                                <span className="text-sm font-medium text-slate-900">
                                                     {member.full_name || '(No name)'}
                                                 </span>
                                                 {member.member_kind === 'foreman' && (
-                                                    <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                                                    <span className="badge-amber">
                                                         Foreman
                                                     </span>
                                                 )}
                                                 {member.location_consent_at && (
                                                     <span
-                                                        className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200"
+                                                        className="badge-emerald"
                                                         title={`Opted in on ${new Date(member.location_consent_at).toLocaleDateString()}`}
                                                     >
                                                         📍 GPS Opt-In
                                                     </span>
                                                 )}
                                             </div>
-                                            <div className="text-xs text-gray-500 mt-1">
+                                            <div className="text-xs text-slate-500 mt-1">
                                                 {member.member_kind === 'foreman' ? (
-                                                    <a href="/projects" className="text-sky-700 hover:underline">
+                                                    <Link to="/projects" className="text-primary-700 hover:underline">
                                                         {member.managed_sites?.join(', ') || 'Assign sites'}
-                                                    </a>
+                                                    </Link>
                                                 ) : member.last_site && <>Last known site · {member.last_site}</>}
                                             </div>
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap">
-                                            <div className="text-sm text-gray-500">{member.phone_number}</div>
+                                            <div className="text-sm text-slate-600">{member.phone_number}</div>
                                         </td>
 
                                         <td className="px-6 py-4 whitespace-nowrap">
-                                            <span
-                                                className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusBadge(member.status)}`}
-                                            >
+                                            <span className={getStatusBadge(member.status)}>
                                                 {getStatusLabel(member.status)}
                                             </span>
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap">
-                                            <span className="badge-indigo">
+                                            {member.terms_version ? (
+                                                <span className="badge-emerald" title={termsTitle}>
+                                                    <Check className="w-3 h-3" aria-hidden="true" />
+                                                    Terms &#10003;
+                                                </span>
+                                            ) : (
+                                                <span className="badge-amber" title={termsTitle}>
+                                                    <Clock className="w-3 h-3" aria-hidden="true" />
+                                                    Pending Terms
+                                                </span>
+                                            )}
+                                        </td>
+                                        <td className="px-6 py-4 whitespace-nowrap">
+                                            <span className="badge-primary">
                                                 {member.role || 'General Labor'}
                                             </span>
                                         </td>
@@ -622,30 +654,30 @@ export function Members() {
                                             </span>
                                         </td>
                                         {user?.role === 'SU' && (
-                                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                                            <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-600">
                                                 {member.node_name || 'N/A'}
                                             </td>
                                         )}
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                            <div className="text-sm text-gray-500">{member.language_preference}</div>
+                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-600">
+                                            {member.language_preference}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                            <div className="text-sm text-gray-500">{member.domain}</div>
+                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-600">
+                                            {member.domain}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm space-x-2">
+                                        <td className="px-6 py-4 whitespace-nowrap text-right text-sm space-x-2">
                                             {member.status === 'pending' && (
                                                 <>
                                                     <button
                                                         onClick={() => handleApprove(member.id)}
                                                         disabled={actionLoading === member.id}
-                                                        className="text-green-600 hover:text-green-900 disabled:opacity-50"
+                                                        className="btn-secondary btn-xs text-emerald-700 border-emerald-200 hover:bg-emerald-50 disabled:opacity-50"
                                                     >
                                                         {actionLoading === member.id ? '...' : 'Approve'}
                                                     </button>
                                                     <button
                                                         onClick={() => handleResendConfirmation(member.id)}
                                                         disabled={actionLoading === member.id}
-                                                        className="text-blue-600 hover:text-blue-900 disabled:opacity-50"
+                                                        className="btn-secondary btn-xs text-primary-700 disabled:opacity-50"
                                                     >
                                                         Resend Invite
                                                     </button>
@@ -655,25 +687,28 @@ export function Members() {
                                                 <button
                                                     onClick={() => handleDelete(member.id, member.full_name)}
                                                     disabled={actionLoading === member.id}
-                                                    className="text-red-600 hover:text-red-900 disabled:opacity-50"
+                                                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors disabled:opacity-50"
+                                                    title="Delete member"
                                                 >
-                                                    <TrashIcon className="w-6 h-6" strokeWidth={3} />
+                                                    <TrashIcon className="w-4 h-4" />
                                                 </button>
                                             )}
                                             <button
                                                 onClick={() => startEdit(member)}
                                                 disabled={actionLoading === member.id}
-                                                className="text-sky-600 hover:text-sky-900 disabled:opacity-50"
+                                                className="p-1.5 text-slate-500 hover:text-primary-600 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-50"
+                                                title="Edit member"
                                             >
-                                                <PencilIcon className="w-6 h-6" strokeWidth={3} />
+                                                <PencilIcon className="w-4 h-4" />
                                             </button>
                                         </td>
                                     </tr>
-                                ))}
+                                    );
+                                })}
                             </tbody>
                         </table>
                         {sortedMembers.length === 0 && (
-                            <div className="text-center py-8 text-gray-500">
+                            <div className="text-center py-8 text-slate-500">
                                 No members found
                             </div>
                         )}
@@ -683,24 +718,24 @@ export function Members() {
                 {/* Pagination */}
                 {totalPages > 1 && (
                     <div className="flex justify-between items-center mt-6">
-                        <span className="text-sm text-gray-600">
+                        <span className="text-sm text-slate-600">
                             Showing {sortedMembers.length} of {total} members
                         </span>
-                        <div className="flex gap-2">
+                        <div className="flex items-center gap-2">
                             <button
                                 onClick={() => setPage(p => Math.max(1, p - 1))}
                                 disabled={page === 1}
-                                className="btn-secondary btn-xs"
+                                className="btn-secondary btn-sm"
                             >
                                 Previous
                             </button>
-                            <span className="px-3 py-1 text-sm">
+                            <span className="px-3 py-1 text-sm text-slate-700">
                                 Page {page} of {totalPages}
                             </span>
                             <button
                                 onClick={() => setPage(p => Math.min(totalPages, p + 1))}
                                 disabled={page === totalPages}
-                                className="btn-secondary btn-xs"
+                                className="btn-secondary btn-sm"
                             >
                                 Next
                             </button>

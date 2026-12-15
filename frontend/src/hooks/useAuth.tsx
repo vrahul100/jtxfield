@@ -1,12 +1,15 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { api, registerAuthClear } from '../lib/api';
 
-interface User {
+export interface User {
     id: number;
     email: string;
     role: 'OM' | 'SU';
     nodeId: number | null;
     fullName: string | null;
+    termsAcceptedAt?: string | null;
+    termsVersion?: string | null;
+    requiresTermsAcceptance?: boolean;
 }
 
 interface AuthContextType {
@@ -15,6 +18,7 @@ interface AuthContextType {
     login: (email: string, password: string) => Promise<void>;
     logout: () => Promise<void>;
     checkSession: () => Promise<void>;
+    acceptTerms: (termsVersion?: string, privacyVersion?: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -28,7 +32,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             const data = await api<{ user: User }>('/api/auth/session');
             setUser(data.user);
         } catch (error) {
-            console.error('Session check failed:', error);
+            const msg = error instanceof Error ? error.message : '';
+            if (!/^(?:Not authenticated|Session expired|Unauthorized)$/i.test(msg)) {
+                console.error('Session check failed:', error);
+            }
             setUser(null);
         } finally {
             setLoading(false);
@@ -49,6 +56,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(null);
     };
 
+    const acceptTerms = async (termsVersion?: string, privacyVersion?: string) => {
+        const data = await api<{ success: boolean; user: User }>('/api/auth/accept-terms', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ termsVersion, privacyVersion }),
+        });
+        setUser(data.user);
+    };
+
     useEffect(() => {
         registerAuthClear(() => setUser(null));
         checkSession();
@@ -56,7 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }, []);
 
     return (
-        <AuthContext.Provider value={{ user, loading, login, logout, checkSession }}>
+        <AuthContext.Provider value={{ user, loading, login, logout, checkSession, acceptTerms }}>
             {children}
         </AuthContext.Provider>
     );

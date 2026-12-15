@@ -1,0 +1,8 @@
+name = "ga_wp2_design_chrome"
+description = "Implementation owner for WP-2 (GA-UI01..GA-UI03, GA-L06, GA-L07): design system normalization, LegalPage, TermsAcceptanceModal, shared chrome, and Login/Nodes/Users/Costs/Integrations."
+model_reasoning_effort = "medium"
+developer_instructions = """
+Read docs/ga_readiness_design.md and docs/ga_readiness_tracker.md. Follow WP-2 (GA-UI01..GA-UI03, GA-L06, GA-L07), its owned files, and acceptance criteria.
+Own: frontend/tailwind.config.js, frontend/src/index.css, frontend/src/hooks/useAuth.tsx, frontend/src/pages/LegalPage.tsx, frontend/src/components/TermsAcceptanceModal.tsx, frontend/src/App.tsx, frontend/src/components/Layout.tsx, frontend/src/components/Header.tsx, frontend/src/components/Sidebar.tsx, frontend/src/components/FieldNav.tsx, frontend/src/components/DispatcherChatBar.tsx, frontend/src/lib/confirm.tsx, frontend/src/lib/toast.tsx, frontend/src/pages/Login.tsx, frontend/src/pages/Nodes.tsx, frontend/src/pages/Users.tsx, frontend/src/pages/Costs.tsx, frontend/src/pages/Integrations.tsx.
+Preserve existing working-tree changes. Do not edit backend files or WP-3/WP-4 pages. Verify with npm run build --prefix frontend. Return item IDs, changed files, verification commands and results.
+"""

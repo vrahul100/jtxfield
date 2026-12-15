@@ -37,6 +37,15 @@ export function EditModal({ isOpen, title, fields, onSave, onClose, loading }: E
         }
     }, [isOpen, fields]);
 
+    React.useEffect(() => {
+        if (!isOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && !saving) onClose();
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isOpen, saving, onClose]);
+
     if (!isOpen) return null;
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -54,17 +63,19 @@ export function EditModal({ isOpen, title, fields, onSave, onClose, loading }: E
     };
 
     return (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-            <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+            <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
                 {/* Header */}
-                <div className="flex items-center justify-between p-6 border-b">
-                    <h2 className="text-lg font-semibold text-sky-600">{title}</h2>
+                <div className="flex items-center justify-between p-6 border-b border-slate-200">
+                    <h2 id="edit-modal-title" className="text-lg font-semibold text-primary-950">{title}</h2>
                     <button
+                        type="button"
                         onClick={onClose}
-                        className="text-gray-400 hover:text-gray-600"
+                        className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
                         disabled={saving}
+                        aria-label="Close"
                     >
-                        <X className="w-6 h-6" />
+                        <X className="w-5 h-5" />
                     </button>
                 </div>
 
@@ -73,9 +84,9 @@ export function EditModal({ isOpen, title, fields, onSave, onClose, loading }: E
                     <div className="p-6 space-y-4">
                         {fields.map((field) => (
                             <div key={field.name}>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">
+                                <label className="block text-sm font-medium text-slate-700 mb-1">
                                     {field.label}
-                                    {field.required && <span className="text-red-500 ml-1">*</span>}
+                                    {field.required && <span className="text-rose-500 ml-1">*</span>}
                                 </label>
 
                                 {field.type === 'textarea' ? (
@@ -123,7 +134,7 @@ export function EditModal({ isOpen, title, fields, onSave, onClose, loading }: E
                     </div>
 
                     {/* Footer */}
-                    <div className="flex items-center justify-end gap-3 p-6 border-t bg-gray-50">
+                    <div className="flex items-center justify-end gap-3 p-6 border-t border-slate-200 bg-slate-50 rounded-b-xl">
                         <button
                             type="button"
                             onClick={onClose}

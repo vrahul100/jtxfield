@@ -9,8 +9,28 @@ export interface User {
     nodeId: number | null;
     fullName: string | null;
     isActive: boolean;
+    termsAcceptedAt: Date | string | null;
+    termsVersion: string | null;
+    termsAcceptedIp?: string | null;
     createdAt: Date;
     updatedAt: Date;
+}
+
+function mapDbUser(dbUser: any): User {
+    return {
+        id: dbUser.id,
+        email: dbUser.email,
+        passwordHash: dbUser.password_hash,
+        role: dbUser.role,
+        nodeId: dbUser.node_id,
+        fullName: dbUser.full_name,
+        isActive: dbUser.is_active,
+        termsAcceptedAt: dbUser.terms_accepted_at ?? null,
+        termsVersion: dbUser.terms_version ?? null,
+        termsAcceptedIp: dbUser.terms_accepted_ip ?? null,
+        createdAt: dbUser.created_at,
+        updatedAt: dbUser.updated_at,
+    } as User;
 }
 
 /**
@@ -56,17 +76,7 @@ export async function createUser(
         RETURNING *
     `;
 
-    return {
-        id: dbUser.id,
-        email: dbUser.email,
-        passwordHash: dbUser.password_hash,
-        role: dbUser.role,
-        nodeId: dbUser.node_id,
-        fullName: dbUser.full_name,
-        isActive: dbUser.is_active,
-        createdAt: dbUser.created_at,
-        updatedAt: dbUser.updated_at,
-    } as User;
+    return mapDbUser(dbUser);
 }
 
 /**
@@ -94,17 +104,7 @@ export async function authenticateUser(
     }
 
     // Map to camelCase User interface
-    return {
-        id: dbUser.id,
-        email: dbUser.email,
-        passwordHash: dbUser.password_hash,
-        role: dbUser.role,
-        nodeId: dbUser.node_id,
-        fullName: dbUser.full_name,
-        isActive: dbUser.is_active,
-        createdAt: dbUser.created_at,
-        updatedAt: dbUser.updated_at,
-    } as User;
+    return mapDbUser(dbUser);
 }
 
 /**
@@ -120,17 +120,7 @@ export async function getUserById(sql: Sql, userId: number): Promise<User | null
     }
 
     const dbUser = users[0] as any;
-    return {
-        id: dbUser.id,
-        email: dbUser.email,
-        passwordHash: dbUser.password_hash,
-        role: dbUser.role,
-        nodeId: dbUser.node_id,
-        fullName: dbUser.full_name,
-        isActive: dbUser.is_active,
-        createdAt: dbUser.created_at,
-        updatedAt: dbUser.updated_at,
-    } as User;
+    return mapDbUser(dbUser);
 }
 
 /**
@@ -138,17 +128,7 @@ export async function getUserById(sql: Sql, userId: number): Promise<User | null
  */
 export async function getUsers(sql: Sql): Promise<User[]> {
     const users = await sql`SELECT * FROM users ORDER BY created_at DESC`;
-    return users.map((u: any) => ({
-        id: u.id,
-        email: u.email,
-        passwordHash: u.password_hash,
-        role: u.role,
-        nodeId: u.node_id,
-        fullName: u.full_name,
-        isActive: u.is_active,
-        createdAt: u.created_at,
-        updatedAt: u.updated_at,
-    })) as User[];
+    return users.map((u: any) => mapDbUser(u));
 }
 
 /**
@@ -180,17 +160,7 @@ export async function updateUser(
         return dbUser as User;
     }
 
-    return {
-        id: dbUser.id,
-        email: dbUser.email,
-        passwordHash: dbUser.password_hash,
-        role: dbUser.role,
-        nodeId: dbUser.node_id,
-        fullName: dbUser.full_name,
-        isActive: dbUser.is_active,
-        createdAt: dbUser.created_at,
-        updatedAt: dbUser.updated_at,
-    } as User;
+    return mapDbUser(dbUser);
 }
 
 /**

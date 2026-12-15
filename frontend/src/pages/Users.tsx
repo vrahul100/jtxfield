@@ -1,16 +1,21 @@
 import { useState, useEffect } from 'react';
+import { Check, Clock, Plus, RefreshCw, Shield } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { api } from '../lib/api';
 import { useConfirm } from '../lib/confirm';
+import { useToast } from '../lib/toast';
 
 interface User {
     id: number;
     email: string;
     role: 'OM' | 'SU';
-    nodeId?: number;
-    nodeName?: string;
+    nodeId?: number | null;
+    nodeName?: string | null;
+    fullName?: string | null;
     isActive: boolean;
     createdAt: string;
+    termsAcceptedAt?: string | null;
+    termsVersion?: string | null;
 }
 
 interface Node {
@@ -20,6 +25,7 @@ interface Node {
 
 export function Users() {
     const confirm = useConfirm();
+    const { toast } = useToast();
     const [users, setUsers] = useState<User[]>([]);
     const [nodes, setNodes] = useState<Node[]>([]);
     const [loading, setLoading] = useState(true);
@@ -70,17 +76,19 @@ export function Users() {
         const url = editingId ? `/api/users/${editingId}` : '/api/users';
         const method = editingId ? 'PUT' : 'POST';
 
-        const payload: any = {
+        const payload: Record<string, unknown> = {
             email: formData.email,
             role: formData.role,
         };
 
-        if (!editingId && formData.password) {
+        if (formData.password.trim()) {
             payload.password = formData.password;
         }
 
         if (formData.role === 'OM' && formData.nodeId) {
-            payload.nodeId = parseInt(formData.nodeId);
+            payload.nodeId = parseInt(formData.nodeId, 10);
+        } else if (formData.role === 'SU') {
+            payload.nodeId = null;
         }
 
         try {
@@ -90,9 +98,11 @@ export function Users() {
                 body: JSON.stringify(payload),
             });
             resetForm();
+            toast.success(editingId ? 'User updated' : 'User created');
             fetchData();
         } catch (error) {
             console.error('Failed to save user:', error);
+            toast.error(error instanceof Error ? error.message : 'Failed to save user');
         }
     };
 
@@ -109,18 +119,20 @@ export function Users() {
 
     const handleDelete = async (id: number) => {
         const ok = await confirm({
-            title: 'Delete user',
-            message: 'Are you sure you want to delete this user?',
-            confirmLabel: 'Delete',
+            title: 'Deactivate user',
+            message: 'Are you sure you want to deactivate this user?',
+            confirmLabel: 'Deactivate',
             danger: true,
         });
         if (!ok) return;
 
         try {
             await api(`/api/users/${id}`, { method: 'DELETE' });
+            toast.success('User deactivated');
             fetchData();
         } catch (error) {
             console.error('Failed to delete user:', error);
+            toast.error(error instanceof Error ? error.message : 'Failed to deactivate user');
         }
     };
 
@@ -134,7 +146,7 @@ export function Users() {
         return (
             <Layout>
                 <div className="flex items-center justify-center h-64">
-                    <div className="text-gray-600">Loading...</div>
+                    <div className="text-slate-600">Loading...</div>
                 </div>
             </Layout>
         );
@@ -142,50 +154,47 @@ export function Users() {
 
     return (
         <Layout>
-            <div>
-                <div className="flex justify-between items-center mb-6">
-                    <h1 className="text-3xl font-bold text-gray-900">Users</h1>
+            <div className="py-6 space-y-6">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                        <h1 className="text-2xl font-bold text-primary-950 flex items-center gap-2">
+                            <Shield className="w-6 h-6 text-primary-700" />
+                            Users
+                        </h1>
+                        <p className="text-sm text-slate-600 mt-1">
+                            Manage Office Managers (OM) scoped to a node and Super Users (SU) with cross-node access.
+                        </p>
+                    </div>
                     <div className="flex gap-2">
                         <button
+                            type="button"
                             onClick={() => fetchData()}
                             disabled={refreshing}
-                            className="btn-primary btn-sm"
-                            style={refreshing ? { cursor: 'wait' } : {}}
+                            className="btn-secondary btn-sm"
                         >
-                            {refreshing && (
-                                <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                                </svg>
-                            )}
+                            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                             {refreshing ? 'Loading...' : 'Refresh'}
                         </button>
                         <button
-                            onClick={() => setShowForm(!showForm)}
+                            type="button"
+                            onClick={() => (showForm ? resetForm() : setShowForm(true))}
                             className="btn-primary btn-sm"
                         >
-                            {showForm ? 'Cancel' : '+ Add User'}
+                            {!showForm && <Plus className="w-3.5 h-3.5" />}
+                            {showForm ? 'Cancel' : 'Add User'}
                         </button>
                     </div>
                 </div>
 
-                <div className="card p-6 mb-6 bg-sky-50 border-sky-200">
-                    <h2 className="text-lg font-semibold mb-2">🔐 Users Management</h2>
-                    <p className="text-sm text-gray-700">
-                        Create and manage Office Managers (OM) and Super Users (SU). OMs are assigned
-                        to specific nodes while SUs have access to all nodes.
-                    </p>
-                </div>
-
                 {/* User Form */}
                 {showForm && (
-                    <div className="card p-6 mb-6">
-                        <h2 className="text-xl font-semibold mb-4">
+                    <div className="card p-6">
+                        <h2 className="text-xl font-semibold text-primary-950 mb-4">
                             {editingId ? 'Edit User' : 'Add New User'}
                         </h2>
                         <form onSubmit={handleSubmit} className="space-y-4">
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">
+                                <label className="block text-sm font-medium text-slate-700 mb-1">
                                     Email
                                 </label>
                                 <input
@@ -196,22 +205,21 @@ export function Users() {
                                     required
                                 />
                             </div>
-                            {!editingId && (
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                                        Password
-                                    </label>
-                                    <input
-                                        type="password"
-                                        value={formData.password}
-                                        onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                                        className="input-field"
-                                        required={!editingId}
-                                    />
-                                </div>
-                            )}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">
+                                <label className="block text-sm font-medium text-slate-700 mb-1">
+                                    {editingId ? 'New Password (optional)' : 'Password'}
+                                </label>
+                                <input
+                                    type="password"
+                                    value={formData.password}
+                                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                                    className="input-field"
+                                    placeholder={editingId ? 'Leave blank to keep current password' : '••••••••'}
+                                    required={!editingId}
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-slate-700 mb-1">
                                     Role
                                 </label>
                                 <select
@@ -225,7 +233,7 @@ export function Users() {
                             </div>
                             {formData.role === 'OM' && (
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                                    <label className="block text-sm font-medium text-slate-700 mb-1">
                                         Assign to Node
                                     </label>
                                     <select
@@ -264,73 +272,97 @@ export function Users() {
                 {/* Users List */}
                 <div className="card overflow-hidden">
                     <div className="overflow-x-auto">
-                        <table className="min-w-full divide-y divide-gray-200">
-                            <thead className="bg-gray-50">
+                        <table className="min-w-full divide-y divide-slate-200">
+                            <thead className="bg-slate-50">
                                 <tr>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                                         Email
                                     </th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                                         Role
                                     </th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                                         Node
                                     </th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                                        Terms
+                                    </th>
+                                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                                         Status
                                     </th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-6 py-3 text-right text-xs font-semibold uppercase tracking-wider text-slate-500">
                                         Actions
                                     </th>
                                 </tr>
                             </thead>
-                            <tbody className="bg-white divide-y divide-gray-200">
-                                {users.map((user) => (
-                                    <tr key={user.id} className="hover:bg-gray-50">
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            <div className="text-sm font-medium text-gray-900">
-                                                {user.email}
-                                            </div>
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            <span className={`px-2 py-1 text-xs font-semibold rounded-full ${user.role === 'SU'
-                                                ? 'bg-purple-100 text-purple-800'
-                                                : 'bg-blue-100 text-blue-800'
-                                                }`}>
-                                                {user.role}
-                                            </span>
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                            {user.nodeName || 'All Nodes'}
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            <span className={`px-2 py-1 text-xs font-semibold rounded-full ${user.isActive
-                                                ? 'bg-green-100 text-green-800'
-                                                : 'bg-gray-100 text-gray-800'
-                                                }`}>
-                                                {user.isActive ? 'Active' : 'Inactive'}
-                                            </span>
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm">
-                                            <button
-                                                onClick={() => handleEdit(user)}
-                                                className="text-blue-600 hover:text-blue-900 mr-3"
-                                            >
-                                                Edit
-                                            </button>
-                                            <button
-                                                onClick={() => handleDelete(user.id)}
-                                                className="text-red-600 hover:text-red-900"
-                                            >
-                                                Delete
-                                            </button>
-                                        </td>
-                                    </tr>
-                                ))}
+                            <tbody className="bg-white divide-y divide-slate-200">
+                                {users.map((user) => {
+                                    const termsTitle = user.termsVersion
+                                        ? `Accepted ${user.termsVersion}${
+                                              user.termsAcceptedAt
+                                                  ? ` on ${new Date(user.termsAcceptedAt).toLocaleDateString()}`
+                                                  : ''
+                                          }`
+                                        : 'Pending Terms acceptance';
+                                    return (
+                                        <tr key={user.id} className="hover:bg-slate-50/80 transition-colors">
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <div className="text-sm font-medium text-slate-900">
+                                                    {user.email}
+                                                </div>
+                                                {user.fullName && (
+                                                    <div className="text-xs text-slate-500">{user.fullName}</div>
+                                                )}
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <span className={user.role === 'SU' ? 'badge-primary-solid' : 'badge-primary'}>
+                                                    {user.role}
+                                                </span>
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-600">
+                                                {user.nodeName || 'All Nodes'}
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                {user.termsVersion ? (
+                                                    <span className="badge-emerald" title={termsTitle}>
+                                                        <Check className="w-3 h-3" aria-hidden="true" />
+                                                        Terms &#10003;
+                                                    </span>
+                                                ) : (
+                                                    <span className="badge-amber" title={termsTitle}>
+                                                        <Clock className="w-3 h-3" aria-hidden="true" />
+                                                        Pending Terms
+                                                    </span>
+                                                )}
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <span className={user.isActive ? 'badge-emerald' : 'badge-neutral'}>
+                                                    {user.isActive ? 'Active' : 'Inactive'}
+                                                </span>
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap text-right text-sm space-x-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleEdit(user)}
+                                                    className="btn-secondary btn-xs"
+                                                >
+                                                    Edit
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDelete(user.id)}
+                                                    className="btn-danger-outline btn-xs"
+                                                >
+                                                    Delete
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
                             </tbody>
                         </table>
                         {users.length === 0 && (
-                            <div className="text-center py-8 text-gray-500">
+                            <div className="text-center py-8 text-slate-500">
                                 No users found
                             </div>
                         )}

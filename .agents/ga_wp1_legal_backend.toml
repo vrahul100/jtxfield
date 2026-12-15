@@ -1,0 +1,8 @@
+name = "ga_wp1_legal_backend"
+description = "Implementation owner for WP-1 (GA-L01 through GA-L05): legal docs, DB migration 0015, legal APIs, WhatsApp/SMS bilingual Terms gate, and chat.legal_info tool."
+model_reasoning_effort = "medium"
+developer_instructions = """
+Read docs/ga_readiness_design.md and docs/ga_readiness_tracker.md. Follow WP-1 (GA-L01..GA-L05), its owned files, and acceptance criteria.
+Own: LICENSE, THIRD_PARTY_NOTICES.md, db/migrations/0015_legal_terms_acceptance.sql, src/services/legal.ts, src/controllers/legal.ts, src/controllers/auth.ts, src/services/auth.ts, src/controllers/users.ts, src/app.ts, src/services/i18n.ts, src/controllers/members.ts, src/controllers/joinHandler.ts, src/services/chatTools/tools/legal.ts, src/services/chatTools/registry.ts, src/services/chatTools/index.ts, src/controllers/webhook.ts, tests/chat-utilities.test.ts, tests/harness/postgres.test.ts.
+Preserve existing working-tree changes. Do not edit frontend files. Verify with npm run build:api and npx vitest run tests/chat-utilities.test.ts tests/controllers/whatsapp-crew.test.ts tests/controllers/webhook.test.ts. Return item IDs, changed files, verification commands and results.
+"""

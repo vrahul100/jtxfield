@@ -1,10 +1,28 @@
 import { Context } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { Sql } from 'postgres';
-import { authenticateUser } from '../services/auth.js';
+import { authenticateUser, getUserById, type User } from '../services/auth.js';
 import { createSession, deleteSession, setSessionCookie, clearSessionCookie, getSession } from '../middleware/auth.js';
-import { getUserById } from '../services/auth.js';
+import {
+    CURRENT_PRIVACY_VERSION,
+    CURRENT_TERMS_VERSION,
+    recordUserTermsAcceptance,
+    requiresTermsAcceptance,
+} from '../services/legal.js';
 import { getRequestBody } from '../utils/request.js';
+
+export function serializeAuthUser(user: User) {
+    return {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        nodeId: user.nodeId,
+        fullName: user.fullName,
+        termsAcceptedAt: user.termsAcceptedAt ?? null,
+        termsVersion: user.termsVersion ?? null,
+        requiresTermsAcceptance: requiresTermsAcceptance(user.termsVersion),
+    };
+}
 
 /**
  * POST /api/auth/login
@@ -41,13 +59,7 @@ export async function login(c: Context, sql: Sql) {
 
         // Return user (without password hash)
         return c.json({
-            user: {
-                id: user.id,
-                email: user.email,
-                role: user.role,
-                nodeId: user.nodeId,
-                fullName: user.fullName,
-            },
+            user: serializeAuthUser(user),
         });
     } catch (error: any) {
         console.error('[Auth] Login error:', error);
@@ -104,16 +116,58 @@ export async function checkSession(c: Context, sql: Sql) {
 
         // Return user (without password hash)
         return c.json({
-            user: {
-                id: user.id,
-                email: user.email,
-                role: user.role,
-                nodeId: user.nodeId,
-                fullName: user.fullName,
-            },
+            user: serializeAuthUser(user),
         });
     } catch (error: any) {
         console.error('[Auth] Session check error:', error);
+        return c.json({ error: 'Internal server error' }, 500);
+    }
+}
+
+/**
+ * POST /api/auth/accept-terms
+ * Record authenticated Web user's acceptance of the current Terms & Privacy Policy
+ */
+export async function acceptTerms(c: Context, sql: Sql) {
+    try {
+        const user: User = c.get('user');
+        const body = await getRequestBody(c);
+        const { termsVersion, privacyVersion } = body ?? {};
+
+        if (termsVersion && termsVersion !== CURRENT_TERMS_VERSION) {
+            return c.json({
+                error: 'Outdated terms version. Please refresh and review the latest Terms.',
+            }, 400);
+        }
+
+        const ipAddress = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
+            || c.req.header('x-real-ip')
+            || null;
+        const userAgent = c.req.header('user-agent') || null;
+
+        await recordUserTermsAcceptance(sql, {
+            userId: user.id,
+            nodeId: user.nodeId,
+            channel: 'web_gate',
+            ipAddress,
+            userAgent,
+            termsVersion: CURRENT_TERMS_VERSION,
+            privacyVersion: typeof privacyVersion === 'string' && privacyVersion
+                ? privacyVersion
+                : CURRENT_PRIVACY_VERSION,
+        });
+
+        const freshUser = await getUserById(sql, user.id);
+        if (!freshUser) {
+            return c.json({ error: 'User not found' }, 404);
+        }
+
+        return c.json({
+            success: true,
+            user: serializeAuthUser(freshUser),
+        });
+    } catch (error: any) {
+        console.error('[Auth] Accept terms error:', error);
         return c.json({ error: 'Internal server error' }, 500);
     }
 }

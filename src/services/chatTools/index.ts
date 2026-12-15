@@ -51,6 +51,7 @@ export {
 export { parseTranslateCommand, translateTextWithGroq, translateTool } from './tools/translate.js';
 export { parseLanguagePreferenceCommand, languagePreferenceTool } from './tools/languagePreference.js';
 export { locationConsentTool } from './tools/locationConsent.js';
+export { parseLegalInfoCommand, legalInfoTool } from './tools/legal.js';
 export { parseWorkerSelfServiceCommand, workerSelfServiceTool } from './tools/workerSelfService.js';
 export { parseSiteDirectoryCommand, siteDirectoryTool } from './tools/siteDirectory.js';
 export { parseHelpCommand, helpTool } from './tools/help.js';

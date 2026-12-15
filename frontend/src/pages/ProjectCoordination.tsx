@@ -34,11 +34,11 @@ interface ProjectData {
 function statusPillClass(status: string): string {
     switch (status) {
         case 'blocked':
-            return 'bg-red-100 text-red-800 border-red-200';
+            return 'bg-rose-100 text-rose-800 border-rose-200';
         case 'overdue':
             return 'bg-amber-100 text-amber-900 border-amber-200';
         case 'active':
-            return 'bg-sky-100 text-sky-800 border-sky-200';
+            return 'bg-primary-100 text-primary-800 border-primary-200';
         case 'completed':
             return 'bg-emerald-100 text-emerald-800 border-emerald-200';
         default:
@@ -92,10 +92,10 @@ export function ProjectCoordination() {
     const goals: Goal[] | null = data?.goals ? sortGoals(data.goals) : data ? data.goals : null;
 
     return <Layout><div className="mx-auto w-full max-w-6xl space-y-5 pb-12">
-        <Link to="/projects" className="text-sm font-semibold text-sky-800 hover:underline">← Projects</Link>
+        <Link to="/projects" className="text-sm font-semibold text-primary-700 hover:text-primary-800 hover:underline">← Sites</Link>
         {id && <ProjectViewTabs projectId={id} />}
         <header className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-3xl font-bold text-slate-900">{data?.project.name ?? 'Project activity'}</h1>
+            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">{data?.project.name ?? 'Project activity'}</h1>
             <button
                 className="btn-secondary btn-sm disabled:opacity-60"
                 onClick={() => setRefresh((n) => n + 1)}
@@ -105,33 +105,33 @@ export function ProjectCoordination() {
                 Refresh
             </button>
         </header>
-        {error && <p role="alert" className="card p-4 text-red-700">{error}</p>}
-        {!error && !data && <p role="status">Loading project…</p>}
+        {error && <p role="alert" className="card p-4 text-rose-700 bg-rose-50 border-rose-200">{error}</p>}
+        {!error && !data && <p role="status" className="text-slate-600">Loading project…</p>}
         {data && <div className="grid items-start gap-5 lg:grid-cols-[2fr_3fr]">
             <section className="card p-5">
-                <h2 className="mb-4 text-xl font-semibold">Project plan</h2>
-                {goals === null ? <p>Project plan tracking is unavailable for this workspace.</p>
-                    : goals.length === 0 ? <p>No plan items recorded for this project.</p>
-                    : <ul className="divide-y">{goals.map(goal => <li key={goal.id} className="space-y-1 py-3">
-                        <h3 className="font-semibold">{goal.objective}</h3>
+                <h2 className="mb-4 text-xl font-semibold text-slate-900">Project plan</h2>
+                {goals === null ? <p className="text-slate-600">Project plan tracking is unavailable for this workspace.</p>
+                    : goals.length === 0 ? <p className="text-slate-500">No plan items recorded for this project.</p>
+                    : <ul className="divide-y divide-slate-200">{goals.map(goal => <li key={goal.id} className="space-y-1 py-3">
+                        <h3 className="font-semibold text-slate-900">{goal.objective}</h3>
                         <p className="text-sm text-slate-600 flex flex-wrap items-center gap-2">
                             <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold capitalize ${statusPillClass(goal.status)}`}>
                                 {goal.status}
                             </span>
                             <span>Revision {goal.revision}</span>
                         </p>
-                        <p className="text-sm">{goal.owner ?? 'Owner unassigned'}{goal.deadline_at && ` · Due ${new Date(goal.deadline_at).toLocaleString()}`}</p>
+                        <p className="text-sm text-slate-700">{goal.owner ?? 'Owner unassigned'}{goal.deadline_at && ` · Due ${new Date(goal.deadline_at).toLocaleString()}`}</p>
                     </li>)}</ul>}
             </section>
             <section className="card p-5">
-                <h2 className="text-xl font-semibold">Recent crew updates</h2>
-                {data.reports.length === 0 ? <p className="mt-4">No crew updates recorded for this project.</p>
-                    : <ul className="divide-y">{data.reports.map(report => <li key={report.id} className="space-y-1 py-4">
+                <h2 className="text-xl font-semibold text-slate-900">Recent crew updates</h2>
+                {data.reports.length === 0 ? <p className="mt-4 text-slate-500">No crew updates recorded for this project.</p>
+                    : <ul className="divide-y divide-slate-200">{data.reports.map(report => <li key={report.id} className="space-y-1 py-4">
                         <div className="flex flex-wrap justify-between gap-2">
-                            <strong>{report.worker ?? 'Crew member'}</strong>
-                            <Link className="text-sky-800 hover:underline" to={`/tickets/${report.id}`}>Ticket #{report.id}</Link>
+                            <strong className="text-slate-900">{report.worker ?? 'Crew member'}</strong>
+                            <Link className="text-primary-700 hover:text-primary-800 hover:underline font-medium" to={`/tickets/${report.id}`}>Ticket #{report.id}</Link>
                         </div>
-                        <p>{report.summary || 'Update with no text summary'}</p>
+                        <p className="text-slate-800">{report.summary || 'Update with no text summary'}</p>
                         <p className="text-sm text-slate-600">{new Date(report.created_at).toLocaleString()} · {report.hours == null ? 'Hours unreported' : `${Number(report.hours)} h`} · {report.status.replace(/_/g, ' ')}</p>
                         {report.is_flagged && report.flag_reason && <p className="text-sm text-amber-800">Review requested · {report.flag_reason}</p>}
                     </li>)}</ul>}

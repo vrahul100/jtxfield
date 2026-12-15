@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, Camera, ChevronRight, ClipboardCheck, MessageCircle, Mic, RefreshCw, UserPlus } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../hooks/useAuth';
@@ -106,11 +106,11 @@ function InviteWorker({ workspaceId, onSaved }: { workspaceId: number; onSaved: 
     );
 }
 
-function WorkLogRow({ log, formatter }: { log: WorkLog; formatter: Intl.DateTimeFormat }) {
+function WorkLogRow({ log, formatter, from }: { log: WorkLog; formatter: Intl.DateTimeFormat; from: string }) {
     const needsReview = log.flagged || log.status === 'flagged' || log.status === 'pending_review';
     return (
         <li>
-            <Link to={`/tickets/${log.id}`} className="group flex items-center gap-3 px-4 py-4 hover:bg-primary-50 sm:px-5">
+            <Link to={`/tickets/${log.id}`} state={{ from }} className="group flex items-center gap-3 px-4 py-4 hover:bg-slate-50/80 sm:px-5 transition-colors">
                 <div className="min-w-0 flex-1">
                     <span className="font-semibold text-slate-900">{log.worker || 'Crew member'}</span>
                     {log.summary && <p className="mt-1 line-clamp-2 text-sm text-slate-700">{log.summary}</p>}
@@ -133,6 +133,7 @@ function WorkLogRow({ log, formatter }: { log: WorkLog; formatter: Intl.DateTime
 
 export function CrewDesk() {
     const { user } = useAuth();
+    const location = useLocation();
     const [params, setParams] = useSearchParams();
     const nodeId = user?.role === 'SU' ? params.get('nodeId') ?? '' : '';
     const [refresh, setRefresh] = useState(0);
@@ -211,10 +212,15 @@ export function CrewDesk() {
                     </label>
                 )}
 
-                {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-900">
+                {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-900">
                     {activity ? 'Refresh failed. Showing the last loaded activity.' : error}
                 </p>}
-                {!current && loading && <p role="status" className="text-sm text-slate-600">Loading crew activity…</p>}
+                {!current && loading && (
+                    <div role="status" className="card flex items-center gap-2 p-5 text-sm text-slate-600">
+                        <RefreshCw className="h-4 w-4 motion-safe:animate-spin text-primary-600" aria-hidden="true" />
+                        Loading crew activity…
+                    </div>
+                )}
                 {current && !workspace && <p className="card p-5 text-sm text-slate-600">Choose a workspace to see its crew and work logs.</p>}
 
                 {workspace && activity && (
@@ -230,7 +236,10 @@ export function CrewDesk() {
                             <section className="card p-4 sm:p-5" aria-labelledby="crew-activity">
                                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                                     <h2 id="crew-activity" className="text-lg font-bold text-primary-950">Crew activity</h2>
-                                    <Link to={workspaceQuery ? `/members?${workspaceQuery}` : '/members'} className="text-sm font-semibold text-primary-700 hover:underline">Crew directory</Link>
+                                    <div className="flex items-center gap-3">
+                                        <Link to="/projects" className="text-sm font-semibold text-primary-700 hover:underline">Sites</Link>
+                                        <Link to={workspaceQuery ? `/members?${workspaceQuery}` : '/members'} className="text-sm font-semibold text-primary-700 hover:underline">Crew directory</Link>
+                                    </div>
                                 </div>
                                 <dl className="mt-3 divide-y divide-slate-100 text-sm text-slate-700">
                                     <div className="flex justify-between gap-3 py-2"><dt>Messaged in the last {current.activityWindowDays} days</dt><dd className="font-bold tabular-nums text-emerald-800">{activity.recentlyMessaged}</dd></div>
@@ -264,7 +273,14 @@ export function CrewDesk() {
                                 </div>
                                 {activity.recentLogs.length ? (
                                     <ul className="divide-y divide-primary-100 border-t border-primary-100">
-                                        {activity.recentLogs.map(log => <WorkLogRow key={log.id} log={log} formatter={formatter} />)}
+                                        {activity.recentLogs.map(log => (
+                                            <WorkLogRow
+                                                key={log.id}
+                                                log={log}
+                                                formatter={formatter}
+                                                from={`${location.pathname}${location.search}`}
+                                            />
+                                        ))}
                                     </ul>
                                 ) : <p className="px-4 pb-4 text-sm text-slate-600 sm:px-5">Work logged through WhatsApp or SMS will appear here.</p>}
                             </section>

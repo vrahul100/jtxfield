@@ -1,4 +1,5 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import {
     X,
     Check,
@@ -21,6 +22,7 @@ import {
     Send,
     ShieldCheck,
     RotateCcw,
+    ArrowUpRight,
 } from 'lucide-react';
 import { AudioPlayerChip } from './AudioPlayerChip';
 import { ImageLightbox } from './ImageLightbox';
@@ -109,6 +111,7 @@ export function TicketDrawer({
     onOverrideLocation,
     onRequestLocationCheck,
 }: TicketDrawerProps) {
+    const location = useLocation();
     const [activeTab, setActiveTab] = useState<'whatsapp' | 'data'>('whatsapp');
     const [lightboxOpen, setLightboxOpen] = useState(false);
     const [lightboxIndex, setLightboxIndex] = useState(0);
@@ -117,6 +120,14 @@ export function TicketDrawer({
     const [showManualForm, setShowManualForm] = useState(false);
     const [overrideNote, setOverrideNote] = useState('');
     const [locationBusy, setLocationBusy] = useState(false);
+
+    useEffect(() => {
+        setMediaSliderIndex(0);
+        setLightboxOpen(false);
+        setLightboxIndex(0);
+        setShowManualForm(false);
+        setOverrideNote('');
+    }, [bucket?.id]);
 
     // Parse image URLs safely
     const parsedImages: string[] = useMemo(() => {
@@ -174,9 +185,9 @@ export function TicketDrawer({
             case 'draft_project':
                 return 'bg-accent-100 text-accent-950 font-bold border-accent-300';
             case 'rejected':
-                return 'bg-rose-600 text-white font-bold border-rose-700 shadow-2xs';
+                return 'bg-rose-600 text-white font-bold border-rose-700 shadow-sm';
             default:
-                return 'bg-slate-700 text-white font-bold border-slate-800 shadow-2xs';
+                return 'bg-slate-700 text-white font-bold border-slate-800 shadow-sm';
         }
     };
 
@@ -230,7 +241,7 @@ export function TicketDrawer({
                 return {
                     badge: 'Manager verified',
                     detail: `Manually verified on-site${by}${captured ? ` at ${captured}` : ''}${note}`,
-                    pillClass: 'bg-indigo-100 text-indigo-900 border-indigo-300',
+                    pillClass: 'bg-primary-100 text-primary-900 border-primary-300',
                 };
             }
             if (status === 'off_site') {
@@ -246,7 +257,7 @@ export function TicketDrawer({
             return {
                 badge: 'Prior job check',
                 detail: `Prior job site check${captured ? ` at ${captured}` : ''}${origin}`,
-                pillClass: 'bg-sky-100 text-sky-900 border-sky-300',
+                pillClass: 'bg-primary-50 text-primary-800 border-primary-200',
             };
         }
         if (status === 'confirmed') {
@@ -348,13 +359,26 @@ export function TicketDrawer({
                             </button>
                         </div>
 
-                        <button
-                            onClick={onClose}
-                            className="p-1 rounded-md text-primary-800 hover:bg-primary-100 transition-colors"
-                            title="Close Drawer"
-                        >
-                            <X className="w-5 h-5" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                            <Link
+                                to={`/tickets/${bucket.id}`}
+                                state={{ from: `${location.pathname}${location.search}` }}
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-primary-700 hover:bg-primary-100 transition-colors"
+                                title="Open full ticket detail page"
+                            >
+                                Full view
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                            </Link>
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                className="p-1 rounded-md text-primary-800 hover:bg-primary-100 transition-colors cursor-pointer"
+                                title="Close Drawer"
+                                aria-label="Close Drawer"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
                     </div>
 
                     {/* Quick Action Toolbar */}
@@ -363,16 +387,18 @@ export function TicketDrawer({
                             {showReviewActions && (
                                 <>
                                     <button
+                                        type="button"
                                         onClick={onSubmit}
-                                        className="inline-flex items-center gap-1 px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                                        className="inline-flex items-center gap-1 px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-bold shadow-sm transition-colors cursor-pointer"
                                         title="Approve & Submit Ticket"
                                     >
                                         <Check className="w-3.5 h-3.5 stroke-[3]" />
                                         Approve & Submit
                                     </button>
                                     <button
+                                        type="button"
                                         onClick={onReject}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 rounded-md text-xs font-bold transition-colors cursor-pointer"
+                                        className="btn-danger-outline btn-xs"
                                         title="Reject Ticket"
                                     >
                                         <X className="w-3.5 h-3.5 stroke-[3]" />
@@ -382,6 +408,7 @@ export function TicketDrawer({
                             )}
 
                             <button
+                                type="button"
                                 onClick={onToggleChange}
                                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold border transition-colors cursor-pointer ${
                                     bucket.potential_change
@@ -395,8 +422,9 @@ export function TicketDrawer({
                             </button>
 
                             <button
+                                type="button"
                                 onClick={onEdit}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-primary-50 text-primary-900 border border-primary-200 rounded-md text-xs font-bold transition-colors cursor-pointer"
+                                className="btn-secondary btn-xs"
                                 title="Edit Project & Classification"
                             >
                                 <Pencil className="w-3.5 h-3.5" />
@@ -413,6 +441,7 @@ export function TicketDrawer({
                 {/* 2. Drawer Tab Switcher */}
                 <div className="flex border-b border-primary-200 bg-primary-100 px-4 pt-1.5 flex-shrink-0">
                     <button
+                        type="button"
                         onClick={() => setActiveTab('whatsapp')}
                         className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-extrabold border-b-2 transition-all cursor-pointer ${
                             activeTab === 'whatsapp'
@@ -430,6 +459,7 @@ export function TicketDrawer({
                     </button>
 
                     <button
+                        type="button"
                         onClick={() => setActiveTab('data')}
                         className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-extrabold border-b-2 transition-all cursor-pointer ${
                             activeTab === 'data'
@@ -459,20 +489,23 @@ export function TicketDrawer({
                                 </div>
                                 <div className="flex items-center gap-1.5">
                                     <button
+                                        type="button"
                                         onClick={onEdit}
-                                        className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded text-xs font-bold cursor-pointer"
+                                        className="btn-secondary btn-xs"
                                     >
                                         Edit / Override
                                     </button>
                                     <button
+                                        type="button"
                                         onClick={onSubmit}
-                                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold cursor-pointer"
+                                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer"
                                     >
                                         Approve & Submit
                                     </button>
                                     <button
+                                        type="button"
                                         onClick={onReject}
-                                        className="px-2.5 py-1 bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 rounded text-xs font-bold cursor-pointer"
+                                        className="btn-danger-outline btn-xs"
                                     >
                                         Reject
                                     </button>
@@ -483,7 +516,7 @@ export function TicketDrawer({
 
                     {/* Inconsistency & Flagged Alert Card (Only while actively flagged) */}
                     {bucket.is_flagged && (
-                        <div className="p-3.5 bg-amber-50/90 border-2 border-amber-300 rounded-xl shadow-xs space-y-2.5 animate-in fade-in slide-in-from-top-1 duration-150">
+                        <div className="p-3.5 bg-amber-50/90 border-2 border-amber-300 rounded-xl shadow-sm space-y-2.5 animate-in fade-in slide-in-from-top-1 duration-150">
                             <div className="flex items-start justify-between gap-2">
                                 <div className="flex items-center gap-2">
                                     <div className="w-6 h-6 rounded-full bg-amber-200 flex items-center justify-center text-amber-900 flex-shrink-0">
@@ -493,15 +526,16 @@ export function TicketDrawer({
                                         <span className="text-xs font-black uppercase tracking-wider text-amber-950 block">
                                             Inconsistency Flagged
                                         </span>
-                                        <span className="inline-block px-2 py-0.2 rounded text-[10px] font-bold uppercase bg-amber-200/70 text-amber-900 border border-amber-300 mt-0.5">
+                                        <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-200/70 text-amber-900 border border-amber-300 mt-0.5">
                                             {bucket.flag_type ? bucket.flag_type.replace(/_/g, ' ') : 'Review Required'}
                                         </span>
                                     </div>
                                 </div>
                                 {onSubmit && (
                                     <button
+                                        type="button"
                                         onClick={onSubmit}
-                                        className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded text-xs font-bold shadow-2xs transition-colors flex items-center gap-1 cursor-pointer"
+                                        className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded text-xs font-bold shadow-sm transition-colors flex items-center gap-1 cursor-pointer"
                                         title="Resolve Flag & Approve"
                                     >
                                         <Check className="w-3 h-3" />
@@ -517,8 +551,9 @@ export function TicketDrawer({
                             <div className="pt-2 border-t border-amber-200/80 flex items-center justify-between text-[11px] text-amber-800 pl-8">
                                 <span>Manager Review: Verify whether to keep AI scope or adjust hours.</span>
                                 <button
+                                    type="button"
                                     onClick={onEdit}
-                                    className="text-sky-700 font-bold hover:underline cursor-pointer"
+                                    className="text-primary-700 font-bold hover:underline cursor-pointer"
                                 >
                                     Adjust Details →
                                 </button>
@@ -546,7 +581,7 @@ export function TicketDrawer({
                                                 className={`flex flex-col ${isUser ? 'items-start' : 'items-end'}`}
                                             >
                                                 <div
-                                                    className={`max-w-[88%] rounded-2xl px-4 py-2.5 shadow-xs space-y-1.5 ${
+                                                    className={`max-w-[88%] rounded-2xl px-4 py-2.5 shadow-sm space-y-1.5 ${
                                                         isUser
                                                             ? 'bg-white text-slate-950 rounded-tl-sm border border-primary-200'
                                                             : 'bg-accent-100 text-slate-950 rounded-tr-sm border border-accent-300'
@@ -581,7 +616,7 @@ export function TicketDrawer({
                                                                             key={imgIdx}
                                                                             type="button"
                                                                             onClick={() => openLightbox(imgIdx)}
-                                                                            className="relative group overflow-hidden rounded-lg border border-slate-300 aspect-4/3 cursor-pointer shadow-xs"
+                                                                            className="relative group overflow-hidden rounded-lg border border-slate-300 aspect-[4/3] cursor-pointer shadow-sm"
                                                                         >
                                                                             <img
                                                                                 src={imgUrl}
@@ -633,7 +668,7 @@ export function TicketDrawer({
                                                                 key={imgIdx}
                                                                 type="button"
                                                                 onClick={() => openLightbox(imgIdx)}
-                                                                className="relative group overflow-hidden rounded-lg border border-slate-300 aspect-4/3 cursor-pointer shadow-xs"
+                                                                className="relative group overflow-hidden rounded-lg border border-slate-300 aspect-[4/3] cursor-pointer shadow-sm"
                                                             >
                                                                 <img
                                                                     src={imgUrl}
@@ -673,11 +708,11 @@ export function TicketDrawer({
 
                             {/* Voice Transcriptions Card */}
                             {parsedTranscripts.length > 0 && (
-                                <div className="p-4 bg-purple-50/80 rounded-xl border border-purple-200 shadow-xs space-y-2.5">
+                                <div className="p-4 bg-primary-50/70 rounded-xl border border-primary-200 shadow-sm space-y-2.5">
                                     <div className="flex items-center justify-between">
-                                        <div className="flex items-center gap-2 text-purple-950 text-xs font-bold uppercase tracking-wider">
-                                            <div className="w-5 h-5 rounded-full bg-purple-200 flex items-center justify-center">
-                                                <Mic className="w-3 h-3 text-purple-800" />
+                                        <div className="flex items-center gap-2 text-primary-950 text-xs font-bold uppercase tracking-wider">
+                                            <div className="w-5 h-5 rounded-full bg-primary-100 flex items-center justify-center">
+                                                <Mic className="w-3 h-3 text-primary-700" />
                                             </div>
                                             <span>Voice Transcription</span>
                                         </div>
@@ -688,7 +723,7 @@ export function TicketDrawer({
                                                 setCopiedTranscript(true);
                                                 setTimeout(() => setCopiedTranscript(false), 2000);
                                             }}
-                                            className="inline-flex items-center gap-1 text-xs font-semibold text-purple-800 hover:text-purple-950 bg-purple-100 hover:bg-purple-200 px-2 py-1 rounded-md transition-colors cursor-pointer"
+                                            className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700 hover:text-primary-950 bg-primary-100 hover:bg-primary-200 px-2 py-1 rounded-md transition-colors cursor-pointer"
                                             title="Copy full transcript"
                                         >
                                             {copiedTranscript ? (
@@ -706,7 +741,7 @@ export function TicketDrawer({
                                     </div>
                                     <div className="space-y-2">
                                         {parsedTranscripts.map((t, idx) => (
-                                            <div key={idx} className="p-3 bg-white rounded-lg border border-purple-200/80 shadow-2xs">
+                                            <div key={idx} className="p-3 bg-white rounded-lg border border-primary-200/80 shadow-sm">
                                                 <p className="text-sm text-slate-900 leading-relaxed font-normal">
                                                     "{t}"
                                                 </p>
@@ -725,10 +760,10 @@ export function TicketDrawer({
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 
                                 {/* Left: Media Slider Card */}
-                                <div className="card p-2 bg-white border-2 border-slate-200 shadow-2xs flex flex-col justify-between overflow-hidden">
+                                <div className="card p-2 bg-white border-2 border-slate-200 shadow-sm flex flex-col justify-between overflow-hidden">
                                     <div className="flex items-center justify-between gap-1 mb-1">
                                         <div className="flex items-center gap-1 text-[11px] font-black text-slate-900 uppercase tracking-wider">
-                                            <ImageIcon className="w-3.5 h-3.5 text-sky-600" />
+                                            <ImageIcon className="w-3.5 h-3.5 text-primary-600" />
                                             <span>Media</span>
                                             {allMedia.length > 0 && (
                                                 <span className="text-[10px] text-slate-500 font-bold">
@@ -771,9 +806,9 @@ export function TicketDrawer({
                                                 </div>
                                             ) : (
                                                 /* Audio in slider */
-                                                <div className="w-full h-full p-2 bg-gradient-to-br from-sky-950 to-slate-900 flex flex-col justify-center items-center text-center">
-                                                    <Volume2 className="w-4 h-4 text-sky-400 mb-1" />
-                                                    <span className="text-[10px] font-bold text-sky-200 mb-1">
+                                                <div className="w-full h-full p-2 bg-gradient-to-br from-primary-950 to-slate-900 flex flex-col justify-center items-center text-center">
+                                                    <Volume2 className="w-4 h-4 text-primary-300 mb-1" />
+                                                    <span className="text-[10px] font-bold text-primary-100 mb-1">
                                                         Voice Recording {(allMedia[mediaSliderIndex].audioIndex || 0) + 1}
                                                     </span>
                                                     <AudioPlayerChip 
@@ -821,7 +856,7 @@ export function TicketDrawer({
                                 </div>
 
                                 {/* Right: User Text & AI Analysis Card */}
-                                <div className="card p-2.5 bg-white border-2 border-sky-200/90 shadow-2xs flex flex-col justify-between h-auto space-y-1.5">
+                                <div className="card p-2.5 bg-white border-2 border-primary-200 shadow-sm flex flex-col justify-between h-auto space-y-1.5">
                                     <div className="space-y-2">
                                         {/* 1. User Entered Raw Text */}
                                         <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
@@ -835,10 +870,10 @@ export function TicketDrawer({
                                         </div>
 
                                         {/* 2. AI Work Summary */}
-                                        <div className="bg-sky-50/80 p-2.5 rounded-lg border border-sky-200">
+                                        <div className="bg-primary-50/80 p-2.5 rounded-lg border border-primary-200">
                                             <div className="flex items-center justify-between gap-1 mb-1">
-                                                <div className="flex items-center gap-1 text-sky-950 text-xs font-bold uppercase tracking-wider">
-                                                    <Sparkles className="w-3.5 h-3.5 text-sky-600" />
+                                                <div className="flex items-center gap-1 text-primary-950 text-xs font-bold uppercase tracking-wider">
+                                                    <Sparkles className="w-3.5 h-3.5 text-primary-600" />
                                                     <span>AI Scope Summary</span>
                                                 </div>
                                                 {bucket.clarity_score !== null && bucket.clarity_score !== undefined && (
@@ -847,7 +882,7 @@ export function TicketDrawer({
                                                     </span>
                                                 )}
                                             </div>
-                                            <p className="text-sm text-sky-950 font-semibold leading-relaxed">
+                                            <p className="text-sm text-primary-950 font-semibold leading-relaxed">
                                                 {bucket.summary || 'Awaiting classification'}
                                             </p>
                                         </div>
@@ -856,7 +891,7 @@ export function TicketDrawer({
                                     {/* Scope & Project Tags */}
                                     <div className="pt-1 border-t border-slate-100 flex items-center gap-1 flex-wrap">
                                         {bucket.project_name && (
-                                            <span className="badge-sky truncate max-w-[140px]">
+                                            <span className="badge-primary truncate max-w-[140px]">
                                                 {bucket.project_name}
                                             </span>
                                         )}
@@ -872,10 +907,10 @@ export function TicketDrawer({
 
                             {/* Site Verification & Message Timestamps Card */}
 
-                            <div className="card p-2.5 bg-orange-100 border border-slate-200 shadow-2xs space-y-2">
+                            <div className="card p-2.5 bg-white border-2 border-slate-200 shadow-sm space-y-2">
                                 <div className="flex items-center justify-between gap-2">
                                     <div className="flex items-center gap-1.5 text-slate-900 text-[11px] font-black uppercase tracking-wider">
-                                        <MapPin className="w-3.5 h-3.5 text-sky-600" />
+                                        <MapPin className="w-3.5 h-3.5 text-primary-600" />
                                         Site Check &amp; Timestamps
                                     </div>
                                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border ${locationDisplay.pillClass}`}>
@@ -897,83 +932,105 @@ export function TicketDrawer({
                                 {/* Manager Manual Verification & On-Demand Worker GPS Check Controls */}
                                 {(onOverrideLocation || onRequestLocationCheck) && bucket.status !== 'rejected' && bucket.status !== 'cancelled' && (
                                     <div className="pt-2 border-t border-slate-100 space-y-2">
-                                        {bucket.location_source === 'manual_override' ? (
+                                        {bucket.location_source === 'manual_override' && (
                                             <div className="flex items-center justify-between gap-2 flex-wrap">
-                                                <span className="text-[11px] text-indigo-800 font-medium">
+                                                <span className="text-[11px] text-primary-800 font-medium">
                                                     Recorded as manual manager override (not device GPS).
                                                 </span>
-                                                {onOverrideLocation && (
-                                                    <button
-                                                        type="button"
-                                                        disabled={locationBusy}
-                                                        onClick={() => handleManualVerify('not_confirmed')}
-                                                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded border border-slate-300 cursor-pointer disabled:opacity-50"
-                                                    >
-                                                        <RotateCcw className="w-3 h-3" />
-                                                        Revert Override
-                                                    </button>
-                                                )}
-                                            </div>
-                                        ) : (bucket.location_status !== 'confirmed') ? (
-                                            <>
-                                                <div className="flex items-center gap-2 flex-wrap">
+                                                <div className="flex items-center gap-1.5">
                                                     {onOverrideLocation && (
                                                         <button
                                                             type="button"
                                                             disabled={locationBusy}
                                                             onClick={() => setShowManualForm((v) => !v)}
-                                                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-indigo-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 rounded-md cursor-pointer disabled:opacity-50"
+                                                            className="btn-secondary btn-xs"
                                                         >
-                                                            <ShieldCheck className="w-3.5 h-3.5" />
-                                                            Verify On-Site (Manual)
+                                                            <ShieldCheck className="w-3 h-3" />
+                                                            Change
                                                         </button>
                                                     )}
-                                                    {onRequestLocationCheck && (
+                                                    {onOverrideLocation && (
                                                         <button
                                                             type="button"
                                                             disabled={locationBusy}
-                                                            onClick={handleRequestCheck}
-                                                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-sky-900 bg-sky-50 hover:bg-sky-100 border border-sky-300 rounded-md cursor-pointer disabled:opacity-50"
+                                                            onClick={() => handleManualVerify('not_confirmed')}
+                                                            className="btn-secondary btn-xs"
                                                         >
-                                                            <Send className="w-3 h-3" />
-                                                            {locationBusy ? 'Sending...' : 'Request GPS Check'}
+                                                            <RotateCcw className="w-3 h-3" />
+                                                            Reset
                                                         </button>
                                                     )}
                                                 </div>
-                                                {showManualForm && (
-                                                    <div className="p-2.5 rounded-lg bg-indigo-50/70 border border-indigo-200 space-y-2">
-                                                        <label className="block text-[11px] font-bold text-indigo-950">
-                                                            Manual Verification Note (optional — printed on CO packets)
-                                                        </label>
-                                                        <input
-                                                            type="text"
-                                                            value={overrideNote}
-                                                            onChange={(e) => setOverrideNote(e.target.value)}
-                                                            placeholder="e.g. Foreman confirmed on site / basement no GPS signal"
-                                                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-indigo-300 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                                                        />
-                                                        <div className="flex items-center gap-2">
-                                                            <button
-                                                                type="button"
-                                                                disabled={locationBusy}
-                                                                onClick={() => handleManualVerify('confirmed')}
-                                                                className="px-3 py-1 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-md cursor-pointer disabled:opacity-50"
-                                                            >
-                                                                {locationBusy ? 'Saving...' : 'Confirm On-Site (Manual)'}
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                disabled={locationBusy}
-                                                                onClick={() => { setShowManualForm(false); setOverrideNote(''); }}
-                                                                className="px-2.5 py-1 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
-                                                            >
-                                                                Cancel
-                                                            </button>
-                                                        </div>
-                                                    </div>
+                                            </div>
+                                        )}
+
+                                        {bucket.location_source !== 'manual_override' && (
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                {onOverrideLocation && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={locationBusy}
+                                                        onClick={() => setShowManualForm((v) => !v)}
+                                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-primary-900 bg-primary-50 hover:bg-primary-100 border border-primary-300 rounded-md cursor-pointer disabled:opacity-50"
+                                                    >
+                                                        <ShieldCheck className="w-3.5 h-3.5" />
+                                                        Manual GPS Override
+                                                    </button>
                                                 )}
-                                            </>
-                                        ) : null}
+                                                {onRequestLocationCheck && bucket.location_status !== 'confirmed' && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={locationBusy}
+                                                        onClick={handleRequestCheck}
+                                                        className="btn-secondary btn-xs"
+                                                    >
+                                                        <Send className="w-3 h-3" />
+                                                        {locationBusy ? 'Sending...' : 'Request GPS Check'}
+                                                    </button>
+                                                )}
+                                            </div>
+                                        )}
+
+                                        {showManualForm && onOverrideLocation && (
+                                            <div className="p-2.5 rounded-lg bg-primary-50/70 border border-primary-200 space-y-2">
+                                                <label className="block text-[11px] font-bold text-primary-950">
+                                                    Manual Verification Note (optional — printed on CO packets)
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    value={overrideNote}
+                                                    onChange={(e) => setOverrideNote(e.target.value)}
+                                                    placeholder="e.g. Foreman confirmed on site / basement no GPS signal"
+                                                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-primary-300 rounded-md focus:outline-none focus:ring-1 focus:ring-primary-500"
+                                                />
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <button
+                                                        type="button"
+                                                        disabled={locationBusy}
+                                                        onClick={() => handleManualVerify('confirmed')}
+                                                        className="btn-primary btn-xs"
+                                                    >
+                                                        {locationBusy ? 'Saving...' : 'Confirm on-site'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={locationBusy}
+                                                        onClick={() => handleManualVerify('off_site')}
+                                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-amber-950 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-md cursor-pointer disabled:opacity-50"
+                                                    >
+                                                        {locationBusy ? 'Saving...' : 'Mark off-site'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={locationBusy}
+                                                        onClick={() => { setShowManualForm(false); setOverrideNote(''); }}
+                                                        className="btn-ghost btn-xs"
+                                                    >
+                                                        Cancel
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
                                 )}
 
@@ -997,10 +1054,10 @@ export function TicketDrawer({
 
 
                             {/* Metadata & Financials Card (Compact Matrix) */}
-                            <div className="card p-2.5 bg-white border-2 border-slate-200 shadow-xs space-y-2">
+                            <div className="card p-2.5 bg-white border-2 border-slate-200 shadow-sm space-y-2">
                                 <div className="flex items-center justify-between">
                                     <div className="flex items-center gap-1.5 text-slate-900 text-[11px] font-black uppercase tracking-wider">
-                                        <FileText className="w-3.5 h-3.5 text-sky-600" />
+                                        <FileText className="w-3.5 h-3.5 text-primary-600" />
                                         Job & Financial Breakdown
                                     </div>
                                 </div>
@@ -1025,8 +1082,8 @@ export function TicketDrawer({
                                     </div>
 
                                     {/* Logged Hours */}
-                                    <div className="p-1.5 bg-sky-50/70 rounded-md border border-sky-200">
-                                        <span className="text-[9px] font-bold text-sky-800 uppercase tracking-wider block leading-none mb-1">Logged Hours</span>
+                                    <div className="p-1.5 bg-primary-50/70 rounded-md border border-primary-200">
+                                        <span className="text-[9px] font-bold text-primary-800 uppercase tracking-wider block leading-none mb-1">Logged Hours</span>
                                         {onUpdateHours ? (
                                             <div className="flex items-center gap-1">
                                                 <input
@@ -1038,13 +1095,13 @@ export function TicketDrawer({
                                                         const val = e.target.value === '' ? null : parseFloat(e.target.value);
                                                         onUpdateHours(val);
                                                     }}
-                                                    className="w-14 px-1 py-0 text-xs font-black border border-sky-300 rounded bg-white text-sky-950 focus:ring-1 focus:ring-sky-400 focus:outline-none"
+                                                    className="w-14 px-1 py-0 text-xs font-black border border-primary-300 rounded bg-white text-primary-950 focus:ring-1 focus:ring-primary-400 focus:outline-none"
                                                     placeholder="0"
                                                 />
-                                                <span className="text-sky-900 font-bold text-[10px]">hrs</span>
+                                                <span className="text-primary-900 font-bold text-[10px]">hrs</span>
                                             </div>
                                         ) : (
-                                            <span className="font-black text-sky-950 text-xs">
+                                            <span className="font-black text-primary-950 text-xs">
                                                 {bucket.hours !== null ? `${bucket.hours} hrs` : '-'}
                                             </span>
                                         )}
@@ -1053,7 +1110,7 @@ export function TicketDrawer({
                                     {/* Audit Integrity */}
                                     <div className="p-1.5 bg-slate-50 rounded-md border border-slate-200">
                                         <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block leading-none mb-1">Integrity</span>
-                                        <span className={`inline-block px-1.5 py-0.2 rounded text-[9px] border leading-tight ${integrity.color}`}>
+                                        <span className={`inline-block px-1.5 py-0.5 rounded text-[9px] border leading-tight ${integrity.color}`}>
                                             {integrity.label}
                                         </span>
                                     </div>
@@ -1067,9 +1124,9 @@ export function TicketDrawer({
                                         </span>
                                         <span className="text-xs font-black text-slate-900">${rate}/hr</span>
                                     </div>
-                                    <div className="p-1.5 bg-sky-50 rounded-md border border-sky-200">
-                                        <span className="text-[9px] font-bold text-sky-800 uppercase tracking-wider block leading-none mb-0.5">Labor Cost</span>
-                                        <span className="text-xs font-black text-sky-950">
+                                    <div className="p-1.5 bg-primary-50 rounded-md border border-primary-200">
+                                        <span className="text-[9px] font-bold text-primary-800 uppercase tracking-wider block leading-none mb-0.5">Labor Cost</span>
+                                        <span className="text-xs font-black text-primary-950">
                                             ${laborCost.toFixed(2)}
                                         </span>
                                     </div>

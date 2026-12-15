@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
 
@@ -32,8 +33,8 @@ export function SiteCrew({ site, refresh }: { site: Site; refresh: () => Promise
         }
     }
 
-    return <div className="mt-3 border-t pt-3 flex flex-wrap items-start gap-5 text-sm">
-        <label className="flex items-center gap-3 font-medium">
+    return <div className="mt-3 border-t border-slate-200 pt-3 flex flex-wrap items-start gap-5 text-sm">
+        <label className="flex items-center gap-3 font-medium text-slate-700">
             Foreman
             <select className="input-field max-w-56" aria-label={`Foreman for ${site.name}`}
                 disabled={saving || !site.foremen?.length} value={site.foreman_id ?? ''}
@@ -42,11 +43,17 @@ export function SiteCrew({ site, refresh }: { site: Site; refresh: () => Promise
                 {site.foremen?.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
             </select>
         </label>
-        {!site.foremen?.length && <a className="py-2 text-sky-700 underline" href="/members">Add a foreman</a>}
+        {!site.foremen?.length && <Link className="py-2 text-primary-700 hover:text-primary-800 underline font-medium" to="/members">Add a foreman</Link>}
         <details className="py-2">
-            <summary className="cursor-pointer font-medium">On site today ({crew.length})</summary>
-            <p className="mt-1 text-xs text-gray-500">Based on today’s latest check-in or work activity.</p>
-            <ul className="mt-2 space-y-1">{crew.map(person => <li key={person.id}>{person.name}</li>)}</ul>
+            <summary className="cursor-pointer font-medium text-slate-700">On site today ({crew.length})</summary>
+            <p className="mt-1 text-xs text-slate-500">Based on today’s latest check-in or work activity.</p>
+            {crew.length > 0 && (
+                <ul className="mt-2 flex flex-wrap gap-1.5">
+                    {crew.map(person => (
+                        <li key={person.id} className="badge-neutral">{person.name}</li>
+                    ))}
+                </ul>
+            )}
         </details>
     </div>;
 }

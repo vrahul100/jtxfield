@@ -24,6 +24,7 @@ export function Integrations() {
                 body: JSON.stringify({ integrationName: name })
             });
             setSubmitted(prev => [...prev, id]);
+            toast.success(`Early access interest registered for ${name}`);
         } catch (e) {
             toast.error(e instanceof Error ? e.message : 'Failed to register interest');
         } finally {
@@ -33,39 +34,42 @@ export function Integrations() {
 
     return (
         <Layout>
-            <div className="max-w-4xl mx-auto">
-                <div className="mb-8">
-                    <h1 className="text-3xl font-bold text-gray-900 mb-2 flex items-center gap-2">
-                        <Settings2 className="w-8 h-8 text-sky-600" />
+            <div className="max-w-4xl mx-auto py-6 space-y-6">
+                <div>
+                    <h1 className="text-2xl font-bold text-primary-950 flex items-center gap-2">
+                        <Settings2 className="w-6 h-6 text-primary-700" />
                         Integrations
                     </h1>
-                    <p className="text-gray-500">Connect Jentyx with your existing tools. Let us know which connections you need first!</p>
+                    <p className="text-sm text-slate-600 mt-1">
+                        Connect Jentyx with your existing tools. Let us know which connections you need first.
+                    </p>
                 </div>
 
                 <div className="grid md:grid-cols-2 gap-6">
                     {INTEGRATIONS.map(int => (
-                        <div key={int.id} className="card p-6 border-2 border-transparent hover:border-sky-100 transition-colors">
+                        <div key={int.id} className="card p-6 border border-primary-100 hover:border-primary-300 transition-colors">
                             <div className="flex items-start gap-4">
-                                <div className="w-12 h-12 bg-gray-50 rounded-xl flex items-center justify-center text-2xl shrink-0">
+                                <div className="w-12 h-12 bg-primary-50 border border-primary-100 rounded-xl flex items-center justify-center text-2xl shrink-0">
                                     {int.icon}
                                 </div>
-                                <div className="flex-1">
-                                    <h3 className="text-xl font-bold text-gray-900 mb-2">{int.name}</h3>
-                                    <p className="text-gray-600 mb-6">{int.desc}</p>
-                                    
+                                <div className="flex-1 min-w-0">
+                                    <h3 className="text-xl font-bold text-slate-900 mb-2">{int.name}</h3>
+                                    <p className="text-sm text-slate-600 mb-6">{int.desc}</p>
+
                                     {submitted.includes(int.id) ? (
-                                        <div className="flex items-center gap-2 text-green-600 font-medium">
-                                            <CheckCircle2 className="w-5 h-5" />
-                                            Interest Registered!
-                                        </div>
+                                        <span className="badge-emerald">
+                                            <CheckCircle2 className="w-4 h-4" />
+                                            Interest Registered
+                                        </span>
                                     ) : (
-                                        <button 
+                                        <button
+                                            type="button"
                                             onClick={() => handleInterest(int.id, int.name)}
                                             disabled={submitting === int.id}
-                                            className="group flex items-center gap-2 text-sky-600 font-medium hover:text-sky-800 transition-colors"
+                                            className="btn-soft-primary group"
                                         >
-                                            {submitting === int.id ? 'Registering...' : 'Request Early Access'}
-                                            <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                                            <span>{submitting === int.id ? 'Registering...' : 'Request Early Access'}</span>
+                                            <ArrowRight className="w-4 h-4 ml-1.5 group-hover:translate-x-1 transition-transform" />
                                         </button>
                                     )}
                                 </div>

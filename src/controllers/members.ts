@@ -5,13 +5,15 @@ import { sendTwilioMessage } from '../services/twilio.js';
 import { getRequestBody } from '../utils/request.js';
 import { normalizePhoneNumber } from '../utils/normalize.js';
 import { t, getLang } from '../services/i18n.js';
+import { getLegalUrls, recordMemberTermsAcceptance } from '../services/legal.js';
 
 /**
  * Send confirmation request message to member
  */
 async function sendConfirmationMessage(phoneNumber: string, memberName?: string, lang?: string) {
     const name = memberName ? ` ${memberName}` : '';
-    const message = t(lang, 'confirmation_request', { name });
+    const { termsUrl, privacyUrl } = getLegalUrls();
+    const message = t(lang, 'confirmation_request', { name, termsUrl, privacyUrl });
     const logoUrl = process.env.JENTYX_LOGO_URL;
     return sendTwilioMessage(phoneNumber, message, 'whatsapp', logoUrl);
 }
@@ -22,7 +24,8 @@ async function sendConfirmationMessage(phoneNumber: string, memberName?: string,
 async function sendInvitationMessage(phoneNumber: string, memberName?: string, nodeName?: string, lang?: string) {
     const name = memberName ? ` ${memberName}` : '';
     const company = nodeName || 'our team';
-    const message = t(lang, 'invitation', { name, company });
+    const { termsUrl, privacyUrl } = getLegalUrls();
+    const message = t(lang, 'invitation', { name, company, termsUrl, privacyUrl });
     const logoUrl = process.env.JENTYX_LOGO_URL;
     return sendTwilioMessage(phoneNumber, message, 'whatsapp', logoUrl);
 }
@@ -144,7 +147,11 @@ export async function activateMember(
     }
 
     console.log(`[Members] Member #${member.id} activated, assigned to node ${finalNodeId || 'none'}`);
-    return { success: true, member, nodeName };
+    return {
+        success: true,
+        member: { ...member, company_id: finalNodeId || null },
+        nodeName,
+    };
 }
 
 /**
@@ -440,7 +447,11 @@ export async function resendConfirmation(c: Context, sql: Sql) {
  * Called when a pending member replies "CONFIRM"
  * Sets company_id from pending_node_id if an invitation is pending
  */
-export async function confirmMemberByPhone(sql: Sql, phoneNumber: string): Promise<{ success: boolean; member?: any; nodeName?: string }> {
+export async function confirmMemberByPhone(
+    sql: Sql,
+    phoneNumber: string,
+    opts?: { channel?: 'whatsapp' | 'sms'; providerMessageId?: string | null },
+): Promise<{ success: boolean; member?: any; nodeName?: string }> {
     const normalizedPhone = normalizePhoneNumber(phoneNumber);
 
     // Find pending member with this phone
@@ -454,6 +465,16 @@ export async function confirmMemberByPhone(sql: Sql, phoneNumber: string): Promi
         return { success: false };
     }
 
-    return await activateMember(sql, members[0].id, undefined, true);
+    const res = await activateMember(sql, members[0].id, undefined, true);
+    if (res.success) {
+        const activatedNodeId = res.member?.company_id ?? res.member?.pending_node_id ?? null;
+        await recordMemberTermsAcceptance(sql, {
+            memberId: members[0].id,
+            nodeId: activatedNodeId,
+            channel: opts?.channel ?? 'whatsapp',
+            providerMessageId: opts?.providerMessageId ?? null,
+        });
+    }
+    return res;
 }
 

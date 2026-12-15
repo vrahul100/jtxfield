@@ -23,7 +23,14 @@ import {
 import { normalizeTwilioPayload } from '../utils/normalize.js'
 import { rememberPublicBaseUrl } from '../services/locationCheck.js';
 import { getRequestBody } from '../utils/request.js';
-import { t, getLang } from '../services/i18n.js'
+import { t, getLang } from '../services/i18n.js';
+import {
+  CURRENT_TERMS_VERSION,
+  buildBilingualTermsGatePrompt,
+  getLegalUrls,
+  isTermsAcceptanceReply,
+  recordMemberTermsAcceptance,
+} from '../services/legal.js';
 interface Member {
   id: number;
   company_id: number;
@@ -35,16 +42,23 @@ interface Member {
   last_confirmed_project_id: number | null;
   project_confirmed_at: Date | null;
   member_kind?: string | null;
+  terms_accepted_at?: Date | string | null;
+  terms_version?: string | null;
+  terms_accepted_channel?: string | null;
 }
 import { handleJoinRequest } from './joinHandler.js'
 import { confirmMemberByPhone } from './members.js'
 import { applyCrewOnboarding, parseCrewOnboarding } from '../services/foremanAgent/crewOnboarding.js';
 import {
+  helpTool,
+  legalInfoTool,
   locationConsentTool,
   recordConversationTurn,
   recordOutboundMessage,
   runChatTools,
   runSmartChatRouter,
+  type ChatTool,
+  type ChatToolContext,
 } from '../services/chatTools/index.js';
 import { readTwilioContactCard } from '../services/vcard.js';
 import {
@@ -156,10 +170,23 @@ export const handleTwilioWebhook = async (c: Context, sql: Sql) => {
   const normalized = normalizeTwilioPayload(body);
   console.log(`[WEBHOOK] ${normalized.source.toUpperCase()} from ${normalized.sender}`);
 
+  // Derive public base URL from the incoming webhook's forwarded host (e.g., ngrok)
+  // when FRONTEND_URL / PUBLIC_URL / APP_URL are not explicitly configured.
+  const rawFwdHost = c.req.header('x-forwarded-host') || c.req.header('host') || '';
+  const cleanFwdHost = rawFwdHost.split(',')[0].trim();
+  const validFwdHost = cleanFwdHost && !cleanFwdHost.includes('/') && !cleanFwdHost.includes(' ') ? cleanFwdHost : '';
+  const rawFwdProto = c.req.header('x-forwarded-proto') || (validFwdHost.includes('localhost') ? 'http' : 'https');
+  const fwdProto = rawFwdProto === 'http' || rawFwdProto === 'https' ? rawFwdProto : 'https';
+  const webhookBaseUrl = validFwdHost ? `${fwdProto}://${validFwdHost}` : undefined;
+  rememberPublicBaseUrl(webhookBaseUrl);
+
   // 2. CHECK FOR MEMBER CONFIRMATION (before authentication)
   const messageText = normalized.text.trim().toUpperCase();
   if (['YES', 'SI', 'SÍ', 'ACCEPT', 'ACEPTAR'].includes(messageText)) {
-    const confirmResult = await confirmMemberByPhone(sql, normalized.sender);
+    const confirmResult = await confirmMemberByPhone(sql, normalized.sender, {
+      channel: normalized.source === 'sms' ? 'sms' : 'whatsapp',
+      providerMessageId: normalized.messageId || null,
+    });
     if (confirmResult.success) {
       const lang = getLang(confirmResult.member);
       const name = confirmResult.member?.full_name ? `, ${confirmResult.member.full_name}` : '';
@@ -309,24 +336,53 @@ Your message has been saved. An admin will add you to your project soon!`;
   }
 
   // 5c. Privacy right: LOCATION ON / OFF always works even if harness coordination is paused.
-  const consentMatch = locationConsentTool.match({
+  const preGateCtx: ChatToolContext = {
     sql,
     actor: member,
     text: normalized.text,
     hasMedia,
     surface: normalized.source,
-  });
-  if (consentMatch) {
-    const consentOutcome = await locationConsentTool.execute({
-      sql,
-      actor: member,
-      text: normalized.text,
-      hasMedia,
-      surface: normalized.source,
-    }, consentMatch);
-    if (consentOutcome.handled) {
-      return completeAndReply(consentOutcome.reply);
+  };
+  const tryPreGateTool = async <TMatch>(tool: ChatTool<TMatch>) => {
+    const matched = await tool.match(preGateCtx);
+    if (matched === null || matched === undefined) return null;
+    const outcome = await tool.execute(preGateCtx, matched);
+    return outcome.handled ? outcome.reply : null;
+  };
+
+  const consentReply = await tryPreGateTool(locationConsentTool);
+  if (consentReply !== null) {
+    return completeAndReply(consentReply);
+  }
+
+  // 5d. Read-only legal links & help remain available before the Terms gate.
+  const legalReply = await tryPreGateTool(legalInfoTool);
+  if (legalReply !== null) {
+    return completeAndReply(legalReply);
+  }
+  const helpReply = await tryPreGateTool(helpTool);
+  if (helpReply !== null) {
+    return completeAndReply(helpReply);
+  }
+
+  // 5e. First-Message Terms Gate for active unaccepted members.
+  const shouldEnforceTermsGate = process.env.LEGAL_TERMS_GATE_ENABLED !== 'false' && ('terms_version' in member);
+  if (shouldEnforceTermsGate && member.terms_version !== CURRENT_TERMS_VERSION) {
+    const lang = getLang(member) === 'es' ? 'es' : 'en';
+    if (!hasMedia && isTermsAcceptanceReply(normalized.text)) {
+      await recordMemberTermsAcceptance(sql, {
+        memberId: member.id,
+        nodeId: member.company_id,
+        channel: normalized.source === 'sms' ? 'sms' : 'whatsapp',
+        providerMessageId: messageSid,
+      });
+      return completeAndReply(
+        lang === 'es'
+          ? '✅ ¡Gracias! Términos aceptados. Ya estás listo — envía fotos, notas de voz o texto para registrar tu trabajo.'
+          : "✅ Thanks! Terms accepted. You're all set — send photos, voice notes, or text to log work.",
+      );
     }
+    return completeAndReply(buildBilingualTermsGatePrompt(lang, getLegalUrls(webhookBaseUrl)));
   }
 
   if (!isHarnessNodeEnabled(member.company_id)) {
@@ -444,13 +500,6 @@ Your message has been saved. An admin will add you to your project soon!`;
       return reply(foremanTurn.reply);
     }
   }
-
-  // Derive public base URL from the incoming webhook's forwarded host (e.g., ngrok)
-  // when FRONTEND_URL / PUBLIC_URL / APP_URL are not explicitly configured.
-  const fwdHost = c.req.header('x-forwarded-host') || c.req.header('host') || '';
-  const fwdProto = c.req.header('x-forwarded-proto') || (fwdHost.includes('localhost') ? 'http' : 'https');
-  const webhookBaseUrl = fwdHost ? `${fwdProto}://${fwdHost}` : undefined;
-  rememberPublicBaseUrl(webhookBaseUrl);
 
   // Quoted replies take precedence. Unquoted replies fall through from the work logger.
   const crewTurn = await handleCrewWebhookTurn({

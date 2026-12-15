@@ -6,6 +6,7 @@ import {
     parseCrewRosterCommand,
     parseHelpCommand,
     parseLanguagePreferenceCommand,
+    parseLegalInfoCommand,
     parseSiteDirectoryCommand,
     parseSiteManagementCommand,
     parseTranslateCommand,
@@ -17,7 +18,7 @@ import { getMediaValidator } from '../src/validators/MediaValidator.js';
 describe('Chat Tools Registry & Individual Tool Parsers', () => {
     it('registers every chat tool cleanly with unique IDs, explicit risk tiers, roles, and priority order', () => {
         const tools = listChatTools();
-        expect(tools.length).toBe(10);
+        expect(tools.length).toBe(11);
         const ids = tools.map((t) => t.id);
         expect(new Set(ids).size).toBe(ids.length);
         for (let i = 1; i < tools.length; i++) {
@@ -26,6 +27,7 @@ describe('Chat Tools Registry & Individual Tool Parsers', () => {
         expect(ids).toEqual([
             'foreman.pending_action',
             'chat.location_consent',
+            'chat.legal_info',
             'chat.translate',
             'chat.language_preference',
             'chat.worker_self_service',
@@ -83,10 +85,20 @@ describe('Chat Tools Registry & Individual Tool Parsers', () => {
         expect(parseHelpCommand('Help')).toBe(true);
         expect(parseHelpCommand('Ayuda')).toBe(true);
 
+        // legal info tool
+        expect(parseLegalInfoCommand('terms')).toEqual({ topic: 'terms' });
+        expect(parseLegalInfoCommand('Términos!')).toEqual({ topic: 'terms' });
+        expect(parseLegalInfoCommand('privacy policy')).toEqual({ topic: 'privacy' });
+        expect(parseLegalInfoCommand('Política de Privacidad')).toEqual({ topic: 'privacy' });
+        expect(parseLegalInfoCommand('licencia')).toEqual({ topic: 'license' });
+        expect(parseLegalInfoCommand('legal info')).toEqual({ topic: 'all' });
+        expect(parseLegalInfoCommand('#12 terms agreed with client')).toBeNull();
+
         // Work logs must NOT match any utility parser
         for (const workLog of ['4 hours electrical work', 'Electric work 5 h', '1', 'UNDO']) {
             expect(parseTranslateCommand(workLog)).toBeNull();
             expect(parseLanguagePreferenceCommand(workLog)).toBeNull();
+            expect(parseLegalInfoCommand(workLog)).toBeNull();
             expect(parseWorkerSelfServiceCommand(workLog)).toBeNull();
             expect(parseSiteDirectoryCommand(workLog)).toBeNull();
             expect(parseHelpCommand(workLog)).toBeNull();

@@ -21,6 +21,8 @@ import { RateCard } from './pages/RateCard';
 import { ProjectCoordination } from './pages/ProjectCoordination';
 import { ProjectTimeline } from './pages/ProjectTimeline';
 import { LocationCheck } from './pages/LocationCheck';
+import { LegalPage } from './pages/LegalPage';
+import { TermsAcceptanceModal } from './components/TermsAcceptanceModal';
 import './index.css';
 
 function ProtectedRoute({
@@ -34,8 +36,8 @@ function ProtectedRoute({
 
     if (loading) {
         return (
-            <div className="min-h-screen flex items-center justify-center">
-                <div className="text-gray-600">Loading...</div>
+            <div className="min-h-screen flex items-center justify-center bg-primary-50">
+                <div className="text-slate-600">Loading...</div>
             </div>
         );
     }
@@ -46,6 +48,14 @@ function ProtectedRoute({
 
     if (requiredRole && user.role !== requiredRole) {
         return <Navigate to="/crew" replace />;
+    }
+
+    if (user.requiresTermsAcceptance) {
+        return (
+            <div className="min-h-screen bg-gradient-to-br from-primary-100 via-primary-50 to-accent-100 flex items-center justify-center p-4">
+                <TermsAcceptanceModal />
+            </div>
+        );
     }
 
     return <>{children}</>;
@@ -61,6 +71,8 @@ function App() {
                 <Routes>
                     <Route path="/login" element={<Login />} />
                     <Route path="/loc/:token" element={<LocationCheck />} />
+                    <Route path="/legal" element={<Navigate to="/legal/terms" replace />} />
+                    <Route path="/legal/:doc" element={<LegalPage />} />
                     <Route path="/crew" element={<ProtectedRoute><CrewDesk /></ProtectedRoute>} />
                     <Route
                         path="/tickets"

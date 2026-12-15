@@ -11,7 +11,8 @@ import path from 'path'
 import { handleTwilioWebhook } from './controllers/webhook.js'
 import { handleTwilioStatus } from './controllers/twilioStatus.js'
 import { TWILIO_STATUS_PATH } from './harness/channels.js'
-import { login, logout, checkSession } from './controllers/auth.js'
+import { login, logout, checkSession, acceptTerms } from './controllers/auth.js'
+import { getCurrentLegalMetadata } from './controllers/legal.js'
 import { getWorklog, getWorklogById, approveBucket, updateBucket, rejectBucket } from './controllers/worklog.js'
 import { getMembers, approveMember, inviteMember, updateMember, deleteMember, resendConfirmation } from './controllers/members.js'
 import { updateSiteForeman, getProjects, createProject, updateProject, deleteProject, getProjectSummary, getProjectTimeline, generateProjectDailyRollup } from './controllers/projects.js'
@@ -79,10 +80,14 @@ export const createApp = (sql: Sql) => {
     app.get('/api/loc/:token', (c) => getLocationCheckInfo(c, sql))
     app.post('/api/loc/:token', (c) => submitLocationCheck(c, sql))
 
-    // 2. AUTH API (public)
+    // 1c. PUBLIC LEGAL METADATA
+    app.get('/api/legal/current', (c) => getCurrentLegalMetadata(c))
+
+    // 2. AUTH API (public + authenticated terms acceptance)
     app.post('/api/auth/login', (c) => login(c, sql))
     app.post('/api/auth/logout', (c) => logout(c, sql))
     app.get('/api/auth/session', (c) => checkSession(c, sql))
+    app.post('/api/auth/accept-terms', requireAuth(sql), (c) => acceptTerms(c, sql))
 
     app.get('/api/worklog', requireOM(sql), (c) => getWorklog(c, sql))
     app.get('/api/worklog/:id', requireOM(sql), (c) => getWorklogById(c, sql))
@@ -181,19 +186,22 @@ export const createApp = (sql: Sql) => {
     app.get('/api/internal/harness/tick', runHarnessTickRoute)
     app.post('/api/internal/harness/tick', runHarnessTickRoute)
 
-    // 16. LOCAL DEV / SINGLE-TUNNEL SPA SERVING FOR PUBLIC /loc/:token PAGE
+    // 16. LOCAL DEV / SINGLE-TUNNEL SPA SERVING FOR PUBLIC /loc/:token & /legal/* PAGES
     // On Vercel, vercel.json serves frontend/dist directly. Locally (e.g., via ngrok to port 3000),
-    // serving frontend/dist here lets workers tap https://<ngrok>/loc/:token directly from WhatsApp.
+    // serving frontend/dist here lets workers tap https://<ngrok>/loc/:token or /legal/* directly from WhatsApp.
     if (process.env.VERCEL !== '1') {
         const frontendDist = path.resolve(process.cwd(), 'frontend/dist');
-        app.use('/assets/*', serveStatic({ root: './frontend/dist' }));
-        app.get('/loc/:token', (c) => {
+        const serveSpaIndex = (c: Context) => {
             const indexPath = path.join(frontendDist, 'index.html');
             if (!fs.existsSync(indexPath)) {
                 return c.text('Frontend build missing. Run: npm run build --prefix frontend', 503);
             }
             return c.html(fs.readFileSync(indexPath, 'utf-8'));
-        });
+        };
+        app.use('/assets/*', serveStatic({ root: './frontend/dist' }));
+        app.get('/loc/:token', serveSpaIndex);
+        app.get('/legal', serveSpaIndex);
+        app.get('/legal/:doc', serveSpaIndex);
     }
 
     return app

@@ -33,9 +33,9 @@ describe.skipIf(!url)('PostgreSQL harness baseline and persistence', () => {
         if (tables.length) throw new Error('HARNESS_TEST_DATABASE_URL must point to an empty disposable database');
         await Promise.all([migrate(), migrate()]);
         await sql`INSERT INTO nodes (id, name) VALUES (1, 'Construction fixture'), (2, 'Other tenant')`;
-        await sql`INSERT INTO members (id, company_id, phone_number) VALUES (20, 1, '+15550000120')`;
-        await sql`INSERT INTO members (id, company_id, phone_number, member_kind, status)
-            VALUES (10, 1, '+15550000110', 'foreman', 'active'), (11, 1, '+15550000111', 'foreman', 'active')`;
+        await sql`INSERT INTO members (id, company_id, phone_number, terms_version) VALUES (20, 1, '+15550000120', '2026-12-v1')`;
+        await sql`INSERT INTO members (id, company_id, phone_number, member_kind, status, terms_version)
+            VALUES (10, 1, '+15550000110', 'foreman', 'active', '2026-12-v1'), (11, 1, '+15550000111', 'foreman', 'active', '2026-12-v1')`;
         await sql`INSERT INTO projects (id, node_id, name) VALUES (101, 1, 'Westside'), (102, 1, 'City Hall')`;
     });
 
@@ -255,16 +255,18 @@ describe.skipIf(!url)('PostgreSQL harness baseline and persistence', () => {
                 '0011_location_manual_override.sql',
                 '0012_whatsapp_chat_and_foreman_ops.sql',
                 '0013_site_foremen.sql',
+                '0014_chat_context_dial.sql',
+                '0015_legal_terms_acceptance.sql',
             ]);
     });
 
     it('correlates evidence with the coordinator registered by phone and scopes the corrected digest', async () => {
         await sql`INSERT INTO nodes (id, name) VALUES (3, 'Harbor')`;
         await sql`INSERT INTO projects (id, node_id, name) VALUES (301, 3, 'Harbor'), (302, 3, 'Depot')`;
-        await sql`INSERT INTO members (id, company_id, phone_number, full_name, member_kind, status)
-            VALUES (31, 3, '+15550000331', 'Sam', 'foreman', 'active'),
-                   (32, 3, '+15550000332', 'Morgan', 'foreman', 'active'),
-                   (33, 3, '+15550000333', 'Ana', 'worker', 'active')`;
+        await sql`INSERT INTO members (id, company_id, phone_number, full_name, member_kind, status, terms_version)
+            VALUES (31, 3, '+15550000331', 'Sam', 'foreman', 'active', '2026-12-v1'),
+                   (32, 3, '+15550000332', 'Morgan', 'foreman', 'active', '2026-12-v1'),
+                   (33, 3, '+15550000333', 'Ana', 'worker', 'active', '2026-12-v1')`;
         await sql`UPDATE projects SET foreman_id = CASE id WHEN 301 THEN 31 ELSE 32 END WHERE node_id = 3`;
         const app = createApp(sql);
         const send = (from: string, sid: string, text: string) => app.request('/twhook', {
@@ -313,14 +315,14 @@ describe.skipIf(!url)('PostgreSQL harness baseline and persistence', () => {
         await sql`INSERT INTO nodes (id, name) VALUES (4, 'Relay fixture')`;
         await sql`INSERT INTO projects (id, node_id, name) VALUES (401, 4, 'Downtown')`;
         const [foreman] = await sql`INSERT INTO members
-            (id, company_id, phone_number, full_name, member_kind, status, last_inbound_at)
-            VALUES (41, 4, '+15550000441', 'Sam', 'foreman', 'active', '2026-11-25T15:00:00Z')
+            (id, company_id, phone_number, full_name, member_kind, status, last_inbound_at, terms_version)
+            VALUES (41, 4, '+15550000441', 'Sam', 'foreman', 'active', '2026-11-25T15:00:00Z', '2026-12-v1')
             RETURNING id, company_id, phone_number, full_name, language_preference`;
         await sql`INSERT INTO members
-            (id, company_id, phone_number, full_name, member_kind, status, last_inbound_at)
-            VALUES (42, 4, '+15550000442', 'Carlos', 'worker', 'active', '2026-11-25T15:00:00Z'),
-                   (43, 4, '+15550000443', 'Ana', 'worker', 'active', '2026-11-25T15:00:00Z'),
-                   (44, 4, '+15550000444', 'Lee', 'worker', 'active', '2026-11-20T19:00:00Z')`;
+            (id, company_id, phone_number, full_name, member_kind, status, last_inbound_at, terms_version)
+            VALUES (42, 4, '+15550000442', 'Carlos', 'worker', 'active', '2026-11-25T15:00:00Z', '2026-12-v1'),
+                   (43, 4, '+15550000443', 'Ana', 'worker', 'active', '2026-11-25T15:00:00Z', '2026-12-v1'),
+                   (44, 4, '+15550000444', 'Lee', 'worker', 'active', '2026-11-20T19:00:00Z', '2026-12-v1')`;
         await sql`UPDATE projects SET foreman_id = 41 WHERE id = 401`;
         await sql`UPDATE members SET last_confirmed_project_id = 401, project_confirmed_at = '2026-11-25T15:00:00Z' WHERE id = 44`;
         await sql`INSERT INTO txns (company_id, user_id, project_id, time, created_at)

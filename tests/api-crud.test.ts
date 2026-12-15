@@ -1803,4 +1803,234 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
             body: { name: 'Apex Builders', chatContextMessages: 8 },
         });
     });
+
+    describe('GA Legal & Compliance E2E', () => {
+        it('GET /api/legal/current returns public version metadata', async () => {
+            const res = await req('GET', '/api/legal/current');
+            expect(res.status).toBe(200);
+            expect(res.json.termsVersion).toBe('2026-12-v1');
+            expect(res.json.privacyVersion).toBe('2026-12-v1');
+            expect(res.json.licenseVersion).toBe('2026-12-v1');
+            expect(res.json.effectiveDate).toBeTruthy();
+        });
+
+        it('Web auth flow enforces Terms gate, rejects outdated version, records audit trail, and exposes status on /api/users', async () => {
+            const createdUser = await createUser(sql, {
+                email: 'legal-om@apex.test',
+                password: 'LegalPassword123!',
+                role: 'OM',
+                nodeId,
+                fullName: 'Legal Compliance OM',
+            });
+
+            const loginRes = await req('POST', '/api/auth/login', {
+                body: { email: 'legal-om@apex.test', password: 'LegalPassword123!' },
+            });
+            expect(loginRes.status).toBe(200);
+            expect(loginRes.json.user.requiresTermsAcceptance).toBe(true);
+            expect(loginRes.json.user.termsVersion).toBeNull();
+            expect(loginRes.json.user.termsAcceptedAt).toBeNull();
+            const legalOmCookie = extractSessionCookie(loginRes.res);
+
+            const sessionBefore = await req('GET', '/api/auth/session', { cookie: legalOmCookie });
+            expect(sessionBefore.status).toBe(200);
+            expect(sessionBefore.json.user.requiresTermsAcceptance).toBe(true);
+
+            const outdatedRes = await req('POST', '/api/auth/accept-terms', {
+                cookie: legalOmCookie,
+                body: { termsVersion: '2025-01-v1', privacyVersion: '2025-01-v1' },
+            });
+            expect(outdatedRes.status).toBe(400);
+
+            const acceptRes = await req('POST', '/api/auth/accept-terms', {
+                cookie: legalOmCookie,
+                body: { termsVersion: '2026-12-v1', privacyVersion: '2026-12-v1' },
+            });
+            expect(acceptRes.status).toBe(200);
+            expect(acceptRes.json.success).toBe(true);
+            expect(acceptRes.json.user.termsVersion).toBe('2026-12-v1');
+            expect(acceptRes.json.user.requiresTermsAcceptance).toBe(false);
+            expect(acceptRes.json.user.termsAcceptedAt).toBeTruthy();
+
+            const [userRow] = await sql`
+                SELECT terms_version, terms_accepted_at
+                FROM users
+                WHERE id = ${createdUser.id}
+            `;
+            expect(userRow.terms_version).toBe('2026-12-v1');
+            expect(userRow.terms_accepted_at).toBeTruthy();
+
+            const auditRows = await sql`
+                SELECT actor_type, actor_id, node_id, terms_version, privacy_version, channel
+                FROM legal_acceptances
+                WHERE actor_type = 'user' AND actor_id = ${createdUser.id}
+            `;
+            expect(auditRows).toHaveLength(1);
+            expect(auditRows[0]).toMatchObject({
+                actor_type: 'user',
+                actor_id: createdUser.id,
+                node_id: nodeId,
+                terms_version: '2026-12-v1',
+                privacy_version: '2026-12-v1',
+                channel: 'web_gate',
+            });
+
+            const sessionAfter = await req('GET', '/api/auth/session', { cookie: legalOmCookie });
+            expect(sessionAfter.status).toBe(200);
+            expect(sessionAfter.json.user.requiresTermsAcceptance).toBe(false);
+            expect(sessionAfter.json.user.termsVersion).toBe('2026-12-v1');
+
+            const usersListRes = await req('GET', '/api/users', { cookie: suCookie });
+            expect(usersListRes.status).toBe(200);
+            const listedUser = usersListRes.json.users.find((u: any) => u.id === createdUser.id);
+            expect(listedUser).toBeTruthy();
+            expect(listedUser.termsVersion).toBe('2026-12-v1');
+            expect(listedUser.termsAcceptedAt).toBeTruthy();
+        });
+
+        it('WhatsApp Admin Invite flow records Terms acceptance when pending member replies YES', async () => {
+            const inviteRes = await req('POST', '/api/members', {
+                cookie: omCookie,
+                body: {
+                    phoneNumber: '+15553330001',
+                    fullName: 'Invited Legal Worker',
+                    role: 'Carpenter',
+                    language: 'en',
+                },
+            });
+            expect(inviteRes.status).toBe(200);
+            const invitedMemberId = Number(inviteRes.json.member.id);
+            expect(inviteRes.json.member.status).toBe('pending');
+
+            const yesRes = await app.request('/twhook', {
+                method: 'POST',
+                body: new URLSearchParams({
+                    From: 'whatsapp:+15553330001',
+                    Body: 'YES',
+                    NumMedia: '0',
+                    MessageSid: 'SM_LEGAL_INVITE_YES_1',
+                }),
+            });
+            expect(yesRes.status).toBe(200);
+            const yesTwiml = await yesRes.text();
+            expect(yesTwiml).toContain('Welcome');
+
+            const [memberRow] = await sql`
+                SELECT status, company_id, terms_version, terms_accepted_channel, terms_accepted_at
+                FROM members
+                WHERE id = ${invitedMemberId}
+            `;
+            expect(memberRow.status).toBe('active');
+            expect(memberRow.company_id).toBe(nodeId);
+            expect(memberRow.terms_version).toBe('2026-12-v1');
+            expect(memberRow.terms_accepted_channel).toBe('whatsapp');
+            expect(memberRow.terms_accepted_at).toBeTruthy();
+
+            const auditRows = await sql`
+                SELECT actor_type, actor_id, node_id, terms_version, channel, provider_message_id
+                FROM legal_acceptances
+                WHERE actor_type = 'member' AND actor_id = ${invitedMemberId}
+            `;
+            expect(auditRows).toHaveLength(1);
+            expect(auditRows[0]).toMatchObject({
+                actor_type: 'member',
+                actor_id: invitedMemberId,
+                node_id: nodeId,
+                terms_version: '2026-12-v1',
+                channel: 'whatsapp',
+                provider_message_id: 'SM_LEGAL_INVITE_YES_1',
+            });
+        });
+
+        it('WhatsApp First-Message Terms Gate blocks unaccepted work logs, allows TERMS, records ACEPTAR, then creates bucket', async () => {
+            const [gateWorker] = await sql`
+                INSERT INTO members (
+                    phone_number, full_name, status, company_id, role, member_kind, language_preference
+                )
+                VALUES (
+                    '+15553330002', 'Gate Legal Worker', 'active', ${nodeId}, 'Electrician', 'worker', 'en'
+                )
+                RETURNING id
+            `;
+            const gateWorkerId = Number(gateWorker.id);
+
+            const sendWa = async (Body: string, MessageSid: string) => {
+                const res = await app.request('/twhook', {
+                    method: 'POST',
+                    body: new URLSearchParams({
+                        From: 'whatsapp:+15553330002',
+                        Body,
+                        NumMedia: '0',
+                        MessageSid,
+                    }),
+                });
+                expect(res.status).toBe(200);
+                return res.text();
+            };
+
+            const blockedReply = await sendWa('4 hours electrical', 'SM_LEGAL_GATE_1');
+            expect(blockedReply).toContain('Before logging work');
+            expect(blockedReply).toContain('/legal/terms');
+            expect(blockedReply).toContain('/legal/privacy');
+            expect(blockedReply).toContain('ACCEPT');
+            expect(blockedReply).toContain('ACEPTAR');
+            expect(await sql`SELECT id FROM buckets WHERE member_id = ${gateWorkerId}`).toHaveLength(0);
+
+            const termsReply = await sendWa('TERMS', 'SM_LEGAL_TERMS_2');
+            expect(termsReply).toContain('/legal/terms');
+            expect(termsReply).toContain('/legal/privacy');
+            expect(termsReply).toContain('/legal/license');
+            expect(termsReply).toContain('Pending acceptance');
+            expect(await sql`SELECT id FROM buckets WHERE member_id = ${gateWorkerId}`).toHaveLength(0);
+
+            const acceptReply = await sendWa('ACEPTAR', 'SM_LEGAL_ACEPTAR_3');
+            expect(acceptReply).toContain('Terms accepted');
+
+            const [acceptedMember] = await sql`
+                SELECT terms_version, terms_accepted_channel, terms_accepted_at
+                FROM members
+                WHERE id = ${gateWorkerId}
+            `;
+            expect(acceptedMember.terms_version).toBe('2026-12-v1');
+            expect(acceptedMember.terms_accepted_channel).toBe('whatsapp');
+            expect(acceptedMember.terms_accepted_at).toBeTruthy();
+
+            const auditRows = await sql`
+                SELECT actor_type, actor_id, terms_version, channel, provider_message_id
+                FROM legal_acceptances
+                WHERE actor_type = 'member' AND actor_id = ${gateWorkerId}
+            `;
+            expect(auditRows).toHaveLength(1);
+            expect(auditRows[0]).toMatchObject({
+                actor_type: 'member',
+                actor_id: gateWorkerId,
+                terms_version: '2026-12-v1',
+                channel: 'whatsapp',
+                provider_message_id: 'SM_LEGAL_ACEPTAR_3',
+            });
+
+            const workReply = await sendWa('4 hours electrical', 'SM_LEGAL_WORK_4');
+            expect(workReply).not.toContain('Before logging work');
+            const createdBuckets = await sql`
+                SELECT id, raw_text
+                FROM buckets
+                WHERE member_id = ${gateWorkerId}
+            `;
+            expect(createdBuckets).toHaveLength(1);
+            expect(createdBuckets[0].raw_text).toContain('4 hours electrical');
+        });
+
+        it('Dispatcher Web Chat Bar responds to TERMS via chat.legal_info with legal URLs', async () => {
+            const chatRes = await req('POST', '/api/dispatcher/chat', {
+                cookie: omCookie,
+                body: { text: 'TERMS' },
+            });
+            expect(chatRes.status).toBe(200);
+            expect(chatRes.json.ok).toBe(true);
+            expect(chatRes.json.decidedBy).toBe('chat.legal_info');
+            expect(chatRes.json.reply).toContain('/legal/terms');
+            expect(chatRes.json.reply).toContain('/legal/privacy');
+            expect(chatRes.json.reply).toContain('/legal/license');
+        });
+    });
 });

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Building2, FolderKanban, MapPin, Plus, RefreshCw, UserCheck, Users } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
@@ -73,9 +74,11 @@ export function Nodes() {
                 }),
             });
             resetForm();
+            toast.success(editingId ? 'Node updated' : 'Node created');
             fetchNodes();
         } catch (error) {
             console.error('Failed to save node:', error);
+            toast.error(error instanceof Error ? error.message : 'Failed to save node');
         }
     };
 
@@ -102,6 +105,7 @@ export function Nodes() {
 
         try {
             await api(`/api/nodes/${id}`, { method: 'DELETE' });
+            toast.success('Node deleted');
             fetchNodes();
         } catch (error) {
             console.error('Failed to delete node:', error);
@@ -125,7 +129,7 @@ export function Nodes() {
         return (
             <Layout>
                 <div className="flex items-center justify-center h-64">
-                    <div className="text-gray-600">Loading...</div>
+                    <div className="text-slate-600">Loading...</div>
                 </div>
             </Layout>
         );
@@ -133,50 +137,47 @@ export function Nodes() {
 
     return (
         <Layout>
-            <div>
-                <div className="flex justify-between items-center mb-6">
-                    <h1 className="text-3xl font-bold text-gray-900">Nodes</h1>
+            <div className="py-6 space-y-6">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                        <h1 className="text-2xl font-bold text-primary-950 flex items-center gap-2">
+                            <Building2 className="w-6 h-6 text-primary-700" />
+                            Nodes
+                        </h1>
+                        <p className="text-sm text-slate-600 mt-1">
+                            Manage contractor companies, optional GPS site check defaults, and chat context windows.
+                        </p>
+                    </div>
                     <div className="flex gap-2">
                         <button
+                            type="button"
                             onClick={() => fetchNodes()}
                             disabled={refreshing}
-                            className="btn-primary btn-sm"
-                            style={refreshing ? { cursor: 'wait' } : {}}
+                            className="btn-secondary btn-sm"
                         >
-                            {refreshing && (
-                                <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                                </svg>
-                            )}
+                            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                             {refreshing ? 'Loading...' : 'Refresh'}
                         </button>
                         <button
-                            onClick={() => setShowForm(!showForm)}
+                            type="button"
+                            onClick={() => (showForm ? resetForm() : setShowForm(true))}
                             className="btn-primary btn-sm"
                         >
-                            {showForm ? 'Cancel' : '+ Add Node'}
+                            {!showForm && <Plus className="w-3.5 h-3.5" />}
+                            {showForm ? 'Cancel' : 'Add Node'}
                         </button>
                     </div>
                 </div>
 
-                <div className="card p-6 mb-6 bg-sky-50 border-sky-200">
-                    <h2 className="text-lg font-semibold mb-2">🏢 Nodes Management</h2>
-                    <p className="text-sm text-gray-700">
-                        Nodes represent construction companies or entities. Each node has its own
-                        projects, members, and office managers.
-                    </p>
-                </div>
-
                 {/* Node Form */}
                 {showForm && (
-                    <div className="card p-6 mb-6">
-                        <h2 className="text-xl font-semibold mb-4">
+                    <div className="card p-6">
+                        <h2 className="text-xl font-semibold text-primary-950 mb-4">
                             {editingId ? 'Edit Node' : 'Add New Node'}
                         </h2>
                         <form onSubmit={handleSubmit} className="space-y-4">
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">
+                                <label className="block text-sm font-medium text-slate-700 mb-1">
                                     Node Name
                                 </label>
                                 <input
@@ -195,7 +196,7 @@ export function Nodes() {
                                             type="checkbox"
                                             checked={formData.gpsSiteCheckEnabled}
                                             onChange={(e) => setFormData({ ...formData, gpsSiteCheckEnabled: e.target.checked })}
-                                            className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                                            className="h-4 w-4 rounded border-slate-300 text-primary-600 focus:ring-primary-500"
                                         />
                                         <span>Enable Optional GPS Site Check on Job Transitions</span>
                                     </label>
@@ -235,7 +236,7 @@ export function Nodes() {
                                             <label className="block text-xs font-semibold text-slate-800">
                                                 Chat Conversation Context Window (messages)
                                             </label>
-                                            <span className="text-xs font-mono font-semibold text-sky-700 bg-sky-50 px-2 py-0.5 rounded">
+                                            <span className="text-xs font-mono font-semibold text-primary-700 bg-primary-50 border border-primary-200 px-2 py-0.5 rounded">
                                                 {formData.chatContextMessages} msgs
                                             </span>
                                         </div>
@@ -246,7 +247,7 @@ export function Nodes() {
                                             step="1"
                                             value={formData.chatContextMessages}
                                             onChange={(e) => setFormData({ ...formData, chatContextMessages: e.target.value })}
-                                            className="w-full accent-sky-600"
+                                            className="w-full accent-primary-600"
                                         />
                                         <p className="text-[11px] text-slate-500 mt-1">
                                             Controls how many recent chat messages (0 = stateless, default 8, max 30) are passed into the AI chat router for conversational continuity.
@@ -274,51 +275,69 @@ export function Nodes() {
 
                 {/* Nodes List */}
                 <div className="grid gap-4">
-                    {nodes.map((node) => (
-                        <div key={node.id} className="card p-6">
-                            <div className="flex justify-between items-start">
-                                <div className="flex-1">
-                                    <div className="flex items-center gap-2 mb-2">
-                                        <h3 className="text-xl font-semibold text-gray-900">
-                                            {node.name}
-                                        </h3>
-                                        {node.gps_site_check_enabled && (
-                                            <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                                📍 GPS Site Check ON ({node.default_geofence_radius_m ?? 250}m)
+                    {nodes.map((node) => {
+                        const hasChildren = node.member_count > 0 || node.project_count > 0 || node.user_count > 0;
+                        return (
+                            <div key={node.id} className="card p-6">
+                                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-4">
+                                    <div className="flex-1 min-w-0">
+                                        <div className="flex flex-wrap items-center gap-2 mb-2">
+                                            <h3 className="text-xl font-semibold text-slate-900">
+                                                {node.name}
+                                            </h3>
+                                            {node.gps_site_check_enabled && (
+                                                <span className="badge-emerald">
+                                                    <MapPin className="w-3 h-3" />
+                                                    GPS Site Check ON ({node.default_geofence_radius_m ?? 250}m)
+                                                </span>
+                                            )}
+                                            <span className="badge-neutral">
+                                                Context: {node.chat_context_messages ?? 8} msgs
                                             </span>
-                                        )}
+                                        </div>
+                                        <div className="flex flex-wrap gap-4 text-sm text-slate-600 mb-2">
+                                            <span className="inline-flex items-center gap-1.5">
+                                                <Users className="w-4 h-4 text-slate-400" />
+                                                {node.member_count || 0} members
+                                            </span>
+                                            <span className="inline-flex items-center gap-1.5">
+                                                <FolderKanban className="w-4 h-4 text-slate-400" />
+                                                {node.project_count || 0} projects
+                                            </span>
+                                            <span className="inline-flex items-center gap-1.5">
+                                                <UserCheck className="w-4 h-4 text-slate-400" />
+                                                {node.user_count || 0} users
+                                            </span>
+                                        </div>
+                                        <p className="text-xs text-slate-500">
+                                            Created: {new Date(node.created_at).toLocaleDateString()}
+                                        </p>
                                     </div>
-                                    <div className="flex gap-4 text-sm text-gray-600 mb-2">
-                                        <span>👥 {node.member_count || 0} members</span>
-                                        <span>📁 {node.project_count || 0} projects</span>
-                                        <span>👤 {node.user_count || 0} users</span>
+                                    <div className="flex gap-2 shrink-0">
+                                        <button
+                                            type="button"
+                                            onClick={() => handleEdit(node)}
+                                            className="btn-secondary btn-sm"
+                                        >
+                                            Edit
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDelete(node.id)}
+                                            className="btn-danger-outline btn-sm"
+                                            disabled={hasChildren}
+                                            title={hasChildren ? 'Cannot delete node with members, projects, or users' : 'Delete node'}
+                                        >
+                                            Delete
+                                        </button>
                                     </div>
-                                    <p className="text-sm text-gray-500">
-                                        Created: {new Date(node.created_at).toLocaleDateString()}
-                                    </p>
-                                </div>
-                                <div className="flex gap-2">
-                                    <button
-                                        onClick={() => handleEdit(node)}
-                                        className="btn-secondary btn-sm"
-                                    >
-                                        Edit
-                                    </button>
-                                    <button
-                                        onClick={() => handleDelete(node.id)}
-                                        className="px-3 py-1 text-sm text-red-600 hover:bg-red-50 rounded"
-                                        disabled={node.member_count > 0 || node.project_count > 0 || node.user_count > 0}
-                                        title={node.member_count > 0 || node.project_count > 0 || node.user_count > 0 ? 'Cannot delete node with members, projects, or users' : 'Delete node'}
-                                    >
-                                        Delete
-                                    </button>
                                 </div>
                             </div>
-                        </div>
-                    ))}
+                        );
+                    })}
                     {nodes.length === 0 && (
-                        <div className="card p-8 text-center text-gray-500">
-                            No nodes found. Click "Add Node" to create one.
+                        <div className="card p-8 text-center text-slate-500">
+                            No nodes found. Click &ldquo;Add Node&rdquo; to create one.
                         </div>
                     )}
                 </div>
