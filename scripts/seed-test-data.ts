@@ -7,7 +7,6 @@
  *   - Super User & Office Managers
  *   - Projects (Westside, City Hall, Downtown Office Renovation, High-Rise Tower A, etc. + Inbox)
  *   - Active foremen, leads, and workers matching docs/insomnia/harness-local.postman_environment.json
- *     with member_kind, foreman_member_id, language_preference, and fresh last_inbound_at
  *
  * Usage:
  *   npm run db:seed:test
@@ -95,7 +94,6 @@ async function upsertMember(params: {
     memberKind: 'foreman' | 'worker';
     role?: string;
     languagePreference?: 'en' | 'es';
-    foremanMemberId?: number | null;
 }): Promise<number> {
     const [row] = await sql`
         INSERT INTO members (
@@ -105,7 +103,6 @@ async function upsertMember(params: {
             domain,
             role,
             member_kind,
-            foreman_member_id,
             language_preference,
             status,
             onboarded_at,
@@ -118,7 +115,6 @@ async function upsertMember(params: {
             'construction',
             ${params.role ?? 'General Labor'},
             ${params.memberKind},
-            ${params.foremanMemberId ?? null},
             ${params.languagePreference ?? 'en'},
             'active',
             NOW(),
@@ -129,7 +125,6 @@ async function upsertMember(params: {
             full_name = EXCLUDED.full_name,
             role = EXCLUDED.role,
             member_kind = EXCLUDED.member_kind,
-            foreman_member_id = EXCLUDED.foreman_member_id,
             language_preference = EXCLUDED.language_preference,
             status = 'active',
             last_inbound_at = NOW()
@@ -226,6 +221,8 @@ async function seedDatabase() {
             languagePreference: 'en',
         });
 
+        await sql`UPDATE projects SET foreman_id = ${samId} WHERE id IN (${westsideId}, ${cityHallId}) AND foreman_id IS NULL`;
+
         const anaId = await upsertMember({
             companyId: nodeId1,
             phoneNumber: '+15550000120',
@@ -233,7 +230,6 @@ async function seedDatabase() {
             memberKind: 'worker',
             role: 'Carpenter',
             languagePreference: 'en',
-            foremanMemberId: samId,
         });
 
         const carlosId = await upsertMember({
@@ -243,7 +239,6 @@ async function seedDatabase() {
             memberKind: 'worker',
             role: 'General Labor',
             languagePreference: 'es',
-            foremanMemberId: samId,
         });
 
         const mikeLeadId = await upsertMember({
@@ -253,7 +248,6 @@ async function seedDatabase() {
             memberKind: 'worker',
             role: 'Lead Carpenter',
             languagePreference: 'en',
-            foremanMemberId: samId,
         });
 
         // Node 2 (tenant isolation / secondary node tests)
@@ -273,7 +267,6 @@ async function seedDatabase() {
             memberKind: 'worker',
             role: 'General Labor',
             languagePreference: 'en',
-            foremanMemberId: mikeForemanId,
         });
 
         console.log('  ✅ Foremen & crew active with fresh 24h inbound window\n');

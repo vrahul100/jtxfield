@@ -418,7 +418,7 @@ async function executeReadOnlyTool(
         const rows = await ctx.sql<{ id: number; name: string }[]>`
             SELECT id, name
             FROM projects
-            WHERE node_id = ${ctx.foreman.company_id}
+            WHERE node_id = ${ctx.foreman.company_id} AND foreman_id = ${ctx.foreman.id}
               AND is_active = true
               AND NOT is_inbox
             ORDER BY id
@@ -453,13 +453,13 @@ async function executeReadOnlyTool(
             FROM buckets b
             LEFT JOIN members m ON m.id = b.member_id
             LEFT JOIN projects p ON p.id = b.project_id
-            WHERE b.node_id = ${ctx.foreman.company_id}
+            WHERE b.node_id = ${ctx.foreman.company_id} AND p.foreman_id = ${ctx.foreman.id}
               AND b.created_at >= ${bounds.start}
               AND b.created_at < ${bounds.end}
             ORDER BY b.id DESC
             LIMIT 30
         `;
-        let filtered = rows;
+        let filtered: TicketRow[] = rows;
         if (projectFilter) {
             filtered = filtered.filter((r) => (r.project_name ?? '').toLowerCase().includes(projectFilter));
         }

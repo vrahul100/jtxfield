@@ -19,20 +19,13 @@ interface Member {
     domain?: string;
     role?: string;
     member_kind?: 'foreman' | 'worker' | null;
-    foreman_member_id?: number | null;
-    foreman_name?: string | null;
+    managed_sites?: string[];
+    last_site?: string | null;
     effective_rate?: number;
     base_rate?: number;
     location_consent_at?: string | null;
     location_consent_version?: string | null;
     created_at: string;
-}
-
-interface ForemanOption {
-    id: number;
-    full_name: string | null;
-    company_id: number | null;
-    status: string;
 }
 
 const EMPTY_FORM = {
@@ -42,7 +35,6 @@ const EMPTY_FORM = {
     domain: 'construction',
     role: 'General Labor',
     memberKind: 'worker' as 'worker' | 'foreman',
-    foremanMemberId: '',
     locationConsent: false,
 };
 
@@ -51,7 +43,6 @@ export function Members() {
     const { toast } = useToast();
     const confirm = useConfirm();
     const [members, setMembers] = useState<Member[]>([]);
-    const [foremen, setForemen] = useState<ForemanOption[]>([]);
     const [loading, setLoading] = useState(true);
     const [params, setParams] = useSearchParams();
     const status = params.get('status');
@@ -87,17 +78,15 @@ export function Members() {
             params.append('page', page.toString());
             params.append('limit', '10');
 
-            const data = await api<{ members?: Member[]; foremen?: ForemanOption[]; totalPages?: number; total?: number }>(
+            const data = await api<{ members?: Member[]; totalPages?: number; total?: number }>(
                 `/api/members?${params.toString()}`
             );
             if (data?.members && Array.isArray(data.members)) {
                 setMembers(data.members);
-                setForemen(Array.isArray(data.foremen) ? data.foremen : []);
                 setTotalPages(data.totalPages || 1);
                 setTotal(data.total || 0);
             } else {
                 setMembers([]);
-                setForemen([]);
             }
         } catch (error) {
             console.error('Failed to fetch members:', error);
@@ -170,9 +159,6 @@ export function Members() {
                     role: formData.role,
                     language: formData.language,
                     memberKind: formData.memberKind,
-                    foremanMemberId: formData.memberKind === 'worker' && formData.foremanMemberId
-                        ? Number(formData.foremanMemberId)
-                        : null,
                     nodeId,
                 }),
             });
@@ -204,9 +190,6 @@ export function Members() {
                     domain: formData.domain,
                     role: formData.role,
                     memberKind: formData.memberKind,
-                    foremanMemberId: formData.memberKind === 'worker' && formData.foremanMemberId
-                        ? Number(formData.foremanMemberId)
-                        : null,
                     locationConsent: formData.locationConsent,
                 }),
             });
@@ -231,22 +214,11 @@ export function Members() {
             domain: member.domain || 'construction',
             role: member.role || 'General Labor',
             memberKind: member.member_kind === 'foreman' ? 'foreman' : 'worker',
-            foremanMemberId: member.foreman_member_id ? String(member.foreman_member_id) : '',
             locationConsent: Boolean(member.location_consent_at),
         });
         setShowAddForm(false);
         window.scrollTo(0, 0);
     };
-
-    const targetCompanyIdForForm = editingMember
-        ? (editingMember.company_id ?? editingMember.pending_node_id ?? null)
-        : (nodeId ? Number(nodeId) : (user?.nodeId ?? null));
-
-    const availableForemen = foremen.filter((f) => {
-        if (editingMember && f.id === editingMember.id) return false;
-        if (targetCompanyIdForForm && f.company_id && f.company_id !== targetCompanyIdForForm) return false;
-        return true;
-    });
 
     const getStatusBadge = (status: string) => {
         switch (status) {
@@ -463,7 +435,6 @@ export function Members() {
                                             setFormData({
                                                 ...formData,
                                                 memberKind: nextKind,
-                                                foremanMemberId: nextKind === 'foreman' ? '' : formData.foremanMemberId,
                                             });
                                         }}
                                         className="input-field w-full"
@@ -475,29 +446,6 @@ export function Members() {
                                         Foremen can use the AI Dispatcher, view crew status, relay instructions, and receive daily digests.
                                     </p>
                                 </div>
-                                {formData.memberKind === 'worker' && (
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                                            Assigned Foreman
-                                        </label>
-                                        <select
-                                            value={formData.foremanMemberId}
-                                            onChange={(e) => setFormData({ ...formData, foremanMemberId: e.target.value })}
-                                            className="input-field w-full"
-                                        >
-                                            <option value="">Default (Any company foreman)</option>
-                                            {availableForemen.map((f) => (
-                                                <option key={f.id} value={String(f.id)}>
-                                                    {f.full_name || `Foreman #${f.id}`}
-                                                    {f.status === 'pending' ? ' (Pending)' : ''}
-                                                </option>
-                                            ))}
-                                        </select>
-                                        <p className="text-xs text-gray-500 mt-1">
-                                            Optional. Leave default so any company foreman can coordinate this worker.
-                                        </p>
-                                    </div>
-                                )}
                                 {editingMember && (
                                     <div className="md:col-span-2 p-3 rounded-lg bg-slate-50 border border-slate-200">
                                         <label className="flex items-center gap-2 text-sm font-medium text-slate-800 cursor-pointer">
@@ -643,11 +591,13 @@ export function Members() {
                                                     </span>
                                                 )}
                                             </div>
-                                            {member.member_kind !== 'foreman' && member.foreman_name && (
-                                                <div className="text-xs text-gray-500 mt-0.5">
-                                                    Foreman: {member.foreman_name}
-                                                </div>
-                                            )}
+                                            <div className="text-xs text-gray-500 mt-1">
+                                                {member.member_kind === 'foreman' ? (
+                                                    <a href="/projects" className="text-sky-700 hover:underline">
+                                                        {member.managed_sites?.join(', ') || 'Assign sites'}
+                                                    </a>
+                                                ) : member.last_site && <>Last known site · {member.last_site}</>}
+                                            </div>
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap">
                                             <div className="text-sm text-gray-500">{member.phone_number}</div>

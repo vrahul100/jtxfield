@@ -59,7 +59,6 @@ interface MemberRow {
     language_preference: string | null;
     last_inbound_at: Date | string | null;
     member_kind: string | null;
-    foreman_member_id: number | null;
     assigned_job: string | null;
 }
 
@@ -240,7 +239,7 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
         if (!input.hasMedia && input.text.trim()) {
             try {
                 const projectRows = await input.sql<{ id: number; name: string }[]>`
-                    SELECT id, name FROM projects WHERE node_id = ${input.foreman.company_id} AND is_active = true
+                    SELECT id, name FROM projects WHERE node_id = ${input.foreman.company_id} AND is_active = true AND foreman_id = ${input.foreman.id} AND NOT is_inbox
                 `;
                 if (Array.isArray(projectRows) && projectRows.length > 0) {
                     const scopes: CoordinationScope[] = projectRows.map(p => ({
@@ -728,28 +727,22 @@ export async function loadCrewDay(
 
     const people = await sql`
         SELECT m.id, m.full_name, m.phone_number, m.language_preference, m.last_inbound_at, m.member_kind,
-            m.foreman_member_id, p.name AS assigned_job
+            a.site_name AS assigned_job
         FROM members m
-        LEFT JOIN projects p ON p.id = m.assigned_project_id AND p.node_id = m.company_id
-            AND p.is_active IS TRUE AND p.is_inbox IS NOT TRUE
+        JOIN worker_site_activity a ON a.member_id = m.id AND a.company_id = m.company_id
+            AND a.at_time >= ${bounds.start} AND a.at_time < ${bounds.end} AND a.foreman_id = ${foreman.id}
         WHERE m.company_id = ${foreman.company_id}
           AND m.status = 'active'
           AND m.id <> ${foreman.id}
     ` as MemberRow[];
 
-    // Include workers explicitly assigned to this foreman AND unassigned company workers
-    // (foreman_member_id IS NULL); only exclude workers explicitly assigned to a different foreman.
-    const workers = people.filter((p) => p.member_kind !== 'foreman');
-    const myOrUnassigned = workers.filter(
-        (p) => p.foreman_member_id === foreman.id || p.foreman_member_id == null,
-    );
-    const roster = myOrUnassigned.length > 0 ? myOrUnassigned : workers;
+    const roster = people.filter(p => p.member_kind !== 'foreman');
 
     const txns = await sql`
         SELECT t.user_id, t.time, p.name AS project_name
         FROM txns t
         LEFT JOIN projects p ON p.id = t.project_id
-        WHERE t.company_id = ${foreman.company_id}
+        WHERE t.company_id = ${foreman.company_id} AND p.foreman_id = ${foreman.id}
           AND t.created_at >= ${bounds.start}
           AND t.created_at < ${bounds.end}
     ` as TxnRow[];
@@ -758,7 +751,7 @@ export async function loadCrewDay(
         SELECT b.member_id, b.summary, p.name AS project_name
         FROM buckets b
         LEFT JOIN projects p ON p.id = b.project_id
-        WHERE b.node_id = ${foreman.company_id}
+        WHERE b.node_id = ${foreman.company_id} AND p.foreman_id = ${foreman.id}
           AND b.status = 'draft_hours_pending'
           AND b.created_at >= ${bounds.start}
           AND b.created_at < ${bounds.end}

@@ -184,7 +184,7 @@ export async function applyCrewOnboarding(
 
     const jobs = await tx<Job[]>`
         SELECT id, name, aliases FROM projects
-        WHERE node_id = ${nodeId} AND is_active IS TRUE AND is_inbox IS NOT TRUE
+        WHERE node_id = ${nodeId} AND foreman_id = ${foreman.id} AND is_active IS TRUE AND is_inbox IS NOT TRUE
         ORDER BY name, id
     `;
     if (!jobs.length) return es ? 'Tu equipo no tiene obras activas.' : 'Your team has no active jobs.';
@@ -210,10 +210,10 @@ export async function applyCrewOnboarding(
     const [added] = await tx<{ full_name: string }[]>`
         INSERT INTO members
             (phone_number, full_name, company_id, language_preference, domain, status, member_kind,
-             foreman_member_id, assigned_project_id, onboarded_at)
+             last_confirmed_project_id, project_confirmed_at, onboarded_at)
         SELECT ${worker.phone}, ${worker.name}, p.node_id, ${language}, 'construction', 'active', 'worker',
-            ${foreman.id}, p.id, NOW()
-        FROM projects p WHERE p.id = ${job.id} AND p.node_id = ${nodeId} AND p.is_active IS TRUE AND p.is_inbox IS NOT TRUE
+            p.id, NOW(), NOW()
+        FROM projects p WHERE p.id = ${job.id} AND p.node_id = ${nodeId} AND p.foreman_id = ${foreman.id} AND p.is_active IS TRUE AND p.is_inbox IS NOT TRUE
         ON CONFLICT (phone_number) DO UPDATE SET
             full_name = COALESCE(NULLIF(members.full_name, 'New User'), EXCLUDED.full_name),
             company_id = EXCLUDED.company_id,
@@ -221,8 +221,8 @@ export async function applyCrewOnboarding(
             member_kind = COALESCE(members.member_kind, 'worker'),
             language_preference = COALESCE(members.language_preference, EXCLUDED.language_preference),
             domain = COALESCE(members.domain, EXCLUDED.domain),
-            foreman_member_id = EXCLUDED.foreman_member_id,
-            assigned_project_id = EXCLUDED.assigned_project_id,
+            last_confirmed_project_id = EXCLUDED.last_confirmed_project_id,
+            project_confirmed_at = NOW(),
             pending_node_id = NULL,
             onboarded_at = COALESCE(members.onboarded_at, EXCLUDED.onboarded_at)
         WHERE COALESCE(members.member_kind, 'worker') = 'worker' AND members.status IN ('active', 'pending')

@@ -92,25 +92,18 @@ async function resolveTimeZone(sql: Sql, nodeId: number, explicitTimeZone?: stri
 async function resolveSupervisedProjects(
     sql: Sql,
     nodeId: number,
+    foremanId: number,
     explicitProjects?: readonly ForemanProjectRef[],
-    defaultScopeRef?: string,
 ): Promise<ForemanProjectRef[]> {
     if (explicitProjects && explicitProjects.length > 0) {
         return [...explicitProjects];
     }
-    try {
-        const rows = await sql<{ id: number; name: string }[]>`
-            SELECT id, name FROM projects
-            WHERE node_id = ${nodeId} AND is_active AND NOT is_inbox
-            ORDER BY id
-        `;
-        if (rows.length > 0) {
-            return rows.map(r => ({ scopeRef: String(r.id), projectName: r.name }));
-        }
-    } catch {
-        // Fallback when projects table is unavailable in unit test stubs.
-    }
-    return [{ scopeRef: defaultScopeRef ?? 'general', projectName: 'General' }];
+    const rows = await sql<{ id: number; name: string }[]>`
+        SELECT id, name FROM projects
+        WHERE node_id = ${nodeId} AND foreman_id = ${foremanId} AND is_active AND NOT is_inbox
+        ORDER BY id
+    `;
+    return rows.map(r => ({ scopeRef: String(r.id), projectName: r.name }));
 }
 
 async function resolveNodeCrew(
@@ -118,6 +111,7 @@ async function resolveNodeCrew(
     boss: ForemanActor,
     explicitCrewIds?: readonly number[],
     explicitMemberNames?: Readonly<Record<number, string>>,
+    siteRef?: string,
 ): Promise<{ crewIds: number[]; leadId: number | undefined; memberNames: Record<number, string> }> {
     const memberNames: Record<number, string> = { ...(explicitMemberNames ?? {}) };
     if (explicitCrewIds) {
@@ -128,18 +122,18 @@ async function resolveNodeCrew(
             id: number;
             full_name: string | null;
             role?: string | null;
-            foreman_member_id?: number | null;
             member_kind?: string | null;
         }[]>`
-            SELECT id, full_name, role, foreman_member_id, member_kind
+            SELECT id, full_name, role, member_kind
             FROM members
             WHERE company_id = ${boss.company_id} AND status = 'active' AND id <> ${boss.id}
+              AND id IN (SELECT member_id FROM worker_site_activity WHERE today AND foreman_id = ${boss.id}
+                  AND (${siteRef ?? null}::text IS NULL OR site_id::text = ${siteRef ?? null}))
         `;
         for (const r of rows) {
             if (r.full_name) memberNames[r.id] = r.full_name;
         }
-        const direct = rows.filter(r => r.foreman_member_id === boss.id && r.member_kind !== 'foreman');
-        const pool = direct.length > 0 ? direct : rows.filter(r => r.member_kind !== 'foreman');
+        const pool = rows.filter(r => r.member_kind !== 'foreman');
         const leadRow = pool.find(r => /lead|foreman|supervisor/i.test(String(r.role ?? ''))) ?? pool[0];
         return {
             crewIds: pool.map(r => r.id),
@@ -187,9 +181,7 @@ async function projectDigest(sql: Sql, boss: ForemanActor, day: string, zone: st
         FROM projects p LEFT JOIN txns t ON t.project_id = p.id AND t.company_id = p.node_id
           AND t.created_at >= (${day}::date::timestamp AT TIME ZONE ${zone})
           AND t.created_at < ((${day}::date + 1)::timestamp AT TIME ZONE ${zone})
-          AND t.user_id IN (SELECT id FROM members WHERE company_id = p.node_id
-                            AND (foreman_member_id = ${boss.id} OR id = ${boss.id}))
-        WHERE p.node_id = ${boss.company_id} AND p.is_active AND NOT p.is_inbox
+        WHERE p.node_id = ${boss.company_id} AND p.foreman_id = ${boss.id} AND p.is_active AND NOT p.is_inbox
         GROUP BY p.id, p.name ORDER BY p.name
     `;
     return rows.map(p => `${p.name}: ${p.hours}h (${p.reports})`).join('\n');
@@ -207,8 +199,9 @@ async function canonicalGoalTurn(
     const es = boss.language_preference === 'es';
     const zone = await resolveTimeZone(sql, boss.company_id, options?.timeZone);
     const { label } = zonedDayBounds(zone, now);
-    const projects = await resolveSupervisedProjects(sql, boss.company_id, options?.projects, options?.defaultScopeRef);
-    const { crewIds, leadId, memberNames } = await resolveNodeCrew(sql, boss, options?.crewIds, options?.memberNames);
+    const projects = await resolveSupervisedProjects(sql, boss.company_id, boss.id, options?.projects);
+    if (!projects.length) return es ? 'No tienes obras asignadas.' : 'You have no assigned sites.';
+    const { memberNames } = await resolveNodeCrew(sql, boss, options?.crewIds, options?.memberNames);
     const tenant = { nodeId: boss.company_id, packId: 'construction' as const };
 
     const allGoalsWithProject: { goal: CoordinationGoal; project: ForemanProjectRef }[] = [];
@@ -234,12 +227,18 @@ async function canonicalGoalTurn(
             }
         }
 
+        if (projects.length > 1 && !options?.defaultScopeRef &&
+            projects.filter(p => cmd.objective.toLowerCase().includes(p.projectName.toLowerCase())).length !== 1) {
+            return (es ? '¿Para qué obra? Repite la meta con el nombre: ' : 'Which site? Repeat the goal with its name: ')
+                + projects.map(p => p.projectName).join(', ');
+        }
         const targetProject = matchProjectForObjective(cmd.objective, projects, options?.defaultScopeRef);
+        const siteCrew = await resolveNodeCrew(sql, boss, options?.crewIds, options?.memberNames, targetProject.scopeRef);
         const maxId = allGoalsWithProject.reduce((max, item) => Math.max(max, item.goal.id), 0);
         const nextId = maxId + 1;
         const periodInfo = zonedPlanningPeriod(zone, now, cmd.weekly);
         const nowIso = now.toISOString();
-        const ownerId = options?.leadId ?? leadId ?? boss.id;
+        const ownerId = options?.leadId ?? siteCrew.leadId ?? boss.id;
 
         const addInst: CoordinatorPlanInstruction = {
             deltaId: sid ? `sid:${sid}` : `plan:${boss.id}:${nextId}:${now.getTime()}`,
@@ -271,8 +270,8 @@ async function canonicalGoalTurn(
                 config: options?.config,
                 timeZone: zone,
                 language: es ? 'es' : 'en',
-                rosterCrewIds: crewIds,
-                memberNames,
+                rosterCrewIds: siteCrew.crewIds,
+                memberNames: siteCrew.memberNames,
             },
         );
 
@@ -409,11 +408,12 @@ async function runCanonicalForemanCheckins(
         const tenant = { nodeId: boss.company_id, packId: 'construction' as const };
         const projects = scopes.filter(scope => scope.node_id === boss.company_id && scope.coordinator_id === boss.id)
             .map(scope => ({ scopeRef: scope.scope_ref, projectName: scope.project_name }));
-        const { crewIds, memberNames } = await resolveNodeCrew(sql, boss);
+        if (!projects.length) continue;
         const defaultScopeRef = projects[0]?.scopeRef ?? 'general';
 
         const activeGoals: CoordinationGoal[] = [];
         for (const p of projects) {
+            const { crewIds, memberNames } = await resolveNodeCrew(sql, boss, undefined, undefined, p.scopeRef);
             const reconciled = await reconcileProjectGoals(
                 storage,
                 tenant,
@@ -470,8 +470,6 @@ async function runCanonicalForemanCheckins(
                 storage,
                 timeZone: zone,
                 projects,
-                crewIds,
-                memberNames,
                 config: options?.config,
             });
             const intent: OutboundIntent = {
@@ -513,7 +511,7 @@ async function runCanonicalForemanCheckins(
         let missingWorkers: { id: number; language_preference?: string | null; last_inbound_at?: Date | string | null }[] = [];
         try {
             missingWorkers = await sql`SELECT m.* FROM members m WHERE m.company_id = ${boss.company_id}
-                AND m.foreman_member_id = ${boss.id} AND m.status = 'active' AND m.member_kind = 'worker'
+                AND m.id IN (SELECT member_id FROM worker_site_activity WHERE today AND foreman_id = ${boss.id}) AND m.status = 'active' AND m.member_kind = 'worker'
                 AND NOT EXISTS (SELECT 1 FROM txns t WHERE t.user_id = m.id AND t.company_id = m.company_id
                     AND t.created_at >= ${start} AND t.created_at < ${end})
                 AND NOT EXISTS (SELECT 1 FROM buckets b WHERE b.member_id = m.id AND b.node_id = m.company_id

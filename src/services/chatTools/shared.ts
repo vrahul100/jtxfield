@@ -20,7 +20,6 @@ export interface ActiveMemberRow {
     phone_number: string;
     member_kind: string | null;
     status: string;
-    assigned_project_id: number | null;
 }
 
 export interface PendingForemanActionRow {
@@ -139,11 +138,12 @@ export async function lookupOutboundMessage(
     return null;
 }
 
-export async function listActiveProjects(sql: Sql, nodeId: number): Promise<ActiveProjectRow[]> {
+export async function listActiveProjects(sql: Sql, nodeId: number, foremanId?: number): Promise<ActiveProjectRow[]> {
     const rows = await sql<ActiveProjectRow[]>`
         SELECT id, name, aliases, address, latitude, longitude, radius
         FROM projects
         WHERE node_id = ${nodeId} AND is_active IS TRUE AND is_inbox IS NOT TRUE
+          AND (${foremanId ?? null}::int IS NULL OR foreman_id = ${foremanId ?? null})
         ORDER BY name ASC, id ASC
     `;
     return rows.map((r) => ({
@@ -197,7 +197,7 @@ export async function resolveProjectByQuery(
 
 export async function findActiveMembersByName(sql: Sql, nodeId: number, query: string): Promise<ActiveMemberRow[]> {
     const rows = await sql<ActiveMemberRow[]>`
-        SELECT id, full_name, phone_number, member_kind, status, assigned_project_id
+        SELECT id, full_name, phone_number, member_kind, status
         FROM members
         WHERE company_id = ${nodeId} AND status = 'active'
         ORDER BY full_name ASC, id ASC

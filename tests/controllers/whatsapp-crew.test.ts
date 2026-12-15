@@ -114,7 +114,7 @@ describe('WhatsApp crew onboarding', () => {
         expect(await webhook.message('Add María Ruiz +12025550123 to West', 'SM-worker-add')).toBe(first);
         const writes = webhook.calls.filter(({ query }) => query.includes('INSERT INTO members'));
         expect(writes).toHaveLength(1);
-        expect(writes[0].values).toEqual([worker.phone, worker.name, 'en', foreman.id, 41, 7]);
+        expect(writes[0].values).toEqual([worker.phone, worker.name, 'en', 41, 7, foreman.id]);
         expect(webhook.calls.filter(({ query }) => query.includes('SET last_inbound_at'))).toHaveLength(1);
         expect(webhook.receipts.get('SM-worker-add')?.receipt.text).not.toContain(worker.phone);
     });

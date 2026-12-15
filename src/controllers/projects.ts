@@ -18,7 +18,8 @@ export async function getProjects(c: Context, sql: Sql) {
         const offset = (page - 1) * limit;
 
         // Build conditions
-        let conditions: string[] = [];
+        const conditions: string[] = [];
+        if (c.req.query('excludeInbox') === 'true') conditions.push("p.name <> 'Inbox'");
 
         if (user.role === 'OM') {
             conditions.push(`p.node_id = ${user.nodeId}`);
@@ -43,7 +44,13 @@ export async function getProjects(c: Context, sql: Sql) {
 
         // Get projects with pagination
         const projects = await sql.unsafe(`
-            SELECT p.*, n.name as node_name
+            SELECT p.*, n.name as node_name,
+                (SELECT json_agg(json_build_object('id', f.id, 'name', coalesce(f.full_name, f.phone_number)) ORDER BY f.full_name, f.id)
+                 FROM members f WHERE f.company_id = p.node_id AND f.status = 'active'
+                    AND f.member_kind = 'foreman') AS foremen,
+                (SELECT json_agg(json_build_object('id', w.id, 'name', coalesce(w.full_name, w.phone_number)) ORDER BY w.full_name)
+                 FROM worker_site_activity a JOIN members w ON w.id = a.member_id
+                 WHERE a.company_id = p.node_id AND a.site_id = p.id AND a.today) AS crew_today
             FROM projects p
             LEFT JOIN nodes n ON p.node_id = n.id
             ${whereClause}
@@ -75,7 +82,7 @@ export async function createProject(c: Context, sql: Sql) {
         const { name, nodeId, radius, latitude, longitude, address } = body;
 
         if (!name) {
-            return c.json({ error: 'Project name is required' }, 400);
+            return c.json({ error: 'Site name is required' }, 400);
         }
 
         // Determine node_id
@@ -170,14 +177,14 @@ export async function updateProject(c: Context, sql: Sql) {
                 ${latUpdate}
                 ${lngUpdate}
                 ${addressUpdate}
-                ${user.role === 'SU' && nodeIdVal ? sql`, node_id = ${nodeIdVal}` : sql``}
+                ${user.role === 'SU' && nodeIdVal ? sql`, foreman_id = CASE WHEN node_id = ${nodeIdVal} THEN foreman_id END, node_id = ${nodeIdVal}` : sql``}
             WHERE id = ${projectId}
             ${user.role === 'OM' ? sql`AND node_id = ${user.nodeId}` : sql``}
             RETURNING *
         `;
 
         if (!project) {
-            return c.json({ error: 'Project not found or access denied' }, 404);
+            return c.json({ error: 'Site not found or access denied' }, 404);
         }
 
         return c.json({ project });
@@ -203,7 +210,7 @@ export async function deleteProject(c: Context, sql: Sql) {
 
         if (ticketCount.count > 0) {
             return c.json({
-                error: `Cannot delete: project has ${ticketCount.count} associated ticket(s)`
+                error: `Cannot delete: site has ${ticketCount.count} associated ticket(s)`
             }, 400);
         }
 
@@ -213,7 +220,7 @@ export async function deleteProject(c: Context, sql: Sql) {
                 SELECT id FROM projects WHERE id = ${projectId} AND node_id = ${user.nodeId}
             `;
             if (!project) {
-                return c.json({ error: 'Project not found or access denied' }, 404);
+                return c.json({ error: 'Site not found or access denied' }, 404);
             }
         }
 
@@ -223,7 +230,7 @@ export async function deleteProject(c: Context, sql: Sql) {
         `;
 
         if (!deleted) {
-            return c.json({ error: 'Project not found' }, 404);
+            return c.json({ error: 'Site not found' }, 404);
         }
 
         return c.json({ success: true });
@@ -243,7 +250,13 @@ export async function getProjectSummary(c: Context, sql: Sql) {
         const projectId = parseInt(c.req.param('id'));
 
         const [project] = await sql`
-            SELECT p.*, n.name as node_name, n.default_hourly_rate as base_rate
+            SELECT p.*, n.name as node_name,
+                (SELECT json_agg(json_build_object('id', f.id, 'name', coalesce(f.full_name, f.phone_number)) ORDER BY f.full_name, f.id)
+                 FROM members f WHERE f.company_id = p.node_id AND f.status = 'active'
+                    AND f.member_kind = 'foreman') AS foremen,
+                (SELECT json_agg(json_build_object('id', w.id, 'name', coalesce(w.full_name, w.phone_number)) ORDER BY w.full_name)
+                 FROM worker_site_activity a JOIN members w ON w.id = a.member_id
+                 WHERE a.company_id = p.node_id AND a.site_id = p.id AND a.today) AS crew_today, n.default_hourly_rate as base_rate
             FROM projects p
             LEFT JOIN nodes n ON p.node_id = n.id
             WHERE p.id = ${projectId}
@@ -251,7 +264,7 @@ export async function getProjectSummary(c: Context, sql: Sql) {
         `;
 
         if (!project) {
-            return c.json({ error: 'Project not found or access denied' }, 404);
+            return c.json({ error: 'Site not found or access denied' }, 404);
         }
 
         const [stats] = await sql`
@@ -331,7 +344,13 @@ export async function getProjectTimeline(c: Context, sql: Sql) {
         const workerId = c.req.query('workerId');
 
         const [project] = await sql`
-            SELECT p.*, n.name as node_name
+            SELECT p.*, n.name as node_name,
+                (SELECT json_agg(json_build_object('id', f.id, 'name', coalesce(f.full_name, f.phone_number)) ORDER BY f.full_name, f.id)
+                 FROM members f WHERE f.company_id = p.node_id AND f.status = 'active'
+                    AND f.member_kind = 'foreman') AS foremen,
+                (SELECT json_agg(json_build_object('id', w.id, 'name', coalesce(w.full_name, w.phone_number)) ORDER BY w.full_name)
+                 FROM worker_site_activity a JOIN members w ON w.id = a.member_id
+                 WHERE a.company_id = p.node_id AND a.site_id = p.id AND a.today) AS crew_today
             FROM projects p
             LEFT JOIN nodes n ON p.node_id = n.id
             WHERE p.id = ${projectId}
@@ -339,7 +358,7 @@ export async function getProjectTimeline(c: Context, sql: Sql) {
         `;
 
         if (!project) {
-            return c.json({ error: 'Project not found or access denied' }, 404);
+            return c.json({ error: 'Site not found or access denied' }, 404);
         }
 
         let conditions = [`b.project_id = ${projectId}`];
@@ -483,7 +502,13 @@ export async function generateProjectDailyRollup(c: Context, sql: Sql) {
         const { startDate, endDate, date, timeframeLabel } = body;
 
         const [project] = await sql`
-            SELECT p.*, n.name as node_name
+            SELECT p.*, n.name as node_name,
+                (SELECT json_agg(json_build_object('id', f.id, 'name', coalesce(f.full_name, f.phone_number)) ORDER BY f.full_name, f.id)
+                 FROM members f WHERE f.company_id = p.node_id AND f.status = 'active'
+                    AND f.member_kind = 'foreman') AS foremen,
+                (SELECT json_agg(json_build_object('id', w.id, 'name', coalesce(w.full_name, w.phone_number)) ORDER BY w.full_name)
+                 FROM worker_site_activity a JOIN members w ON w.id = a.member_id
+                 WHERE a.company_id = p.node_id AND a.site_id = p.id AND a.today) AS crew_today
             FROM projects p
             LEFT JOIN nodes n ON p.node_id = n.id
             WHERE p.id = ${projectId}
@@ -491,7 +516,7 @@ export async function generateProjectDailyRollup(c: Context, sql: Sql) {
         `;
 
         if (!project) {
-            return c.json({ error: 'Project not found' }, 404);
+            return c.json({ error: 'Site not found' }, 404);
         }
 
         // Build date filter conditions
@@ -738,4 +763,31 @@ Generate the concise customer progress report now.`
         console.error('[Projects] Progress summary error:', error);
         return c.json({ error: 'Internal server error' }, 500);
     }
+}
+
+
+export async function updateSiteForeman(c: Context, sql: Sql) {
+    const user: User = c.get('user');
+    const id = Number(c.req.param('id'));
+    const body = await c.req.json().catch(() => null);
+    const next = body?.foremanId;
+    const previous = body?.previousForemanId;
+    if (!Number.isSafeInteger(id) || id <= 0 ||
+        ![next, previous].every(value => value === null || (Number.isSafeInteger(value) && value > 0))) {
+        return c.json({ error: 'Invalid site or foreman' }, 400);
+    }
+    const [updated] = await sql`
+        UPDATE projects p SET foreman_id = ${next}
+        WHERE p.id = ${id} AND NOT p.is_inbox AND p.name <> 'Inbox'
+          AND p.foreman_id IS NOT DISTINCT FROM ${previous}
+          AND (${next}::int IS NULL OR EXISTS (
+              SELECT 1 FROM members m WHERE m.id = ${next}
+                AND m.company_id = p.node_id AND m.status = 'active'
+                AND m.member_kind = 'foreman' FOR SHARE
+          ))
+          ${user.role === 'SU' ? sql`` : sql`AND p.node_id = ${user.nodeId ?? null}`}
+        RETURNING p.id, p.foreman_id
+    `;
+    if (!updated) return c.json({ error: 'Site or foreman changed. Refresh and try again.' }, 409);
+    return c.json({ project: updated });
 }

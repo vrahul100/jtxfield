@@ -6,9 +6,14 @@ import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
 import { useConfirm } from '../lib/confirm';
 import { PencilIcon, TrashIcon, FileText, MapPin } from 'lucide-react';
+import { SiteCrew } from './SiteCrew';
+
 interface Project {
     id: number;
     name: string;
+    foreman_id: number | null;
+    foremen: NodeOption[] | null;
+    crew_today: NodeOption[] | null;
     description: string;
     aliases: string | null;  // JSON string from database
     radius: number | null;
@@ -140,6 +145,7 @@ export function Projects() {
             if (search.trim()) params.append('search', search.trim());
             params.append('page', page.toString());
             params.append('limit', '10');
+            params.append('excludeInbox', 'true');
 
             const data = await api<ProjectsResponse>(`/api/projects?${params.toString()}`, {
                 signal: controller.signal,
@@ -335,8 +341,8 @@ export function Projects() {
 
     const handleDelete = async (id: number) => {
         const ok = await confirm({
-            title: 'Delete project',
-            message: 'Are you sure you want to delete this project?',
+            title: 'Delete site',
+            message: 'Are you sure you want to delete this site?',
             confirmLabel: 'Delete',
             danger: true,
         });
@@ -373,7 +379,7 @@ export function Projects() {
             <div className="relative">
                 <div className="sticky top-0 z-10 bg-primary-50 pt-2 pb-3 mb-4">
                     <div className="flex justify-between items-center">
-                        <h1 className="text-3xl font-bold text-gray-900">Projects</h1>
+                        <h1 className="text-3xl font-bold text-gray-900">Sites</h1>
                         <div className="flex gap-2">
                             <button
                                 onClick={() => fetchProjects()}
@@ -393,7 +399,7 @@ export function Projects() {
                                 onClick={() => setShowForm(!showForm)}
                                 className="btn-primary btn-sm"
                             >
-                                {showForm ? 'Cancel' : '+ Add Project'}
+                                {showForm ? 'Cancel' : '+ Add Site'}
                             </button>
                         </div>
                     </div>
@@ -428,7 +434,7 @@ export function Projects() {
                 <div className="card p-4 mb-6">
                     <input
                         type="text"
-                        placeholder="Search projects by name or alias..."
+                        placeholder="Search sites by name or alias..."
                         value={searchInput}
                         onChange={(e) => setSearchInput(e.target.value)}
                         className="input-field w-full"
@@ -439,12 +445,12 @@ export function Projects() {
                 {showForm && (
                     <div className="card p-6 mb-6">
                         <h2 className="text-xl font-semibold mb-4">
-                            {editingId ? 'Edit Project' : 'Add New Project'}
+                            {editingId ? 'Edit Site' : 'Add New Site'}
                         </h2>
                         <form onSubmit={handleSubmit} className="space-y-4">
                             <div>
                                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                                    Project Name
+                                    Site Name
                                 </label>
                                 <input
                                     type="text"
@@ -474,10 +480,10 @@ export function Projects() {
                                     value={formData.aliases}
                                     onChange={(e) => setFormData({ ...formData, aliases: e.target.value })}
                                     className="input-field"
-                                    placeholder="mall project, downtown mall, city center"
+                                    placeholder="mall site, downtown mall, city center"
                                 />
                                 <p className="text-xs text-gray-500 mt-1">
-                                    Alternative names workers might use to refer to this project
+                                    Alternative names workers might use to refer to this site
                                 </p>
                             </div>
                             <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
@@ -580,7 +586,7 @@ export function Projects() {
                                     className="h-4 w-4 text-primary-600 focus:ring-primary-500 border-gray-300 rounded"
                                 />
                                 <label htmlFor="isActive" className="ml-2 block text-sm text-gray-900">
-                                    Active Project
+                                    Active Site
                                 </label>
                             </div>
                             {user?.role === 'SU' && nodes.length > 0 && (
@@ -604,7 +610,7 @@ export function Projects() {
                             )}
                             <div className="flex gap-2">
                                 <button type="submit" className="btn-primary btn-sm">
-                                    {editingId ? 'Update' : 'Create'} Project
+                                    {editingId ? 'Update' : 'Create'} Site
                                 </button>
                                 {editingId && (
                                     <button
@@ -624,7 +630,7 @@ export function Projects() {
                 <div className="space-y-4">
                     {projects.map((project) => (
                         <div key={project.id} className="card p-6">
-                            <div className="flex flex-col gap-4 md:flex-row md:justify-between md:items-start">
+                            <div className="flex flex-col gap-4 lg:flex-row lg:justify-between lg:items-start">
                                 <div className="flex-1">
                                     <div className="flex items-center gap-3 mb-2">
                                         <h3 className="text-xl font-semibold text-gray-900">
@@ -670,12 +676,12 @@ export function Projects() {
                                         <p className="text-sm text-gray-500 mb-2">📍 Radius: {project.radius}m (set coordinates to activate GPS site check)</p>
                                     ) : null}
                                 </div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                     <Link to={`/projects/${project.id}/coordination`} className="btn-secondary btn-sm">Plan &amp; updates</Link>
                                     <Link
                                         to={`/reports?tab=project-report&projectId=${project.id}`}
                                         className="btn-soft-primary"
-                                        title="View Project Progress Report"
+                                        title="View Site Progress Report"
                                     >
                                         <FileText className="w-3.5 h-3.5" />
                                         <span>Progress Report</span>
@@ -683,24 +689,25 @@ export function Projects() {
                                     <button
                                         onClick={() => handleEdit(project)}
                                         className="p-1.5 text-slate-500 hover:text-sky-600 hover:bg-slate-100 rounded-lg transition-colors"
-                                        title="Edit Project"
+                                        title="Edit Site"
                                     >
                                         <PencilIcon className="w-4 h-4" />
                                     </button>
                                     <button
                                         onClick={() => handleDelete(project.id)}
                                         className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                                        title="Delete Project"
+                                        title="Delete Site"
                                     >
                                         <TrashIcon className="w-4 h-4" />
                                     </button>
                                 </div>
                             </div>
+                            <SiteCrew site={project} refresh={fetchProjects} />
                         </div>
                     ))}
                     {projects.length === 0 && (
                         <div className="card p-8 text-center text-gray-500">
-                            No projects found. Click "Add Project" to create one.
+                            No sites found. Click "Add Site" to create one.
                         </div>
                     )}
                 </div>
@@ -709,7 +716,7 @@ export function Projects() {
                 {totalPages > 1 && (
                     <div className="flex justify-between items-center mt-6">
                         <span className="text-sm text-gray-600">
-                            Showing {projects.length} of {total} projects
+                            Showing {projects.length} of {total} sites
                         </span>
                         <div className="flex gap-2">
                             <button

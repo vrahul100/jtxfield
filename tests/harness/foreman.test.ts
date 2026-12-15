@@ -816,7 +816,7 @@ describe('M3 Foreman Goals, Planning, Evaluators & Portfolio', () => {
             const q = strings.join(' ');
             if (q.includes('to_regclass')) return [{ available: true }];
             if (q.includes('JOIN nodes')) return [{ ...boss, timezone: 'America/Los_Angeles' }];
-            if (q.includes('FROM coordination_goals')) {
+            if (q.includes('FROM projects p JOIN members m')) {
                 return [{ node_id: 10, scope_ref: '101', project_name: 'Westside', coordinator_id: 1 }];
             }
             if (q.includes('FROM nodes')) return [{ timezone: 'America/Los_Angeles' }];
@@ -844,6 +844,11 @@ describe('M3 Foreman Goals, Planning, Evaluators & Portfolio', () => {
         expect(morningClaims).toHaveLength(1);
         expect(morningClaims[0].purpose).toBe('planning');
         expect(morningClaims[0].recipientId).toBe(1);
+
+        const ambiguous = await goalTurn(sql, boss, parseGoalCommand('Today: framing ready for inspection')!,
+            new Date('2026-09-26T16:00:00.000Z'), 'SM-ambiguous', { storage });
+        expect(ambiguous).toContain('Which site?');
+        expect(ambiguous).toContain('Westside, City Hall');
 
         // Foreman sets a goal via goalTurn -> stored in canonical coordination_goals on Westside (101)
         const planCmd = parseGoalCommand('Today: Westside framing ready for inspection')!;

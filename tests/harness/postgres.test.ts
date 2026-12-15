@@ -246,16 +246,26 @@ describe.skipIf(!url)('PostgreSQL harness baseline and persistence', () => {
                 '0002_harness.sql',
                 '0003_harness_delivery_and_audit.sql',
                 '0004_harness_media_jobs.sql',
+                '0005_foreman_crew_assignment.sql',
+                '0006_crud_schema_fixes.sql',
+                '0007_cost_tracking.sql',
+                '0008_project_confirmed_at_timestamptz.sql',
+                '0009_buckets_timestamps_timestamptz.sql',
+                '0010_gps_site_check.sql',
+                '0011_location_manual_override.sql',
+                '0012_whatsapp_chat_and_foreman_ops.sql',
+                '0013_site_foremen.sql',
             ]);
     });
 
     it('correlates evidence with the coordinator registered by phone and scopes the corrected digest', async () => {
         await sql`INSERT INTO nodes (id, name) VALUES (3, 'Harbor')`;
         await sql`INSERT INTO projects (id, node_id, name) VALUES (301, 3, 'Harbor'), (302, 3, 'Depot')`;
-        await sql`INSERT INTO members (id, company_id, phone_number, full_name, member_kind, status, foreman_member_id)
-            VALUES (31, 3, '+15550000331', 'Sam', 'foreman', 'active', NULL),
-                   (32, 3, '+15550000332', 'Morgan', 'foreman', 'active', NULL),
-                   (33, 3, '+15550000333', 'Ana', 'worker', 'active', 31)`;
+        await sql`INSERT INTO members (id, company_id, phone_number, full_name, member_kind, status)
+            VALUES (31, 3, '+15550000331', 'Sam', 'foreman', 'active'),
+                   (32, 3, '+15550000332', 'Morgan', 'foreman', 'active'),
+                   (33, 3, '+15550000333', 'Ana', 'worker', 'active')`;
+        await sql`UPDATE projects SET foreman_id = CASE id WHEN 301 THEN 31 ELSE 32 END WHERE node_id = 3`;
         const app = createApp(sql);
         const send = (from: string, sid: string, text: string) => app.request('/twhook', {
             method: 'POST',
@@ -307,10 +317,12 @@ describe.skipIf(!url)('PostgreSQL harness baseline and persistence', () => {
             VALUES (41, 4, '+15550000441', 'Sam', 'foreman', 'active', '2026-11-25T15:00:00Z')
             RETURNING id, company_id, phone_number, full_name, language_preference`;
         await sql`INSERT INTO members
-            (id, company_id, phone_number, full_name, member_kind, status, foreman_member_id, last_inbound_at)
-            VALUES (42, 4, '+15550000442', 'Carlos', 'worker', 'active', 41, '2026-11-25T15:00:00Z'),
-                   (43, 4, '+15550000443', 'Ana', 'worker', 'active', 41, '2026-11-25T15:00:00Z'),
-                   (44, 4, '+15550000444', 'Lee', 'worker', 'active', 41, '2026-11-20T19:00:00Z')`;
+            (id, company_id, phone_number, full_name, member_kind, status, last_inbound_at)
+            VALUES (42, 4, '+15550000442', 'Carlos', 'worker', 'active', '2026-11-25T15:00:00Z'),
+                   (43, 4, '+15550000443', 'Ana', 'worker', 'active', '2026-11-25T15:00:00Z'),
+                   (44, 4, '+15550000444', 'Lee', 'worker', 'active', '2026-11-20T19:00:00Z')`;
+        await sql`UPDATE projects SET foreman_id = 41 WHERE id = 401`;
+        await sql`UPDATE members SET last_confirmed_project_id = 401, project_confirmed_at = '2026-11-25T15:00:00Z' WHERE id = 44`;
         await sql`INSERT INTO txns (company_id, user_id, project_id, time, created_at)
             VALUES (4, 42, 401, 3, '2026-11-25T15:00:00Z'), (4, 43, 401, 4, '2026-11-25T15:00:00Z')`;
         const unrelated = {

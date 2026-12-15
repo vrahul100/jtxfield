@@ -43,7 +43,7 @@ export const siteDirectoryTool: ChatTool<SiteDirectoryMatch> = {
         const { sql, actor } = ctx;
         const lang = actorLang(actor);
         const es = lang === 'es';
-        const sites = await listActiveProjects(sql, actor.company_id);
+        const sites = await listActiveProjects(sql, actor.company_id, actor.member_kind === 'foreman' ? actor.id : undefined);
 
         if (matched.kind === 'list_sites') {
             if (sites.length === 0) {

@@ -555,7 +555,7 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect(promote.status).toBe(200);
         expect(promote.json.member.member_kind).toBe('foreman');
 
-        // Invite & approve active crew worker rv assigned to Sam
+        // Invite & approve active crew worker rv
         const inv3 = await req('POST', '/api/members', {
             cookie: omCookie,
             body: { phoneNumber: '+15551110003', fullName: 'rv', role: 'Carpenter' },
@@ -563,13 +563,6 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect(inv3.status).toBe(200);
         const rvId = inv3.json.member.id;
         expect((await req('POST', `/api/members/${rvId}/approve`, { cookie: omCookie })).status).toBe(200);
-        const assignForeman = await req('PUT', `/api/members/${rvId}`, {
-            cookie: omCookie,
-            body: { foremanMemberId: foremanId },
-        });
-        expect(assignForeman.status).toBe(200);
-        expect(assignForeman.json.member.foreman_member_id).toBe(foremanId);
-
         // List + search
         const listed = await req('GET', '/api/members?search=Sam&status=active', { cookie: omCookie });
         expect(listed.status).toBe(200);
@@ -598,6 +591,11 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         const [sam] = await sql`SELECT id FROM members WHERE company_id = ${nodeId} AND member_kind = 'foreman'`;
         expect(rv).toBeTruthy();
         expect(sam).toBeTruthy();
+        const assigned = await req('PUT', `/api/projects/${projectId}/foreman`, {
+            cookie: omCookie, body: { previousForemanId: null, foremanId: sam.id },
+        });
+        expect(assigned.status).toBe(200);
+        expect(assigned.json.project.foreman_id).toBe(sam.id);
 
         // Mark rv as recently active so WhatsApp 24h relay window is open for dispatcher chat test
         await sql`UPDATE members SET last_inbound_at = NOW() WHERE id = ${rv.id}`;
@@ -1514,7 +1512,7 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect(oakridgeUpdated.aliases).toContain('oak');
         expect(oakridgeUpdated.aliases).toContain('plaza');
 
-        // 6. Track 2: Move worker to Oakridge -> updates assigned_project_id & last_confirmed_project_id, clears last_site_check_project_id
+        // 6. Track 2: Move worker to Oakridge -> updates temporary site context, clears last_site_check_project_id
         await sql`
             UPDATE members
             SET last_site_check_project_id = ${oakridge.id}
@@ -1533,7 +1531,7 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
             SELECT assigned_project_id, last_confirmed_project_id, last_site_check_project_id
             FROM members WHERE id = ${worker.id}
         `;
-        expect(Number(movedWorker.assigned_project_id)).toBe(Number(oakridge.id));
+        expect(movedWorker.assigned_project_id).toBeNull();
         expect(Number(movedWorker.last_confirmed_project_id)).toBe(Number(oakridge.id));
         expect(movedWorker.last_site_check_project_id).toBeNull();
 
@@ -1611,6 +1609,15 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect(webHelpRes.json.ok).toBe(true);
         expect(webHelpRes.json.decidedBy).toBe('chat.site_directory');
 
+        expect(webHelpRes.json.reply).toContain('Downtown Hub');
+        expect(webHelpRes.json.reply).not.toContain('Site Alpha GPS');
+        const [alpha] = await sql`SELECT id FROM projects WHERE node_id = ${nodeId} AND name = 'Site Alpha GPS'`;
+        const [hub] = await sql`SELECT id, foreman_id FROM projects WHERE node_id = ${nodeId} AND name = 'Downtown Hub'`;
+        const assign = (id: number, foremanId: number | null, previousForemanId: number | null = null, cookie = omCookie) =>
+            req('PUT', `/api/projects/${id}/foreman`, { cookie, body: { foremanId, previousForemanId } });
+        expect((await assign(alpha.id, hub.foreman_id, null, otherOmCookie)).status).toBe(409);
+        expect((await assign(alpha.id, hub.foreman_id)).status).toBe(200);
+        expect((await assign(alpha.id, foreman.id)).status).toBe(409);
         const webAddCrewRes = await req('POST', '/api/dispatcher/chat', {
             cookie: omCookie,
             body: { text: 'Add Juan Perez +12025550199 to Site Alpha GPS' },
@@ -1620,10 +1627,30 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect(webAddCrewRes.json.decidedBy).toBe('foreman.crew_onboarding');
         expect(webAddCrewRes.json.reply).toContain('Added Juan Perez to Site Alpha GPS');
         const [addedJuan] = await sql`
-            SELECT full_name, status, member_kind FROM members WHERE phone_number = '+12025550199'
+            SELECT id, full_name, status, member_kind, assigned_project_id, foreman_member_id FROM members WHERE phone_number = '+12025550199'
         `;
         expect(addedJuan).toBeTruthy();
         expect(addedJuan.full_name).toBe('Juan Perez');
         expect(addedJuan.status).toBe('active');
+        expect(addedJuan.assigned_project_id).toBeNull();
+        expect(addedJuan.foreman_member_id).toBeNull();
+        expect((await assign(alpha.id, addedJuan.id, hub.foreman_id)).status).toBe(409);
+        const sitesForJuan = async () => {
+            const list = await req('GET', '/api/projects?limit=100', { cookie: omCookie });
+            return list.json.projects.filter((site: any) =>
+                site.crew_today?.some((person: any) => person.id === addedJuan.id)).map((site: any) => site.id);
+        };
+        expect(await sitesForJuan()).toEqual([alpha.id]);
+        await sql`INSERT INTO buckets (node_id, member_id, project_id, source, from_phone)
+            VALUES (${nodeId}, ${addedJuan.id}, ${hub.id}, 'sms', '+12025550199')`;
+        expect(await sitesForJuan()).toEqual([hub.id]);
+        const directory = await req('GET', '/api/members?limit=100', { cookie: omCookie });
+        expect(directory.json.members.find((m: any) => m.id === addedJuan.id).last_site).toBe('Downtown Hub');
+        expect(directory.json.members.find((m: any) => m.id === hub.foreman_id).managed_sites)
+            .toEqual(expect.arrayContaining(['Downtown Hub', 'Site Alpha GPS']));
+        expect((await assign(alpha.id, null, hub.foreman_id)).status).toBe(200);
+        expect((await assign(alpha.id, foreman.id)).status).toBe(200);
+        await sql`UPDATE members SET member_kind = 'worker' WHERE id = ${foreman.id}`;
+        expect((await sql`SELECT foreman_id FROM projects WHERE id = ${alpha.id}`)[0].foreman_id).toBeNull();
     });
 });

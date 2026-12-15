@@ -1,5 +1,6 @@
 import {
     actorLang,
+    listActiveProjects,
     findActiveMembersByName,
     resolveProjectByQuery,
     upsertPendingForemanAction,
@@ -77,9 +78,10 @@ export const crewRosterTool: ChatTool<CrewRosterMatch> = {
         const nodeId = actor.company_id;
         const lang = actorLang(actor);
         const es = lang === 'es';
+        const sites = await listActiveProjects(sql, nodeId, actor.id);
 
         if (matched.kind === 'move_worker') {
-            const matches = await findActiveMembersByName(sql, nodeId, matched.workerName);
+            const matches = (await findActiveMembersByName(sql, nodeId, matched.workerName)).filter(m => m.member_kind !== 'foreman');
             if (matches.length === 0) {
                 return {
                     handled: true,
@@ -102,7 +104,7 @@ export const crewRosterTool: ChatTool<CrewRosterMatch> = {
                 };
             }
             const worker = matches[0];
-            const site = await resolveProjectByQuery(sql, nodeId, matched.toSite, lang);
+            const site = await resolveProjectByQuery(sql, nodeId, matched.toSite, lang, sites);
             if (!site) {
                 return {
                     handled: true,
@@ -115,8 +117,7 @@ export const crewRosterTool: ChatTool<CrewRosterMatch> = {
             }
             await sql`
                 UPDATE members
-                SET assigned_project_id = ${site.id},
-                    last_confirmed_project_id = ${site.id},
+                SET last_confirmed_project_id = ${site.id},
                     project_confirmed_at = NOW(),
                     last_site_check_project_id = NULL,
                     last_site_check_date = NULL
@@ -134,7 +135,7 @@ export const crewRosterTool: ChatTool<CrewRosterMatch> = {
         }
 
         if (matched.kind === 'move_all_crew') {
-            const fromProj = await resolveProjectByQuery(sql, nodeId, matched.fromSite, lang);
+            const fromProj = await resolveProjectByQuery(sql, nodeId, matched.fromSite, lang, sites);
             if (!fromProj) {
                 return {
                     handled: true,
@@ -143,7 +144,7 @@ export const crewRosterTool: ChatTool<CrewRosterMatch> = {
                     reply: es ? `No encontré la obra de origen "${matched.fromSite}".` : `I couldn’t find source site "${matched.fromSite}".`,
                 };
             }
-            const toProj = await resolveProjectByQuery(sql, nodeId, matched.toSite, lang);
+            const toProj = await resolveProjectByQuery(sql, nodeId, matched.toSite, lang, sites);
             if (!toProj) {
                 return {
                     handled: true,
@@ -163,14 +164,13 @@ export const crewRosterTool: ChatTool<CrewRosterMatch> = {
 
             const moved = await sql<{ id: number; full_name: string | null }[]>`
                 UPDATE members
-                SET assigned_project_id = ${toProj.id},
-                    last_confirmed_project_id = ${toProj.id},
+                SET last_confirmed_project_id = ${toProj.id},
                     project_confirmed_at = NOW(),
                     last_site_check_project_id = NULL,
                     last_site_check_date = NULL
                 WHERE company_id = ${nodeId}
                   AND status = 'active'
-                  AND assigned_project_id = ${fromProj.id}
+                  AND id IN (SELECT member_id FROM worker_site_activity WHERE today AND site_id = ${fromProj.id} AND foreman_id = ${actor.id})
                 RETURNING id, full_name
             `;
             if (moved.length === 0) {
@@ -196,7 +196,7 @@ export const crewRosterTool: ChatTool<CrewRosterMatch> = {
         }
 
         // deactivate_worker (destructive — 1-step YES confirmation)
-        const matches = await findActiveMembersByName(sql, nodeId, matched.workerName);
+        const matches = (await findActiveMembersByName(sql, nodeId, matched.workerName)).filter(m => m.member_kind !== 'foreman');
         if (matches.length === 0) {
             return {
                 handled: true,

@@ -137,7 +137,7 @@ export const siteManagementTool: ChatTool<SiteManagementMatch> = {
             const coords = matched.address ? await geocode(matched.address) : null;
 
             const [created] = await sql<{ id: number; name: string }[]>`
-                INSERT INTO projects (node_id, name, address, latitude, longitude, radius, is_active, is_inbox)
+                INSERT INTO projects (node_id, name, address, latitude, longitude, radius, is_active, is_inbox, foreman_id)
                 VALUES (
                     ${nodeId},
                     ${matched.name},
@@ -146,7 +146,7 @@ export const siteManagementTool: ChatTool<SiteManagementMatch> = {
                     ${coords ? coords.longitude : null},
                     ${radius},
                     true,
-                    false
+                    false, ${actor.id}
                 )
                 RETURNING id, name
             `;
@@ -172,7 +172,7 @@ export const siteManagementTool: ChatTool<SiteManagementMatch> = {
         }
 
         if (matched.kind === 'update_site_address') {
-            const proj = await resolveProjectByQuery(sql, nodeId, matched.siteQuery, lang);
+            const proj = await resolveProjectByQuery(sql, nodeId, matched.siteQuery, lang, await listActiveProjects(sql, nodeId, actor.id));
             if (!proj) {
                 return {
                     handled: true,
@@ -203,7 +203,7 @@ export const siteManagementTool: ChatTool<SiteManagementMatch> = {
         }
 
         if (matched.kind === 'update_site_radius') {
-            const proj = await resolveProjectByQuery(sql, nodeId, matched.siteQuery, lang);
+            const proj = await resolveProjectByQuery(sql, nodeId, matched.siteQuery, lang, await listActiveProjects(sql, nodeId, actor.id));
             if (!proj) {
                 return {
                     handled: true,
@@ -225,7 +225,7 @@ export const siteManagementTool: ChatTool<SiteManagementMatch> = {
         }
 
         if (matched.kind === 'add_site_aliases') {
-            const proj = await resolveProjectByQuery(sql, nodeId, matched.siteQuery, lang);
+            const proj = await resolveProjectByQuery(sql, nodeId, matched.siteQuery, lang, await listActiveProjects(sql, nodeId, actor.id));
             if (!proj) {
                 return {
                     handled: true,
@@ -247,7 +247,7 @@ export const siteManagementTool: ChatTool<SiteManagementMatch> = {
         }
 
         if (matched.kind === 'arm_site_pin') {
-            const proj = await resolveProjectByQuery(sql, nodeId, matched.siteQuery, lang);
+            const proj = await resolveProjectByQuery(sql, nodeId, matched.siteQuery, lang, await listActiveProjects(sql, nodeId, actor.id));
             if (!proj) {
                 return {
                     handled: true,
@@ -275,7 +275,7 @@ export const siteManagementTool: ChatTool<SiteManagementMatch> = {
         }
 
         // close_site (destructive — 1-step YES confirmation)
-        const proj = await resolveProjectByQuery(sql, nodeId, matched.siteQuery, lang);
+        const proj = await resolveProjectByQuery(sql, nodeId, matched.siteQuery, lang, await listActiveProjects(sql, nodeId, actor.id));
         if (!proj) {
             return {
                 handled: true,

@@ -603,9 +603,8 @@ export async function evaluateSystem0AndJev(input: {
       full_name: string | null;
       member_kind: string | null;
       language_preference: string | null;
-      assigned_project_id: number | null;
     }[]>`
-      SELECT id, full_name, member_kind, language_preference, assigned_project_id
+      SELECT id, full_name, member_kind, language_preference
       FROM members
       WHERE company_id = ${member.company_id} AND status = 'active'
     `,
@@ -628,8 +627,8 @@ export async function evaluateSystem0AndJev(input: {
       ORDER BY id DESC
       LIMIT 20
     `,
-    sql<{ id: number; name: string }[]>`
-      SELECT id, name
+    sql<{ id: number; name: string; foreman_id: number | null }[]>`
+      SELECT id, name, foreman_id
       FROM projects
       WHERE node_id = ${member.company_id} AND is_active = true AND NOT is_inbox
       ORDER BY id
@@ -643,8 +642,8 @@ export async function evaluateSystem0AndJev(input: {
     name: row.full_name || `Member #${row.id}`,
     role: rosterRole(row.member_kind),
     language: row.language_preference === 'es' ? 'es' : 'en',
-    scopeRefs: projectRows.some(project => project.id === row.assigned_project_id)
-      ? [String(row.assigned_project_id)]
+    scopeRefs: row.member_kind === 'foreman'
+      ? projectRows.filter(project => project.foreman_id === row.id).map(project => String(project.id))
       : allActiveScopeRefs,
   }));
   const openTickets: OpenTicket[] = bucketRows.map(row => ({

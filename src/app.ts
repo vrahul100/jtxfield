@@ -14,7 +14,7 @@ import { TWILIO_STATUS_PATH } from './harness/channels.js'
 import { login, logout, checkSession } from './controllers/auth.js'
 import { getWorklog, getWorklogById, approveBucket, updateBucket, rejectBucket } from './controllers/worklog.js'
 import { getMembers, approveMember, inviteMember, updateMember, deleteMember, resendConfirmation } from './controllers/members.js'
-import { getProjects, createProject, updateProject, deleteProject, getProjectSummary, getProjectTimeline, generateProjectDailyRollup } from './controllers/projects.js'
+import { updateSiteForeman, getProjects, createProject, updateProject, deleteProject, getProjectSummary, getProjectTimeline, generateProjectDailyRollup } from './controllers/projects.js'
 import { getNodes, createNode, updateNode, deleteNode, getGpsSettings, updateGpsSettings } from './controllers/nodes.js'
 import { getUsersList, createNewUser, updateUserInfo, deleteUser } from './controllers/users.js'
 import { getSummaryReport, getHeaderStats } from './controllers/reports.js'
@@ -107,6 +107,7 @@ export const createApp = (sql: Sql) => {
     // 5. PROJECTS API (OM & SU)
     app.get('/api/projects', requireOM(sql), (c) => getProjects(c, sql))
     app.post('/api/projects', requireOM(sql), (c) => createProject(c, sql))
+    app.put('/api/projects/:id/foreman', requireOM(sql), (c) => updateSiteForeman(c, sql))
     app.get('/api/projects/:id/coordination', requireOM(sql), (c) => getProjectCoordination(c, sql))
     app.get('/api/projects/:id/summary', requireOM(sql), (c) => getProjectSummary(c, sql))
     app.get('/api/projects/:id/timeline', requireOM(sql), (c) => getProjectTimeline(c, sql))

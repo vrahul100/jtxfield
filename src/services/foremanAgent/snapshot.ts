@@ -72,7 +72,8 @@ export function formatCrewSnapshot(
 
 export function matchesCrewJob(member: CrewMemberDay, job: string): boolean {
     const query = job.trim().toLowerCase();
-    return [member.assignedJob ?? '', ...member.projects, ...member.missingHoursTasks]
+    if (member.assignedJob) return member.assignedJob.toLowerCase().includes(query);
+    return [...member.projects, ...member.missingHoursTasks]
         .some(label => label.toLowerCase().includes(query));
 }
 

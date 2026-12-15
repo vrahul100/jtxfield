@@ -1100,10 +1100,9 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
                            THEN (m.project_confirmed_at AT TIME ZONE 'UTC')
                        ELSE m.project_confirmed_at
                    END AS project_confirmed_at,
-                   p.id AS assigned_project_id
+                   ARRAY(SELECT p.id FROM projects p WHERE p.foreman_id = m.id AND p.node_id = m.company_id
+                       AND p.is_active AND NOT p.is_inbox) AS managed_sites
             FROM members m
-            LEFT JOIN projects p ON p.id = m.assigned_project_id AND p.node_id = m.company_id
-                AND p.is_active IS TRUE AND p.is_inbox IS NOT TRUE
             WHERE m.id = ${memberId} AND m.company_id = ${nodeId}
             LIMIT 1
         `;
@@ -1116,7 +1115,7 @@ export class PostgresCrewDomainStore implements CrewDomainStore {
             role: (row.member_kind as string) || (row.role as string) || 'worker',
             language: langOf(row.language_preference as string | null),
             phone: (row.phone_number as string) || undefined,
-            assignedScopeRefs: row.assigned_project_id != null ? [String(row.assigned_project_id)] : undefined,
+            assignedScopeRefs: row.member_kind === 'foreman' ? row.managed_sites?.map(String) : undefined,
             lastConfirmedScopeRef: row.last_confirmed_project_id != null ? String(row.last_confirmed_project_id) : null,
             projectConfirmedAt: row.project_confirmed_at ? new Date(row.project_confirmed_at as string | Date).toISOString() : null,
         };

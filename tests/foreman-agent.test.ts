@@ -21,6 +21,9 @@ function fakeSql(state: {
         const query = strings.join(' ');
         if (query.includes('FROM nodes')) return [{ timezone: state.timezone ?? PT }];
         if (query.includes('FROM projects')) return state.projects ?? [];
+        if (query.includes('JOIN worker_site_activity')) {
+            return state.members.filter(m => m.site_foreman_id === foreman.id);
+        }
         if (query.includes('FROM members')) return state.members;
         if (query.includes('FROM txns')) return state.txns ?? [];
         if (query.includes('draft_hours_pending')) return state.drafts ?? [];
@@ -126,7 +129,7 @@ describe('handleForemanTurn', () => {
         language_preference: 'en',
         last_inbound_at: new Date('2026-09-26T16:00:00.000Z'),
         member_kind: 'worker',
-        foreman_member_id: 1,
+        site_foreman_id: 1,
     };
     const mike = {
         id: 3,
@@ -135,7 +138,7 @@ describe('handleForemanTurn', () => {
         language_preference: 'es',
         last_inbound_at: new Date('2026-09-26T15:00:00.000Z'),
         member_kind: 'worker',
-        foreman_member_id: 1,
+        site_foreman_id: 1,
     };
 
     it('reports logged hours and open drafts without inventing time', async () => {
@@ -146,7 +149,7 @@ describe('handleForemanTurn', () => {
             language_preference: 'en',
             last_inbound_at: new Date('2026-09-26T17:00:00.000Z'),
             member_kind: 'worker',
-            foreman_member_id: null,
+            site_foreman_id: 1,
         };
         const otherForemanWorker = {
             id: 5,
@@ -155,7 +158,7 @@ describe('handleForemanTurn', () => {
             language_preference: 'en',
             last_inbound_at: new Date('2026-09-26T17:00:00.000Z'),
             member_kind: 'worker',
-            foreman_member_id: 99,
+            site_foreman_id: 99,
         };
         const { sql } = fakeSql({
             members: [carlos, mike, unassignedWorker, otherForemanWorker],
