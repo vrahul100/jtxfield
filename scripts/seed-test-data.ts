@@ -256,7 +256,7 @@ async function seedDatabase() {
 
         const samId = await upsertMember({
             companyId: nodeId1,
-            phoneNumber: '+15550000100',
+            phoneNumber: '+16504186696',
             fullName: 'Sam Foreman',
             memberKind: 'foreman',
             role: 'Field Lead',
@@ -277,7 +277,7 @@ async function seedDatabase() {
 
         const carlosId = await upsertMember({
             companyId: nodeId1,
-            phoneNumber: '+15550000121',
+            phoneNumber: '+15102198037',
             fullName: 'Carlos Rodriguez',
             memberKind: 'worker',
             role: 'General Labor',
@@ -328,9 +328,9 @@ async function seedDatabase() {
         console.log(`\n👔 Office User (Node #${nodeId2} — Westside Builders, America/Los_Angeles):`);
         console.log('   Owner/OM:       manager2@westside.com / rurItsu123$');
         console.log(`\n💬 Harness Phones (Node #${nodeId1} — flat pool, matches docs/insomnia/harness-local.postman_environment.json):`);
-        console.log(`   +15550000100 - Sam Foreman       (field lead, id=${samId}, en; optional digest lead on Westside & City Hall)`);
+        console.log(`   +16504186696 - Sam Foreman       (field lead, id=${samId}, en; optional digest lead on Westside & City Hall)`);
         console.log(`   +15550000120 - Ana Worker        (crew,       id=${anaId}, en)`);
-        console.log(`   +15550000121 - Carlos Rodriguez  (crew,       id=${carlosId}, es)`);
+        console.log(`   +15102198037 - Carlos Rodriguez  (crew,       id=${carlosId}, es)`);
         console.log(`   +15550000122 - Mike Lead         (crew,       id=${mikeLeadId}, en)`);
         console.log(`\n💬 Secondary Node Phones (Node #${nodeId2} — flat pool):`);
         console.log(`   +15551234567 - Mike Foreman      (field lead, id=${mikeForemanId}, en)`);

@@ -13,9 +13,9 @@ export HARNESS_BASE_URL="${HARNESS_BASE_URL:-http://localhost:3000}"
 export CRON_SECRET="${CRON_SECRET:-test-secret}"
 
 # Seeded Node #1 identities (from scripts/seed-test-data.ts)
-export FOREMAN="+15550000100"   # Sam Foreman (foreman, en)
+export FOREMAN="+16504186696"   # Sam Foreman (foreman, en)
 export ANA="+15550000120"       # Ana Worker (worker, en)
-export CARLOS="+15550000121"    # Carlos Rodriguez (worker, es)
+export CARLOS="+15102198037"    # Carlos Rodriguez (worker, es)
 export MIKE="+15550000122"      # Mike Lead (worker, Lead Carpenter, en)
 
 # Simulate an inbound Twilio WhatsApp webhook:

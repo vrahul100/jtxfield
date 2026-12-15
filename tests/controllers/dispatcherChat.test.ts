@@ -25,7 +25,7 @@ function createMockDispatcherSql() {
         company_id: 1,
         company_name: 'Downtown Construction',
         status: 'active',
-        phone_number: '+15550000100',
+        phone_number: '+16504186696',
         full_name: 'Sam Foreman',
         domain: 'construction',
         language_preference: 'en',

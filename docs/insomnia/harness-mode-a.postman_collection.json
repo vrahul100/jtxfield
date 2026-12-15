@@ -10,7 +10,7 @@
     { "key": "cron_secret", "value": "test-secret" },
     { "key": "account_sid", "value": "AClocal" },
     { "key": "worker_phone", "value": "+15550000120" },
-    { "key": "foreman_phone", "value": "+15550000100" },
+    { "key": "foreman_phone", "value": "+16504186696" },
     { "key": "lead_phone", "value": "+15550000122" },
     { "key": "project_name", "value": "Westside" }
   ],

@@ -58,7 +58,10 @@ helper script once in your terminal session:
 source scripts/concierge-mode-a.sh
 ```
 
-This exports `$FOREMAN` (`+15550000100`, Sam Foreman), `$ANA` (`+15550000120`, Ana Worker, `en`), `$CARLOS` (`+15550000121`, Carlos Rodriguez, `es`), and `$MIKE` (`+15550000122`, Mike Lead), plus `hook <from> <body> [sid]` and `tick`. See [`scripts/concierge-mode-a.sh`](../scripts/concierge-mode-a.sh).
+This exports `$FOREMAN` (`+16504186696`, Sam Foreman), `$ANA` (`+15550000120`,
+Ana Worker, `en`), `$CARLOS` (`+15102198037`, Carlos Rodriguez, `es`), and
+`$MIKE` (`+15550000122`, Mike Lead), plus `hook <from> <body> [sid]` and `tick`.
+See [`scripts/concierge-mode-a.sh`](../scripts/concierge-mode-a.sh).
 
 ### 0.4 Simulating Time Windows in Mode A
 
@@ -478,7 +481,7 @@ tick
   ```sql
   SELECT effect_key, recipient_id, purpose, body
   FROM outbound_intents
-  WHERE purpose = 'digest' AND recipient_id = (SELECT id FROM members WHERE phone_number = '+15550000100')
+  WHERE purpose = 'digest' AND recipient_id = (SELECT id FROM members WHERE phone_number = '+16504186696')
   ORDER BY id DESC LIMIT 3;
   ```
   - Exactly **1** digest intent for Sam Foreman.
