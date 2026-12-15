@@ -48,12 +48,26 @@ export function normalizeTwilioPayload(body: any): NormalizedMessage {
         }
     }
 
+    // Parse WhatsApp native Location Pin (Twilio sends Latitude, Longitude, Address, Label)
+    const rawLat = body.Latitude !== undefined && body.Latitude !== '' ? Number(body.Latitude) : NaN;
+    const rawLng = body.Longitude !== undefined && body.Longitude !== '' ? Number(body.Longitude) : NaN;
+    const location = Number.isFinite(rawLat) && Number.isFinite(rawLng)
+        && rawLat >= -90 && rawLat <= 90 && rawLng >= -180 && rawLng <= 180
+        ? {
+            latitude: rawLat,
+            longitude: rawLng,
+            ...(typeof body.Address === 'string' && body.Address.trim() ? { address: body.Address.trim() } : {}),
+            ...(typeof body.Label === 'string' && body.Label.trim() ? { label: body.Label.trim() } : {}),
+        }
+        : undefined;
+
     return {
         messageId: body.MessageSid || body.SmsSid || '',
         sender,
         source,
         text,
         media,
+        ...(location ? { location } : {}),
         timestamp: new Date().toISOString(),
     };
 }

@@ -265,6 +265,7 @@ function buildSystemPrompt(foremanName: string, lang: 'en' | 'es', todayLabel: s
         '4. If the foreman is reporting their own work to log (not asking a question or dispatching crew), call handoff_to_work_log immediately.',
         '5. You CANNOT edit payroll or change anyone’s hours directly. If asked to change someone’s hours directly, refuse and say the worker must text the correction or edit it in the office app — however, relaying a request for the worker to update their own ticket is allowed via relay_to_worker.',
         '6. Keep replies short, scannable, and accurate (use simple "•" bullets for lists).',
+        '7. NEVER mention internal function or tool names (such as handoff_to_work_log, list_crew, relay_to_worker) in replies. If asked what you can do, explain capabilities in plain language (crew status, goals, relaying messages, adding/moving crew, creating/updating sites, translating, and logging work).',
     ].join('\n');
 }
 

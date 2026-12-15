@@ -8,6 +8,7 @@ import { recordTurnCommitment } from '../harness/turnLog.js';
 import type { InboundReceipt, OutboundIntent } from '../harness/types.js';
 import type { User } from '../services/auth.js';
 import { handleForemanTurn, maybeForwardWorkerRelay } from '../services/foremanAgent/index.js';
+import { runChatTools } from '../services/chatTools/index.js';
 import { getLang } from '../services/i18n.js';
 import {
     buildWebConversationId,
@@ -407,6 +408,27 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
         interactionId: eventId,
         surface: 'web_chat',
     }, async () => {
+    // 0. Registered Chat Tools (confirmations, translate, self-service, site directory, help,
+    //    foreman crew roster & site management — shared with WhatsApp/SMS via single registry)
+    const toolOutcome = await runChatTools({
+        sql,
+        actor: foreman,
+        text: intentText,
+        hasMedia: false,
+        surface: 'web_chat',
+        now: new Date(turnAt),
+    });
+    if (toolOutcome.handled) {
+        await storage.completeReceipt(tenant, source, toolOutcome.reply);
+        return c.json(await withSuCost({
+            ok: true,
+            id: eventId,
+            reply: toolOutcome.reply,
+            decidedBy: toolOutcome.toolId ?? 'chat_tool',
+            foreman: toForemanSummary(foreman),
+        }));
+    }
+
     // 1. System 0 + optional Jev System 1
     const preRoute = await evaluateSystem0AndJev({
         sql,

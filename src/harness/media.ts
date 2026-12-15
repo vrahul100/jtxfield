@@ -5,6 +5,7 @@ import {
 } from '../services/fastIntakeService.js';
 import { copyTwilioMedia } from '../services/mediaStorage.js';
 import { sendTwilioMessage } from '../services/twilio.js';
+import { recordOutboundMessage } from '../services/chatTools/index.js';
 import { buildSessionConversationId, runWithCostContext } from '../services/costTracker.js';
 import { PostgresHarnessStorage } from './postgres.js';
 import type { HarnessStorage } from './storage.js';
@@ -468,6 +469,8 @@ export async function processDueMediaJobsFromSql(
                 // Serialize concurrent media-job updates for the same ticket (e.g. multi-photo bursts)
                 // so copied durable URLs from parallel jobs never overwrite each other.
                 let notifyMismatch: {
+                    nodeId: number;
+                    memberId: number;
                     phone: string;
                     source: 'whatsapp' | 'sms';
                     language: 'en' | 'es';
@@ -534,6 +537,8 @@ export async function processDueMediaJobsFromSql(
                         `;
                         if (member?.phone_number) {
                             notifyMismatch = {
+                                nodeId: update.nodeId,
+                                memberId: bucket.member_id,
                                 phone: member.phone_number,
                                 source: bucket.source === 'sms' ? 'sms' : 'whatsapp',
                                 language: member.language_preference === 'es' ? 'es' : 'en',
@@ -569,6 +574,8 @@ export async function processDueMediaJobsFromSql(
 
                 if (notifyMismatch) {
                     const m = notifyMismatch as {
+                        nodeId: number;
+                        memberId: number;
                         phone: string;
                         source: 'whatsapp' | 'sms';
                         language: 'en' | 'es';
@@ -580,7 +587,14 @@ export async function processDueMediaJobsFromSql(
                         ? `⚠️ Revisión de foto en ticket #${m.bucketId}: la foto no parece coincidir con "${m.summary}" (${m.reason}). Responde con la foto correcta para #${m.bucketId} si fue un error.`
                         : `⚠️ Photo check on ticket #${m.bucketId}: the photo may not match "${m.summary}" (${m.reason}). Reply with the right photo for #${m.bucketId} if that was a mistake.`;
                     try {
-                        await sendTwilioMessage(m.phone, body, m.source);
+                        const delivery = await sendTwilioMessage(m.phone, body, m.source);
+                        await recordOutboundMessage(sql, {
+                            nodeId: m.nodeId,
+                            memberId: m.memberId,
+                            providerMessageId: delivery.sid ?? null,
+                            channel: m.source,
+                            body,
+                        });
                     } catch (err) {
                         console.warn('[HarnessMedia] Failed sending photo mismatch alert:', err);
                     }

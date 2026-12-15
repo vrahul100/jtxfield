@@ -14,6 +14,7 @@ import {
     type LocationStatus,
 } from '../services/locationCheck.js';
 import { sendTwilioMessage } from '../services/twilio.js';
+import { recordOutboundMessage } from '../services/chatTools/index.js';
 import { getRequestBody } from '../utils/request.js';
 
 interface TokenRow {
@@ -740,13 +741,23 @@ export async function requestBucketLocationCheck(c: Context, sql: Sql) {
         let sent = false;
         let deliveryError: string | undefined;
         if (process.env.NODE_ENV !== 'test') {
+            const channel = row.source === 'sms' ? 'sms' : 'whatsapp';
             const delivery = await sendTwilioMessage(
                 row.member_phone,
                 message,
-                row.source === 'sms' ? 'sms' : 'whatsapp',
+                channel,
             );
             sent = delivery.success;
             deliveryError = delivery.error;
+            if (delivery.success) {
+                await recordOutboundMessage(sql, {
+                    nodeId: row.node_id,
+                    memberId: row.member_id,
+                    providerMessageId: delivery.sid ?? null,
+                    channel,
+                    body: message,
+                });
+            }
         }
 
         return c.json({

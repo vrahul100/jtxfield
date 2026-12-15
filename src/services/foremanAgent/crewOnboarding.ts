@@ -1,4 +1,6 @@
 import type { TransactionSql } from 'postgres';
+import { matchProjectInText, type CrewProjectInfo } from '../../harness/crew.js';
+import { matchProjectWithJev } from '../../harness/jevOpenRouter.js';
 import { contactPhone, isContactCardType, type WorkerContact } from '../vcard.js';
 
 type Language = 'en' | 'es';
@@ -59,11 +61,87 @@ function jobKey(value: string): string {
     return value.normalize('NFD').replace(/\p{M}/gu, '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-function matchingJob(jobs: Job[], requested: string): Job | undefined {
-    const key = jobKey(requested);
-    const matches = jobs.filter(job => [job.name, ...(job.aliases?.split(',') ?? []), String(job.id), `#${job.id}`]
+function parseAliases(raw: string | null): string[] {
+    if (!raw || !raw.trim()) return [];
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('[')) {
+        try {
+            const parsed = JSON.parse(trimmed);
+            if (Array.isArray(parsed)) return parsed.map((a) => String(a).trim()).filter(Boolean);
+        } catch {
+            // fall through to CSV split
+        }
+    }
+    return trimmed.split(',').map((a) => a.trim()).filter(Boolean);
+}
+
+async function matchingJob(
+    jobs: Job[],
+    requested: string,
+    opts?: { nodeId?: number; language?: Language },
+): Promise<Job | undefined> {
+    const clean = requested.trim();
+    const key = jobKey(clean);
+
+    // 1. Exact name, alias, #id, or raw id
+    const exactMatches = jobs.filter(job => [job.name, ...parseAliases(job.aliases), String(job.id), `#${job.id}`]
         .some(label => jobKey(label) === key));
-    return matches.length === 1 ? matches[0] : undefined;
+    if (exactMatches.length === 1) return exactMatches[0];
+
+    // 2. 1-based numbered picker reply ("1", "2")
+    const numMatch = clean.match(/^(\d+)\.?$/);
+    if (numMatch) {
+        const idx = parseInt(numMatch[1], 10) - 1;
+        if (idx >= 0 && idx < jobs.length) return jobs[idx];
+    }
+
+    // 3. System 0 fuzzy/token match ("Westside" -> "Westside Mall Expansion")
+    const candidates: CrewProjectInfo[] = jobs.map((j) => ({
+        scopeRef: String(j.id),
+        projectId: j.id,
+        name: j.name,
+        aliases: parseAliases(j.aliases),
+    }));
+    const fuzzy = matchProjectInText(clean, candidates);
+    if (fuzzy) {
+        return jobs.find((j) => String(j.id) === fuzzy.scopeRef);
+    }
+
+    // 4. System 1 Jev bounded-choice fallback (nicknames / translations)
+    if (opts?.nodeId && process.env.NODE_ENV !== 'test') {
+        const jev = await matchProjectWithJev({
+            nodeId: opts.nodeId,
+            text: clean,
+            language: opts.language ?? 'en',
+            projects: candidates,
+        });
+        if (jev) {
+            return jobs.find((j) => String(j.id) === jev.scopeRef);
+        }
+    }
+
+    return undefined;
+}
+
+/**
+ * Checks whether the foreman has a live pending contact draft waiting for a site choice,
+ * allowing them to reply simply "1", "2", or "Westside" without the "Job:" prefix.
+ */
+export async function hasPendingCrewContactDraft(
+    sql: { (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown[]> },
+    nodeId: number,
+    foremanId: number,
+): Promise<boolean> {
+    try {
+        const rows = await sql`
+            SELECT worker_name FROM foreman_contact_drafts
+            WHERE node_id = ${nodeId} AND foreman_id = ${foremanId} AND expires_at > NOW()
+            LIMIT 1
+        `;
+        return Array.isArray(rows) && rows.length > 0;
+    } catch {
+        return false;
+    }
 }
 
 export async function applyCrewOnboarding(
@@ -110,7 +188,9 @@ export async function applyCrewOnboarding(
         ORDER BY name, id
     `;
     if (!jobs.length) return es ? 'Tu equipo no tiene obras activas.' : 'Your team has no active jobs.';
-    const job = command.job ? matchingJob(jobs, command.job) : jobs.length === 1 ? jobs[0] : undefined;
+    const job = command.job
+        ? await matchingJob(jobs, command.job, { nodeId, language })
+        : jobs.length === 1 ? jobs[0] : undefined;
     if (!job) {
         if (command.kind !== 'job') {
             await tx`
@@ -121,10 +201,10 @@ export async function applyCrewOnboarding(
                     language = EXCLUDED.language, expires_at = EXCLUDED.expires_at
             `;
         }
-        const choices = jobs.slice(0, 8).map(entry => `#${entry.id} ${entry.name}`).join(', ');
+        const numbered = jobs.slice(0, 8).map((entry, idx) => `${idx + 1}. ${entry.name}`).join('\n');
         return es
-            ? `¿En qué obra trabaja ${worker.name}? Responde “Obra: #${jobs[0].id}” o escribe el nombre exacto después de “Obra:”. Obras: ${choices}.`
-            : `Which job is ${worker.name} working on? Reply “Job: #${jobs[0].id}” or put the exact name after “Job:”. Jobs: ${choices}.`;
+            ? `¿En qué obra trabaja ${worker.name}?\n${numbered}\nResponde con el número o nombre de la obra.`
+            : `Which job is ${worker.name} working on?\n${numbered}\nReply with the number or site name.`;
     }
 
     const [added] = await tx<{ full_name: string }[]>`

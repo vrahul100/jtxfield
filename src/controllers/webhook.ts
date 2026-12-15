@@ -21,7 +21,7 @@ import {
   runWithCostContext,
 } from '../services/costTracker.js';
 import { normalizeTwilioPayload } from '../utils/normalize.js'
-import { LOCATION_CONSENT_VERSION, parseLocationConsentCommand, rememberPublicBaseUrl } from '../services/locationCheck.js';
+import { rememberPublicBaseUrl } from '../services/locationCheck.js';
 import { getRequestBody } from '../utils/request.js';
 import { t, getLang } from '../services/i18n.js'
 interface Member {
@@ -39,6 +39,7 @@ interface Member {
 import { handleJoinRequest } from './joinHandler.js'
 import { confirmMemberByPhone } from './members.js'
 import { applyCrewOnboarding, parseCrewOnboarding } from '../services/foremanAgent/crewOnboarding.js';
+import { locationConsentTool, recordOutboundMessage, runChatTools } from '../services/chatTools/index.js';
 import { readTwilioContactCard } from '../services/vcard.js';
 import {
   findActiveTicketRelay,
@@ -242,6 +243,12 @@ Your message has been saved. An admin will add you to your project soon!`;
         inputUnits: normalized.source === 'sms' ? estimateSmsSegments(message) : 1,
         metadata: { channel: normalized.source, kind: 'twiml' },
       });
+      await recordOutboundMessage(sql, {
+        nodeId: member.company_id,
+        memberId: member.id,
+        channel: normalized.source,
+        body: message,
+      });
     }
     return c.text(
       message ? `<Response><Message>${escapeXml(message)}</Message></Response>` : '<Response></Response>',
@@ -288,57 +295,25 @@ Your message has been saved. An admin will add you to your project soon!`;
     return handleJoinRequest(c, sql, normalized, body);
   }
 
-  // 5c. CHECK FOR TOTAL KEYWORDS
-  if (messageText === 'TOTAL' || messageText === 'TOTAL HOY') {
-    const lang = getLang(member);
-    const isToday = messageText === 'TOTAL HOY';
-    const timeFilter = isToday
-      ? sql`created_at >= CURRENT_DATE`
-      : sql`created_at >= date_trunc('week', CURRENT_DATE)`;
-
-    const rows = await sql`SELECT SUM(time) as total FROM txns WHERE user_id = ${member.id} AND ${timeFilter}`;
-    const hours = parseFloat(rows[0]?.total || '0').toFixed(1).replace(/\.0$/, '');
-
-    const tWeek = isToday ? (lang === 'es' ? 'hoy' : 'today') : (lang === 'es' ? 'esta semana' : 'this week');
-    const msg = lang === 'es'
-        ? `⏱️ Has registrado *${hours} horas* ${tWeek}.`
-        : `⏱️ You have logged *${hours} hours* ${tWeek}.`;
-    
-    return completeAndReply(msg);
-  }
-
-  // 5d. CHECK FOR GPS LOCATION CONSENT COMMANDS (LOCATION ON / LOCATION OFF / UBICACION ON / OFF)
-  const locationConsentCmd = parseLocationConsentCommand(normalized.text);
-  if (locationConsentCmd) {
-    const lang = getLang(member);
-    if (locationConsentCmd === 'opt_in') {
-      await sql`
-        UPDATE members
-        SET location_consent_at = NOW(),
-            location_consent_version = ${LOCATION_CONSENT_VERSION}
-        WHERE id = ${member.id} AND company_id = ${member.company_id}
-      `;
-      const msg = lang === 'es'
-        ? '📍 Verificación de obra activada. Jentyx revisa la ubicación de tu dispositivo solo cuando tocas un enlace al iniciar o cambiar de obra — nunca en segundo plano. Responde UBICACION OFF cuando quieras desactivarla.'
-        : '📍 Location site checks enabled. Jentyx checks your device location only when you tap a link at job start or site switch — never in the background. Reply LOCATION OFF anytime to opt out.';
-      return completeAndReply(msg);
+  // 5c. Privacy right: LOCATION ON / OFF always works even if harness coordination is paused.
+  const consentMatch = locationConsentTool.match({
+    sql,
+    actor: member,
+    text: normalized.text,
+    hasMedia,
+    surface: normalized.source,
+  });
+  if (consentMatch) {
+    const consentOutcome = await locationConsentTool.execute({
+      sql,
+      actor: member,
+      text: normalized.text,
+      hasMedia,
+      surface: normalized.source,
+    }, consentMatch);
+    if (consentOutcome.handled) {
+      return completeAndReply(consentOutcome.reply);
     }
-    await sql`
-      UPDATE members
-      SET location_consent_at = NULL,
-          location_consent_version = 'revoked',
-          last_site_check_project_id = NULL,
-          last_site_check_bucket_id = NULL,
-          last_site_check_at = NULL,
-          last_site_check_date = NULL,
-          last_site_check_prompted_project_id = NULL,
-          last_site_check_prompted_date = NULL
-      WHERE id = ${member.id} AND company_id = ${member.company_id}
-    `;
-    const msg = lang === 'es'
-      ? 'Verificación de obra desactivada. Tus horas y tickets se siguen guardando normalmente. Responde UBICACION ON si quieres volver a activarla.'
-      : 'Location site checks turned off. Your hours and tickets still save normally. Reply LOCATION ON anytime to re-enable.';
-    return completeAndReply(msg);
   }
 
   if (!isHarnessNodeEnabled(member.company_id)) {
@@ -376,11 +351,27 @@ Your message has been saved. An admin will add you to your project soon!`;
 
   // Spoken numbers normalized to digits ("ten hours" → "10 hours").
   const intentText = wordsToDigits((normalized.text.trim() || voiceTranscript || '').trim());
+  const hasVisualMedia = imageUrls.length > 0;
+
+  // 6a-2. Registered Chat Tools (confirmations/pins, translate, language, self-service,
+  //       site directory, help, crew onboarding, foreman crew roster & site management)
+  const toolOutcome = await runChatTools({
+    sql,
+    actor: member,
+    text: intentText,
+    hasMedia: hasVisualMedia,
+    surface: normalized.source,
+    replyToProviderId,
+    location: normalized.location,
+    now: new Date(turnAt),
+  });
+  if (toolOutcome.handled) {
+    return completeAndReply(toolOutcome.reply);
+  }
 
   // 6b. System 0 + optional OpenRouter Jev System 1 gate — terminal refuses / clarifications before pack handlers.
   // Visual media (photos) skip text-only pre-routing, while standalone transcribed voice notes
   // flow through the exact same multimodal text/command pipeline as typed messages.
-  const hasVisualMedia = imageUrls.length > 0;
   let jevWorkLogVerified: boolean | undefined;
   if (intentText && !hasVisualMedia && !replyToProviderId) {
     const preRoute = await evaluateSystem0AndJev({

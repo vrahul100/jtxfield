@@ -1,0 +1,36 @@
+export type {
+    ChatActorRole,
+    ChatLanguage,
+    ChatSurface,
+    ChatTool,
+    ChatToolActor,
+    ChatToolContext,
+    ChatToolDescriptor,
+    ChatToolOutcome,
+    GeocodeFn,
+    TranslateFn,
+} from './types.js';
+
+export {
+    DEFAULT_CHAT_TOOLS,
+    listChatTools,
+    runChatTools,
+} from './registry.js';
+
+export {
+    geocodeAddressNominatim,
+    recordOutboundMessage,
+    resolveProjectByQuery,
+    listActiveProjects,
+} from './shared.js';
+
+export { parseTranslateCommand, translateTextWithGroq, translateTool } from './tools/translate.js';
+export { parseLanguagePreferenceCommand, languagePreferenceTool } from './tools/languagePreference.js';
+export { locationConsentTool } from './tools/locationConsent.js';
+export { parseWorkerSelfServiceCommand, workerSelfServiceTool } from './tools/workerSelfService.js';
+export { parseSiteDirectoryCommand, siteDirectoryTool } from './tools/siteDirectory.js';
+export { parseHelpCommand, helpTool } from './tools/help.js';
+export { pendingForemanActionTool } from './tools/pendingConfirmation.js';
+export { crewOnboardingTool } from './tools/crewOnboarding.js';
+export { parseCrewRosterCommand, crewRosterTool } from './tools/crewRoster.js';
+export { parseSiteManagementCommand, siteManagementTool } from './tools/siteManagement.js';

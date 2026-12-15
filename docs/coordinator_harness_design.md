@@ -1100,6 +1100,25 @@ Matched before any model call with zero AI token cost (`src/services/foremanAgen
 
 ---
 
+### 12.2b Modular Chat Support Tools Registry (`src/services/chatTools/`)
+
+Shared across both WhatsApp/SMS (`src/controllers/webhook.ts`) and the Web Chat Bar (`src/controllers/dispatcherChat.ts`) through `runChatTools()` in `src/services/chatTools/registry.ts`. Every tool is isolated in its own module under `src/services/chatTools/tools/` and declares `id`, `riskTier`, `allowedRoles`, and `priority` (RBAC is enforced uniformly by the registry):
+
+| Tool ID | Module | Risk Tier | Allowed Roles | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `foreman.pending_action` | `tools/pendingConfirmation.ts` | `effect_confirm` | `worker`, `foreman` | Resolves 5-min `YES`/`NO` destructive confirmations and native WhatsApp Location Pin geofence drops (redirects workers to receipt link). |
+| `chat.location_consent` | `tools/locationConsent.ts` | `effect_auto` | `worker`, `foreman` | `LOCATION ON` / `LOCATION OFF` / `UBICACION ON` / `OFF` privacy consent toggle. |
+| `chat.translate` | `tools/translate.ts` | `read` | `worker`, `foreman` | Quote-reply (via `outbound_message_log`) and inline EN ↔ ES translation (`GENERAL_MODEL`, cost-tracked). |
+| `chat.language_preference` | `tools/languagePreference.ts` | `effect_auto` | `worker`, `foreman` | Persistent EN/ES chat language switch (`Speak Spanish`, `Habla inglés`). |
+| `chat.worker_self_service` | `tools/workerSelfService.ts` | `read` | `worker`, `foreman` | `My hours` / `TOTAL` / `TOTAL HOY`, `My tickets`, and `Show #id` (own tickets for workers, any company ticket for foremen). |
+| `chat.site_directory` | `tools/siteDirectory.ts` | `read` | `worker`, `foreman` | `My sites` and `Address for <site>` (street address + Google Maps link). |
+| `chat.help` | `tools/help.ts` | `read` | `worker`, `foreman` | Role-aware EN/ES command reference. |
+| `foreman.crew_onboarding` | `tools/crewOnboarding.ts` | `effect_auto` | `foreman` | Text crew onboarding (`Add Juan Perez +12025550199 to Westside`) and pending contact-draft site replies on both WhatsApp and Web Chat Bar. |
+| `foreman.crew_roster` | `tools/crewRoster.ts` | `effect_confirm` | `foreman` | `Move <worker> to <site>`, `Move everyone from <A> to <B>`, and `Remove <worker>` (arms 1-step `YES` confirm). |
+| `foreman.site_management` | `tools/siteManagement.ts` | `effect_confirm` | `foreman` | `New site` (auto-geocoded), `Update address`, `Set radius`, `Add alias`, `Set pin`, and `Close site` (arms 1-step `YES` confirm). |
+
+---
+
 ### 12.3 System 0 — Deterministic Crew & Working-Foreman Tools (`src/harness/system0.ts`, `src/harness/crew.ts`)
 
 Available to every active crew member and to working foremen logging their own labor.

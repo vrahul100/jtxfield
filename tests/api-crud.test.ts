@@ -18,6 +18,7 @@ vi.mock('../src/services/transactionService.js', () => ({
 import { createApp } from '../src/app.js';
 import { PostgresMediaJobQueue, processDueMediaJobsFromSql } from '../src/harness/media.js';
 import { PostgresCrewDomainStore, handleCrewWebhookTurn } from '../src/harness/crew.js';
+import { recordOutboundMessage, runChatTools } from '../src/services/chatTools/index.js';
 import { purgeExpiredRawCoordinates } from '../src/services/locationCheck.js';
 import { createUser } from '../src/services/auth.js';
 import {
@@ -1226,7 +1227,7 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect(ids).toContain(turn2.ticketId);
         expect(ids).not.toContain(turn3.ticketId);
 
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const [{ today_str: todayStr }] = await sql`SELECT CURRENT_DATE::text AS today_str`;
         const repRes = await req('GET', `/api/reports/summary?startDate=${todayStr}&endDate=${todayStr}`, { cookie: omCookie });
         expect(repRes.status).toBe(200);
         expect(repRes.json.summary.siteChecks.directConfirmed).toBeGreaterThanOrEqual(1);
@@ -1315,5 +1316,314 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect(reqOk.json.ok).toBe(true);
         expect(reqOk.json.token).toBeTruthy();
         expect(reqOk.json.url).toContain(`/loc/${reqOk.json.token}`);
+    });
+
+    it('WhatsApp Track 1 Chat Utilities & Track 2 Foreman Site Ops end-to-end', async () => {
+        // Ensure we have a foreman and a worker in this company node
+        const [foremanRow] = await sql`
+            INSERT INTO members (phone_number, full_name, status, company_id, role, member_kind, language_preference)
+            VALUES ('+15559990001', 'Foreman Ops', 'active', ${nodeId}, 'Foreman', 'foreman', 'en')
+            RETURNING id, company_id, full_name, member_kind, language_preference
+        `;
+        const [workerRow] = await sql`
+            INSERT INTO members (phone_number, full_name, status, company_id, role, member_kind, language_preference)
+            VALUES ('+15559990002', 'Diego Ops', 'active', ${nodeId}, 'Electrician', 'worker', 'en')
+            RETURNING id, company_id, full_name, member_kind, language_preference
+        `;
+
+        const foreman = {
+            id: Number(foremanRow.id),
+            company_id: nodeId,
+            full_name: 'Foreman Ops',
+            member_kind: 'foreman',
+            language_preference: 'en',
+        };
+        const worker = {
+            id: Number(workerRow.id),
+            company_id: nodeId,
+            full_name: 'Diego Ops',
+            member_kind: 'worker',
+            language_preference: 'en',
+        };
+
+        // 1. Track 1: Outbound message log + quote-reply "Translate to Spanish"
+        await recordOutboundMessage(sql, {
+            nodeId,
+            memberId: worker.id,
+            providerMessageId: 'SM_PHOTO_MISMATCH_99',
+            channel: 'whatsapp',
+            body: '⚠️ Photo check on ticket #37: the photo may not match "Electric work".',
+        });
+
+        let capturedTranslateInput: { text: string; targetLanguage: string } | null = null;
+        const translateRes = await runChatTools({
+            sql,
+            actor: worker,
+            text: 'Translate to Spanish',
+            hasMedia: false,
+            replyToProviderId: 'SM_PHOTO_MISMATCH_99',
+            translateFn: async (input) => {
+                capturedTranslateInput = input;
+                return '⚠️ Revisión de foto en ticket #37: la foto puede no coincidir con "Trabajo eléctrico".';
+            },
+        });
+        expect(translateRes.handled).toBe(true);
+        expect(translateRes.toolId).toBe('chat.translate');
+        expect(translateRes.kind).toBe('translate');
+        expect(capturedTranslateInput?.text).toContain('Photo check on ticket #37');
+        expect(capturedTranslateInput?.targetLanguage).toBe('es');
+        expect(translateRes.reply).toContain('Revisión de foto');
+
+        // 2. Track 1: Persistent language preference switch
+        const langRes = await runChatTools({
+            sql,
+            actor: worker,
+            text: 'Speak Spanish',
+            hasMedia: false,
+        });
+        expect(langRes.handled).toBe(true);
+        expect(langRes.toolId).toBe('chat.language_preference');
+        expect(langRes.kind).toBe('set_language');
+        const [workerAfterLang] = await sql`SELECT language_preference FROM members WHERE id = ${worker.id}`;
+        expect(workerAfterLang.language_preference).toBe('es');
+
+        // 3. Track 1: Self-service sites, site address (with Google Maps link), and role-aware Help
+        const workerHelp = await runChatTools({
+            sql,
+            actor: { ...worker, language_preference: 'en' },
+            text: 'Help',
+            hasMedia: false,
+        });
+        expect(workerHelp.handled).toBe(true);
+        expect(workerHelp.toolId).toBe('chat.help');
+        expect(workerHelp.reply).toContain('Translate');
+        expect(workerHelp.reply).not.toContain('New site:');
+
+        const foremanHelp = await runChatTools({
+            sql,
+            actor: foreman,
+            text: 'Help',
+            hasMedia: false,
+        });
+        expect(foremanHelp.handled).toBe(true);
+        expect(foremanHelp.toolId).toBe('chat.help');
+        expect(foremanHelp.reply).toContain('New site:');
+
+        // 4. Track 2 RBAC enforced uniformly by registry: worker cannot run foreman site/crew ops
+        const workerDenied = await runChatTools({
+            sql,
+            actor: worker,
+            text: 'New site: Unauthorized Lot',
+            hasMedia: false,
+        });
+        expect(workerDenied.handled).toBe(true);
+        expect(workerDenied.toolId).toBe('foreman.site_management');
+        expect(workerDenied.kind).toBe('forbidden');
+
+        // Worker dropping a WhatsApp Location Pin gets a friendly redirect to receipt link
+        const workerPin = await runChatTools({
+            sql,
+            actor: worker,
+            text: '',
+            hasMedia: false,
+            location: { latitude: 30.27, longitude: -97.74 },
+        });
+        expect(workerPin.handled).toBe(true);
+        expect(workerPin.toolId).toBe('foreman.pending_action');
+        expect(workerPin.kind).toBe('worker_location_pin_hint');
+
+        // 5. Track 2: Foreman creates a new site with geocoding, updates radius + aliases, and sets WhatsApp Location Pin
+        const createSite = await runChatTools({
+            sql,
+            actor: foreman,
+            text: 'New site: Oakridge Plaza, 1200 Main St, Austin TX',
+            hasMedia: false,
+            geocodeFn: async () => ({ latitude: 30.2711, longitude: -97.7437 }),
+        });
+        expect(createSite.handled).toBe(true);
+        expect(createSite.toolId).toBe('foreman.site_management');
+        expect(createSite.kind).toBe('create_site');
+        expect(createSite.reply).toContain('Oakridge Plaza');
+        const [oakridge] = await sql`
+            SELECT id, name, address, latitude, longitude, radius, aliases, is_active
+            FROM projects
+            WHERE node_id = ${nodeId} AND name = 'Oakridge Plaza'
+        `;
+        expect(oakridge).toBeTruthy();
+        expect(Number(oakridge.latitude)).toBeCloseTo(30.2711, 4);
+        expect(oakridge.address).toContain('1200 Main St');
+
+        // Track 1: Address lookup on newly created site returns street + Google Maps link
+        const addrRes = await runChatTools({
+            sql,
+            actor: { ...worker, language_preference: 'en' },
+            text: 'Address for Oakridge',
+            hasMedia: false,
+        });
+        expect(addrRes.handled).toBe(true);
+        expect(addrRes.toolId).toBe('chat.site_directory');
+        expect(addrRes.reply).toContain('1200 Main St');
+        expect(addrRes.reply).toContain('maps.google.com');
+
+        // Update geofence radius & add aliases
+        const radiusRes = await runChatTools({
+            sql,
+            actor: foreman,
+            text: 'Set Oakridge radius 400m',
+            hasMedia: false,
+        });
+        expect(radiusRes.handled).toBe(true);
+        expect(radiusRes.toolId).toBe('foreman.site_management');
+        expect(radiusRes.kind).toBe('update_site_radius');
+
+        const aliasRes = await runChatTools({
+            sql,
+            actor: foreman,
+            text: 'Add alias for Oakridge: oak, plaza',
+            hasMedia: false,
+        });
+        expect(aliasRes.handled).toBe(true);
+        expect(aliasRes.kind).toBe('add_site_aliases');
+
+        // Arm WhatsApp Location Pin then drop pin via registry
+        const armPin = await runChatTools({
+            sql,
+            actor: foreman,
+            text: 'Set pin for Oakridge',
+            hasMedia: false,
+        });
+        expect(armPin.handled).toBe(true);
+        expect(armPin.kind).toBe('arm_site_pin');
+
+        const dropPin = await runChatTools({
+            sql,
+            actor: foreman,
+            text: '',
+            hasMedia: false,
+            location: { latitude: 30.2999, longitude: -97.7555, address: '1200 Main St, Austin, TX' },
+        });
+        expect(dropPin.handled).toBe(true);
+        expect(dropPin.toolId).toBe('foreman.pending_action');
+        expect(dropPin.kind).toBe('site_pin_saved');
+
+        const [oakridgeUpdated] = await sql`
+            SELECT latitude, longitude, radius, aliases FROM projects WHERE id = ${oakridge.id}
+        `;
+        expect(Number(oakridgeUpdated.latitude)).toBeCloseTo(30.2999, 4);
+        expect(Number(oakridgeUpdated.radius)).toBe(400);
+        expect(oakridgeUpdated.aliases).toContain('oak');
+        expect(oakridgeUpdated.aliases).toContain('plaza');
+
+        // 6. Track 2: Move worker to Oakridge -> updates assigned_project_id & last_confirmed_project_id, clears last_site_check_project_id
+        await sql`
+            UPDATE members
+            SET last_site_check_project_id = ${oakridge.id}
+            WHERE id = ${worker.id}
+        `;
+        const moveRes = await runChatTools({
+            sql,
+            actor: foreman,
+            text: 'Move Diego Ops to Oakridge',
+            hasMedia: false,
+        });
+        expect(moveRes.handled).toBe(true);
+        expect(moveRes.toolId).toBe('foreman.crew_roster');
+        expect(moveRes.kind).toBe('move_worker');
+        const [movedWorker] = await sql`
+            SELECT assigned_project_id, last_confirmed_project_id, last_site_check_project_id
+            FROM members WHERE id = ${worker.id}
+        `;
+        expect(Number(movedWorker.assigned_project_id)).toBe(Number(oakridge.id));
+        expect(Number(movedWorker.last_confirmed_project_id)).toBe(Number(oakridge.id));
+        expect(movedWorker.last_site_check_project_id).toBeNull();
+
+        // 7. Track 2 Destructive safeguard: Remove worker -> NO cancels, then YES deactivates
+        const removePrompt1 = await runChatTools({
+            sql,
+            actor: foreman,
+            text: 'Remove Diego Ops',
+            hasMedia: false,
+        });
+        expect(removePrompt1.handled).toBe(true);
+        expect(removePrompt1.toolId).toBe('foreman.crew_roster');
+        expect(removePrompt1.kind).toBe('confirm_deactivate_worker');
+        expect(removePrompt1.reply).toContain('YES');
+
+        const cancelRemove = await runChatTools({
+            sql,
+            actor: foreman,
+            text: 'NO',
+            hasMedia: false,
+        });
+        expect(cancelRemove.handled).toBe(true);
+        expect(cancelRemove.toolId).toBe('foreman.pending_action');
+        expect(cancelRemove.kind).toBe('confirm_cancelled');
+        const [stillActive] = await sql`SELECT status FROM members WHERE id = ${worker.id}`;
+        expect(stillActive.status).toBe('active');
+
+        const removePrompt2 = await runChatTools({
+            sql,
+            actor: foreman,
+            text: 'Remove Diego Ops',
+            hasMedia: false,
+        });
+        expect(removePrompt2.kind).toBe('confirm_deactivate_worker');
+
+        const confirmRemove = await runChatTools({
+            sql,
+            actor: foreman,
+            text: 'YES',
+            hasMedia: false,
+        });
+        expect(confirmRemove.handled).toBe(true);
+        expect(confirmRemove.kind).toBe('deactivate_worker_confirmed');
+        const [nowInactive] = await sql`SELECT status FROM members WHERE id = ${worker.id}`;
+        expect(nowInactive.status).toBe('inactive');
+
+        // 8. Track 2 Destructive safeguard: Close site -> YES sets is_active = false
+        const closePrompt = await runChatTools({
+            sql,
+            actor: foreman,
+            text: 'Close site Oakridge Plaza',
+            hasMedia: false,
+        });
+        expect(closePrompt.handled).toBe(true);
+        expect(closePrompt.toolId).toBe('foreman.site_management');
+        expect(closePrompt.kind).toBe('confirm_close_site');
+
+        const confirmClose = await runChatTools({
+            sql,
+            actor: foreman,
+            text: 'YES',
+            hasMedia: false,
+        });
+        expect(confirmClose.handled).toBe(true);
+        expect(confirmClose.kind).toBe('close_site_confirmed');
+        const [closedSite] = await sql`SELECT is_active FROM projects WHERE id = ${oakridge.id}`;
+        expect(closedSite.is_active).toBe(false);
+
+        // 9. Web Chat Bar (POST /api/dispatcher/chat) shares the exact same Chat Tools registry
+        const webHelpRes = await req('POST', '/api/dispatcher/chat', {
+            cookie: omCookie,
+            body: { text: 'My sites' },
+        });
+        expect(webHelpRes.status).toBe(200);
+        expect(webHelpRes.json.ok).toBe(true);
+        expect(webHelpRes.json.decidedBy).toBe('chat.site_directory');
+
+        const webAddCrewRes = await req('POST', '/api/dispatcher/chat', {
+            cookie: omCookie,
+            body: { text: 'Add Juan Perez +12025550199 to Site Alpha GPS' },
+        });
+        expect(webAddCrewRes.status).toBe(200);
+        expect(webAddCrewRes.json.ok).toBe(true);
+        expect(webAddCrewRes.json.decidedBy).toBe('foreman.crew_onboarding');
+        expect(webAddCrewRes.json.reply).toContain('Added Juan Perez to Site Alpha GPS');
+        const [addedJuan] = await sql`
+            SELECT full_name, status, member_kind FROM members WHERE phone_number = '+12025550199'
+        `;
+        expect(addedJuan).toBeTruthy();
+        expect(addedJuan.full_name).toBe('Juan Perez');
+        expect(addedJuan.status).toBe('active');
     });
 });

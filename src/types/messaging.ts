@@ -1,5 +1,12 @@
 export type MessageSource = 'sms' | 'whatsapp';
 
+export interface MessageLocationPin {
+    latitude: number;
+    longitude: number;
+    address?: string;
+    label?: string;
+}
+
 export interface NormalizedMessage {
     messageId: string;    // Twilio's MessageSid
     sender: string;       // The raw phone number (no "whatsapp:" prefix)
@@ -9,6 +16,7 @@ export interface NormalizedMessage {
         url: string;
         contentType: string;
     }>;
+    location?: MessageLocationPin;
     timestamp: string;
 }
 

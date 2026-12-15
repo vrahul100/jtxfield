@@ -31,12 +31,15 @@ export class MediaValidator {
         if (!fromPhone) {
             return { valid: false, error: 'Missing From field' };
         }
-        if (!PHONE_REGEX.test(fromPhone)) {
+        const cleanPhone = fromPhone.replace(/^whatsapp:/i, '');
+        if (!PHONE_REGEX.test(cleanPhone)) {
             return { valid: false, error: 'Invalid phone number format' };
         }
 
-        // 2. Check we have content (text or media)
-        if (!textBody && numMedia === 0) {
+        // 2. Check we have content (text, media, or WhatsApp Location Pin)
+        const hasLocation = body.Latitude !== undefined && body.Latitude !== ''
+            && body.Longitude !== undefined && body.Longitude !== '';
+        if (!textBody && numMedia === 0 && !hasLocation) {
             return { valid: false, error: 'Message has no content (no text and no media)' };
         }
 
@@ -84,7 +87,9 @@ export class MediaValidator {
             return { valid: false, error: 'Missing From field' };
         }
 
-        if (!textBody && numMedia === 0) {
+        const hasLocation = body.Latitude !== undefined && body.Latitude !== ''
+            && body.Longitude !== undefined && body.Longitude !== '';
+        if (!textBody && numMedia === 0 && !hasLocation) {
             return { valid: false, error: 'No content' };
         }
 
