@@ -436,7 +436,7 @@ export function Members() {
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
                                 <div>
                                     <label className="block text-sm font-medium text-slate-700 mb-1">
-                                        Crew Access Role
+                                        Field Role (WhatsApp)
                                     </label>
                                     <select
                                         value={formData.memberKind}
@@ -449,11 +449,11 @@ export function Members() {
                                         }}
                                         className="input-field w-full"
                                     >
-                                        <option value="worker">Worker (Crew Member)</option>
-                                        <option value="foreman">Foreman (Crew Lead)</option>
+                                        <option value="worker">Crew (Logs Own Work)</option>
+                                        <option value="foreman">Field Lead (Coordinates All Sites & Crew)</option>
                                     </select>
                                     <p className="text-xs text-slate-500 mt-1">
-                                        Foremen can use the AI Dispatcher, view crew status, relay instructions, and receive daily digests.
+                                        Field Leads can coordinate any active site or crew on WhatsApp (without access to billing rates or payroll).
                                     </p>
                                 </div>
                                 {editingMember && (
@@ -600,7 +600,7 @@ export function Members() {
                                                 </span>
                                                 {member.member_kind === 'foreman' && (
                                                     <span className="badge-amber">
-                                                        Foreman
+                                                        Field Lead
                                                     </span>
                                                 )}
                                                 {member.location_consent_at && (
@@ -615,7 +615,9 @@ export function Members() {
                                             <div className="text-xs text-slate-500 mt-1">
                                                 {member.member_kind === 'foreman' ? (
                                                     <Link to="/projects" className="text-primary-700 hover:underline">
-                                                        {member.managed_sites?.join(', ') || 'Assign sites'}
+                                                        {member.managed_sites?.length
+                                                            ? `Digest lead · ${member.managed_sites.join(', ')}`
+                                                            : 'All active sites'}
                                                     </Link>
                                                 ) : member.last_site && <>Last known site · {member.last_site}</>}
                                             </div>

@@ -1615,8 +1615,9 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect(webHelpRes.json.ok).toBe(true);
         expect(webHelpRes.json.decidedBy).toBe('chat.site_directory');
 
+        // Flat SMB model: every Field Lead sees all active company sites without a foreman_id wall
         expect(webHelpRes.json.reply).toContain('Downtown Hub');
-        expect(webHelpRes.json.reply).not.toContain('Site Alpha GPS');
+        expect(webHelpRes.json.reply).toContain('Site Alpha GPS');
         const [alpha] = await sql`SELECT id FROM projects WHERE node_id = ${nodeId} AND name = 'Site Alpha GPS'`;
         const [hub] = await sql`SELECT id, foreman_id FROM projects WHERE node_id = ${nodeId} AND name = 'Downtown Hub'`;
         const assign = (id: number, foremanId: number | null, previousForemanId: number | null = null, cookie = omCookie) =>
@@ -1658,6 +1659,20 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
         expect((await assign(alpha.id, foreman.id)).status).toBe(200);
         await sql`UPDATE members SET member_kind = 'worker' WHERE id = ${foreman.id}`;
         expect((await sql`SELECT foreman_id FROM projects WHERE id = ${alpha.id}`)[0].foreman_id).toBeNull();
+
+        // Flat SMB model: an Office user (Boss / delegated Office Manager) on a company with ZERO
+        // promoted Field Leads can still use the Web Chat Bar immediately on Day 1!
+        const day1Msgs = await req('GET', '/api/dispatcher/messages', { cookie: otherOmCookie });
+        expect(day1Msgs.status).toBe(200);
+        expect(day1Msgs.json.foreman).toBeTruthy();
+        const day1Chat = await req('POST', '/api/dispatcher/chat', {
+            cookie: otherOmCookie,
+            body: { text: 'New site: North Yard, 100 Oak St' },
+        });
+        expect(day1Chat.status).toBe(200);
+        expect(day1Chat.json.ok).toBe(true);
+        expect(day1Chat.json.decidedBy).toBe('foreman.site_management');
+        expect(day1Chat.json.reply).toContain('North Yard');
     });
 
     it('Chat Context Window Dial, Working-Memory Packet, Ticket Translation, and Unified LLM Tool Router end-to-end', async () => {

@@ -8,6 +8,7 @@ Tracks all deliverables for **Workstream A (License, Terms & Privacy on Web + Wh
 
 | ID | Work Package | Title | Priority | Status | Target Files |
 | :--- | :--- | :--- | :--- | :--- | :--- |
+| `GA-R01` | WP-0 | Flat SMB Role Model (`Office` / `Field Lead` / `Crew`, zero `foreman_id` visibility wall, Day-1 Web Chat Bar Office fallback) | P0 | Done | `src/services/foremanAgent/{qa,handle,goals,crewOnboarding}.ts`, `src/services/chatTools/{shared,memory}.ts`, `src/services/chatTools/tools/{siteDirectory,siteManagement,crewRoster,pendingConfirmation,crewOnboarding}.ts`, `src/controllers/{webhook,dispatcherChat}.ts`, `frontend/src/pages/{Members,SiteCrew,Users}.tsx` |
 | `GA-L01` | WP-1 | Add root `LICENSE` & `THIRD_PARTY_NOTICES.md` | P0 | Done | `LICENSE`, `THIRD_PARTY_NOTICES.md` |
 | `GA-L02` | WP-1 | Add DB migration `0015_legal_terms_acceptance.sql` | P0 | Done | `db/migrations/0015_legal_terms_acceptance.sql` |
 | `GA-L03` | WP-1 | Build legal service, versioned constants & APIs | P0 | Done | `src/services/legal.ts`, `src/controllers/legal.ts`, `src/controllers/auth.ts`, `src/app.ts` |

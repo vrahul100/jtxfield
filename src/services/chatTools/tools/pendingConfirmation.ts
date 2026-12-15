@@ -106,7 +106,6 @@ export const pendingForemanActionTool: ChatTool<PendingForemanMatch> = {
                         last_confirmed_project_id = NULL,
                         project_confirmed_at = NULL
                     WHERE id = ${targetId} AND company_id = ${nodeId}
-                      AND id IN (SELECT member_id FROM worker_site_activity WHERE today AND foreman_id = ${actor.id})
                     RETURNING id
                 `;
                 if (!removed) return { handled: true, toolId: this.id, kind: 'worker_not_found',
@@ -125,7 +124,7 @@ export const pendingForemanActionTool: ChatTool<PendingForemanMatch> = {
                 const targetId = Number(pending.payload.targetId);
                 const [closed] = await sql`
                     UPDATE projects SET is_active = false
-                    WHERE id = ${targetId} AND node_id = ${nodeId} AND foreman_id = ${actor.id}
+                    WHERE id = ${targetId} AND node_id = ${nodeId}
                     RETURNING id
                 `;
                 if (!closed) return { handled: true, toolId: this.id, kind: 'site_not_found',
@@ -160,7 +159,7 @@ export const pendingForemanActionTool: ChatTool<PendingForemanMatch> = {
         if (matched.kind === 'await_pin_drop') {
             await clearPendingForemanAction(sql, nodeId, actor.id);
             const siteId = Number(matched.pending.payload.projectId);
-            const projects = await listActiveProjects(sql, nodeId, actor.id);
+            const projects = await listActiveProjects(sql, nodeId);
             const proj = projects.find((p) => Number(p.id) === siteId);
             if (!proj) {
                 return {
@@ -175,7 +174,7 @@ export const pendingForemanActionTool: ChatTool<PendingForemanMatch> = {
         }
 
         if (matched.kind === 'pick_site_answer') {
-            const projects = await listActiveProjects(sql, nodeId, actor.id);
+            const projects = await listActiveProjects(sql, nodeId);
             const chosen = await resolveProjectByQuery(sql, nodeId, matched.query, lang, projects);
             if (!chosen) {
                 return { handled: false, reply: '' };
@@ -192,7 +191,7 @@ export const pendingForemanActionTool: ChatTool<PendingForemanMatch> = {
         }
 
         // standalone_pin
-        const projects = await listActiveProjects(sql, nodeId, actor.id);
+        const projects = await listActiveProjects(sql, nodeId);
         if (projects.length === 0) {
             return {
                 handled: true,

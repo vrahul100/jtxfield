@@ -24,9 +24,9 @@ export function SiteCrew({ site, refresh }: { site: Site; refresh: () => Promise
                 method: 'PUT', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ foremanId: value ? Number(value) : null, previousForemanId: site.foreman_id }),
             });
-            toast.success(value ? 'Site foreman updated' : 'Site foreman cleared');
+            toast.success(value ? 'Site digest lead updated' : 'Site digest lead cleared');
         } catch (error) {
-            toast.error(error instanceof Error ? error.message : 'Could not update foreman');
+            toast.error(error instanceof Error ? error.message : 'Could not update site lead');
         } finally {
             await refresh();
             setSaving(false);
@@ -35,15 +35,15 @@ export function SiteCrew({ site, refresh }: { site: Site; refresh: () => Promise
 
     return <div className="mt-3 border-t border-slate-200 pt-3 flex flex-wrap items-start gap-5 text-sm">
         <label className="flex items-center gap-3 font-medium text-slate-700">
-            Foreman
-            <select className="input-field max-w-56" aria-label={`Foreman for ${site.name}`}
+            <span>Site Lead <span className="text-xs font-normal text-slate-500">(optional · digests)</span></span>
+            <select className="input-field max-w-56" aria-label={`Site lead for ${site.name}`}
                 disabled={saving || !site.foremen?.length} value={site.foreman_id ?? ''}
                 onChange={event => void assign(event.target.value)}>
-                <option value="">Unassigned</option>
+                <option value="">Any Field Lead (default)</option>
                 {site.foremen?.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
             </select>
         </label>
-        {!site.foremen?.length && <Link className="py-2 text-primary-700 hover:text-primary-800 underline font-medium" to="/members">Add a foreman</Link>}
+        {!site.foremen?.length && <Link className="py-2 text-primary-700 hover:text-primary-800 underline font-medium" to="/members">Promote a Field Lead</Link>}
         <details className="py-2">
             <summary className="cursor-pointer font-medium text-slate-700">On site today ({crew.length})</summary>
             <p className="mt-1 text-xs text-slate-500">Based on today’s latest check-in or work activity.</p>

@@ -78,7 +78,7 @@ export const crewRosterTool: ChatTool<CrewRosterMatch> = {
         const nodeId = actor.company_id;
         const lang = actorLang(actor);
         const es = lang === 'es';
-        const sites = await listActiveProjects(sql, nodeId, actor.id);
+        const sites = await listActiveProjects(sql, nodeId);
 
         if (matched.kind === 'move_worker') {
             const matches = (await findActiveMembersByName(sql, nodeId, matched.workerName)).filter(m => m.member_kind !== 'foreman');
@@ -170,7 +170,11 @@ export const crewRosterTool: ChatTool<CrewRosterMatch> = {
                     last_site_check_date = NULL
                 WHERE company_id = ${nodeId}
                   AND status = 'active'
-                  AND id IN (SELECT member_id FROM worker_site_activity WHERE today AND site_id = ${fromProj.id} AND foreman_id = ${actor.id})
+                  AND COALESCE(member_kind, 'worker') <> 'foreman'
+                  AND (
+                      last_confirmed_project_id = ${fromProj.id}
+                      OR id IN (SELECT member_id FROM worker_site_activity WHERE today AND site_id = ${fromProj.id})
+                  )
                 RETURNING id, full_name
             `;
             if (moved.length === 0) {

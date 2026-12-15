@@ -49,6 +49,7 @@ interface Foreman {
     company_id: number;
     phone_number: string;
     language_preference?: string | null;
+    isWebOffice?: boolean;
 }
 
 interface Job {
@@ -159,11 +160,13 @@ export async function applyCrewOnboarding(
     }
 
     const nodeId = foreman.company_id;
-    const [authorized] = await tx`
-        SELECT id FROM members WHERE id = ${foreman.id} AND company_id = ${nodeId}
-            AND status = 'active' AND member_kind = 'foreman' FOR UPDATE
-    `;
-    if (!authorized) return es ? 'Solo un capataz activo puede agregar trabajadores.' : 'Only an active foreman can add workers.';
+    if (!foreman.isWebOffice) {
+        const [authorized] = await tx`
+            SELECT id FROM members WHERE id = ${foreman.id} AND company_id = ${nodeId}
+                AND status = 'active' AND member_kind = 'foreman' FOR UPDATE
+        `;
+        if (!authorized) return es ? 'Solo un capataz activo puede agregar trabajadores.' : 'Only an active foreman can add workers.';
+    }
 
     let worker = command.kind === 'add' ? command.worker : card;
     let language: Language = es ? 'es' : 'en';
@@ -184,7 +187,7 @@ export async function applyCrewOnboarding(
 
     const jobs = await tx<Job[]>`
         SELECT id, name, aliases FROM projects
-        WHERE node_id = ${nodeId} AND foreman_id = ${foreman.id} AND is_active IS TRUE AND is_inbox IS NOT TRUE
+        WHERE node_id = ${nodeId} AND is_active IS TRUE AND is_inbox IS NOT TRUE
         ORDER BY name, id
     `;
     if (!jobs.length) return es ? 'Tu equipo no tiene obras activas.' : 'Your team has no active jobs.';
@@ -192,7 +195,7 @@ export async function applyCrewOnboarding(
         ? await matchingJob(jobs, command.job, { nodeId, language })
         : jobs.length === 1 ? jobs[0] : undefined;
     if (!job) {
-        if (command.kind !== 'job') {
+        if (command.kind !== 'job' && foreman.id > 0) {
             await tx`
                 INSERT INTO foreman_contact_drafts (node_id, foreman_id, worker_name, worker_phone, language, expires_at)
                 VALUES (${nodeId}, ${foreman.id}, ${worker.name}, ${worker.phone}, ${language}, NOW() + INTERVAL '30 minutes')
@@ -213,7 +216,7 @@ export async function applyCrewOnboarding(
              last_confirmed_project_id, project_confirmed_at, onboarded_at)
         SELECT ${worker.phone}, ${worker.name}, p.node_id, ${language}, 'construction', 'active', 'worker',
             p.id, NOW(), NOW()
-        FROM projects p WHERE p.id = ${job.id} AND p.node_id = ${nodeId} AND p.foreman_id = ${foreman.id} AND p.is_active IS TRUE AND p.is_inbox IS NOT TRUE
+        FROM projects p WHERE p.id = ${job.id} AND p.node_id = ${nodeId} AND p.is_active IS TRUE AND p.is_inbox IS NOT TRUE
         ON CONFLICT (phone_number) DO UPDATE SET
             full_name = COALESCE(NULLIF(members.full_name, 'New User'), EXCLUDED.full_name),
             company_id = EXCLUDED.company_id,
@@ -235,10 +238,12 @@ export async function applyCrewOnboarding(
             : 'I couldn’t add that number. Ask your office manager to check the roster.';
     }
     // A direct add should not discard an unrelated contact waiting for its job.
-    await tx`
-        DELETE FROM foreman_contact_drafts
-        WHERE node_id = ${nodeId} AND foreman_id = ${foreman.id} AND worker_phone = ${worker.phone}
-    `;
+    if (foreman.id > 0) {
+        await tx`
+            DELETE FROM foreman_contact_drafts
+            WHERE node_id = ${nodeId} AND foreman_id = ${foreman.id} AND worker_phone = ${worker.phone}
+        `;
+    }
     return es ? `Agregué a ${added.full_name} a ${job.name}. Ya puede escribir a este WhatsApp para registrar su trabajo.`
         : `Added ${added.full_name} to ${job.name}. They can text this WhatsApp number to start logging work.`;
 }

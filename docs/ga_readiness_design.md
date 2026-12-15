@@ -2,9 +2,25 @@
 
 > **Status:** Implemented & Verified (All WP-1..WP-5 Items Done)
 > **Companion Tracker:** [`docs/ga_readiness_tracker.md`](./ga_readiness_tracker.md)
-> **Scope:** Two parallel GA release workstreams:
+> **Scope:** Three GA release workstreams:
+> 0. **Workstream 0 — Flat SMB Role Model (`Office` / `Field Lead` / `Crew`) — Implemented**
 > 1. **Workstream A — License, Terms of Service & Privacy Policy (Web App + WhatsApp/SMS)**
 > 2. **Workstream B — Design System Normalization, Screen-by-Screen UI Polish & Full Button/API Verification**
+
+---
+
+## 0. Flat SMB Role Model (Zero Hierarchy)
+
+To stay lightweight for 5–40 person trade contractors and elastic labor pools, Jentyx Field uses **two orthogonal surfaces** rather than a deep org chart:
+
+| Hat | Who wears it in an SMB | Surface | Capabilities & Boundaries |
+| :--- | :--- | :--- | :--- |
+| **Office** (`users.role = 'OM'`) | **Boss / Owner** and delegated **Office Manager(s)** | **Web App** (login) | Full dashboard access: approve/edit tickets, timesheets & payroll CSV, Change Order PDFs, rate cards, company settings, and Web Chat Bar (works immediately on Day 1 even before any Field Lead is promoted). |
+| **Field Lead** (`members.member_kind = 'foreman'`) | Senior field lead / Foreman (and optionally the Boss's phone) | **WhatsApp** (no login) | Logs own work + sees & coordinates **all active company sites and crew** (status, goals, relays, adding/moving/removing crew, creating/updating sites) — **never sees billing rates or payroll margins**. |
+| **Crew** (`members.member_kind = 'worker'`, default) | Workers, helpers, subcontractors | **WhatsApp** (no login) | Flat company pool (never permanently assigned under a foreman). Logs work/photos/voice on any active site; "On site today" derives automatically from `worker_site_activity`. |
+
+- `projects.foreman_id` is strictly an **optional Site Digest Lead** (for routing site-specific digests/escalations), never a hard visibility or permission wall.
+- `SU` remains internal-only for platform administration.
 
 ---
 

@@ -138,12 +138,11 @@ export async function lookupOutboundMessage(
     return null;
 }
 
-export async function listActiveProjects(sql: Sql, nodeId: number, foremanId?: number): Promise<ActiveProjectRow[]> {
+export async function listActiveProjects(sql: Sql, nodeId: number): Promise<ActiveProjectRow[]> {
     const rows = await sql<ActiveProjectRow[]>`
         SELECT id, name, aliases, address, latitude, longitude, radius
         FROM projects
         WHERE node_id = ${nodeId} AND is_active IS TRUE AND is_inbox IS NOT TRUE
-          AND (${foremanId ?? null}::int IS NULL OR foreman_id = ${foremanId ?? null})
         ORDER BY name ASC, id ASC
     `;
     return rows.map((r) => ({
@@ -248,6 +247,7 @@ export async function upsertPendingForemanAction(
     payload: Record<string, unknown>,
     ttlMinutes: number,
 ): Promise<boolean> {
+    if (foremanId <= 0) return false;
     if (!(await hasPendingActionsTable(sql))) return false;
     await sql`
         INSERT INTO foreman_pending_actions (node_id, foreman_id, action_type, payload, expires_at)

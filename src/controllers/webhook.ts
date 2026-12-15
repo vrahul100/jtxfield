@@ -758,9 +758,7 @@ export async function evaluateSystem0AndJev(input: {
     name: row.full_name || `Member #${row.id}`,
     role: rosterRole(row.member_kind),
     language: row.language_preference === 'es' ? 'es' : 'en',
-    scopeRefs: row.member_kind === 'foreman'
-      ? projectRows.filter(project => project.foreman_id === row.id).map(project => String(project.id))
-      : allActiveScopeRefs,
+    scopeRefs: allActiveScopeRefs,
   }));
   const openTickets: OpenTicket[] = bucketRows.map(row => ({
     id: row.id,

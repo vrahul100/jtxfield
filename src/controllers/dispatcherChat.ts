@@ -129,7 +129,21 @@ async function resolveCompanyAndForeman(
                 return { ok: false, status: 403, error: 'Forbidden: foreman does not belong to your company' };
             }
         } else {
-            foreman = companyForemen[0] ?? null;
+            // Flat SMB model: if no Field Lead has been promoted yet, let the logged-in
+            // Boss / delegated Office Manager use the Web Chat Bar immediately as Office Lead.
+            foreman = companyForemen[0] ?? {
+                id: -user.id,
+                company_id: user.nodeId,
+                company_name: companyName,
+                status: 'active',
+                phone_number: '',
+                full_name: user.email.split('@')[0] || 'Office',
+                domain: 'construction',
+                language_preference: 'en',
+                last_confirmed_project_id: null,
+                project_confirmed_at: null,
+                member_kind: 'foreman',
+            };
         }
 
         return {

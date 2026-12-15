@@ -100,7 +100,7 @@ async function resolveSupervisedProjects(
     }
     const rows = await sql<{ id: number; name: string }[]>`
         SELECT id, name FROM projects
-        WHERE node_id = ${nodeId} AND foreman_id = ${foremanId} AND is_active AND NOT is_inbox
+        WHERE node_id = ${nodeId} AND is_active AND NOT is_inbox
         ORDER BY id
     `;
     return rows.map(r => ({ scopeRef: String(r.id), projectName: r.name }));
@@ -127,8 +127,10 @@ async function resolveNodeCrew(
             SELECT id, full_name, role, member_kind
             FROM members
             WHERE company_id = ${boss.company_id} AND status = 'active' AND id <> ${boss.id}
-              AND id IN (SELECT member_id FROM worker_site_activity WHERE today AND foreman_id = ${boss.id}
-                  AND (${siteRef ?? null}::text IS NULL OR site_id::text = ${siteRef ?? null}))
+              AND (
+                  ${siteRef ?? null}::text IS NULL
+                  OR id IN (SELECT member_id FROM worker_site_activity WHERE today AND site_id::text = ${siteRef ?? null})
+              )
         `;
         for (const r of rows) {
             if (r.full_name) memberNames[r.id] = r.full_name;
@@ -181,7 +183,7 @@ async function projectDigest(sql: Sql, boss: ForemanActor, day: string, zone: st
         FROM projects p LEFT JOIN txns t ON t.project_id = p.id AND t.company_id = p.node_id
           AND t.created_at >= (${day}::date::timestamp AT TIME ZONE ${zone})
           AND t.created_at < ((${day}::date + 1)::timestamp AT TIME ZONE ${zone})
-        WHERE p.node_id = ${boss.company_id} AND p.foreman_id = ${boss.id} AND p.is_active AND NOT p.is_inbox
+        WHERE p.node_id = ${boss.company_id} AND p.is_active AND NOT p.is_inbox
         GROUP BY p.id, p.name ORDER BY p.name
     `;
     return rows.map(p => `${p.name}: ${p.hours}h (${p.reports})`).join('\n');
@@ -511,7 +513,7 @@ async function runCanonicalForemanCheckins(
         let missingWorkers: { id: number; language_preference?: string | null; last_inbound_at?: Date | string | null }[] = [];
         try {
             missingWorkers = await sql`SELECT m.* FROM members m WHERE m.company_id = ${boss.company_id}
-                AND m.id IN (SELECT member_id FROM worker_site_activity WHERE today AND foreman_id = ${boss.id}) AND m.status = 'active' AND m.member_kind = 'worker'
+                AND m.status = 'active' AND COALESCE(m.member_kind, 'worker') <> 'foreman'
                 AND NOT EXISTS (SELECT 1 FROM txns t WHERE t.user_id = m.id AND t.company_id = m.company_id
                     AND t.created_at >= ${start} AND t.created_at < ${end})
                 AND NOT EXISTS (SELECT 1 FROM buckets b WHERE b.member_id = m.id AND b.node_id = m.company_id

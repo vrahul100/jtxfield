@@ -240,7 +240,7 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
         if (!input.hasMedia && input.text.trim()) {
             try {
                 const projectRows = await input.sql<{ id: number; name: string }[]>`
-                    SELECT id, name FROM projects WHERE node_id = ${input.foreman.company_id} AND is_active = true AND foreman_id = ${input.foreman.id} AND NOT is_inbox
+                    SELECT id, name FROM projects WHERE node_id = ${input.foreman.company_id} AND is_active = true AND NOT is_inbox
                 `;
                 if (Array.isArray(projectRows) && projectRows.length > 0) {
                     const scopes: CoordinationScope[] = projectRows.map(p => ({
@@ -744,8 +744,8 @@ export async function loadCrewDay(
         SELECT m.id, m.full_name, m.phone_number, m.language_preference, m.last_inbound_at, m.member_kind,
             a.site_name AS assigned_job
         FROM members m
-        JOIN worker_site_activity a ON a.member_id = m.id AND a.company_id = m.company_id
-            AND a.at_time >= ${bounds.start} AND a.at_time < ${bounds.end} AND a.foreman_id = ${foreman.id}
+        LEFT JOIN worker_site_activity a ON a.member_id = m.id AND a.company_id = m.company_id
+            AND a.at_time >= ${bounds.start} AND a.at_time < ${bounds.end}
         WHERE m.company_id = ${foreman.company_id}
           AND m.status = 'active'
           AND m.id <> ${foreman.id}
@@ -757,7 +757,7 @@ export async function loadCrewDay(
         SELECT t.user_id, t.time, p.name AS project_name
         FROM txns t
         LEFT JOIN projects p ON p.id = t.project_id
-        WHERE t.company_id = ${foreman.company_id} AND p.foreman_id = ${foreman.id}
+        WHERE t.company_id = ${foreman.company_id}
           AND t.created_at >= ${bounds.start}
           AND t.created_at < ${bounds.end}
     ` as TxnRow[];
@@ -766,7 +766,7 @@ export async function loadCrewDay(
         SELECT b.member_id, b.summary, p.name AS project_name
         FROM buckets b
         LEFT JOIN projects p ON p.id = b.project_id
-        WHERE b.node_id = ${foreman.company_id} AND p.foreman_id = ${foreman.id}
+        WHERE b.node_id = ${foreman.company_id}
           AND b.status = 'draft_hours_pending'
           AND b.created_at >= ${bounds.start}
           AND b.created_at < ${bounds.end}

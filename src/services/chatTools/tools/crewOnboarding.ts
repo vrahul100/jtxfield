@@ -46,6 +46,7 @@ export const crewOnboardingTool: ChatTool<CrewOnboardingMatch> = {
             company_id: ctx.actor.company_id,
             phone_number: ctx.actor.phone_number ?? '',
             language_preference: ctx.actor.language_preference,
+            isWebOffice: ctx.surface === 'web_chat' && ctx.actor.id < 0,
         };
         const run = (tx: TransactionSql) => applyCrewOnboarding(tx, foreman, matched, null);
         const reply = typeof (ctx.sql as unknown as { begin?: unknown }).begin === 'function'

@@ -103,7 +103,7 @@ export async function recordConversationTurn(
     },
 ): Promise<void> {
     const clean = params.text.trim();
-    if (!clean) return;
+    if (!clean || params.memberId <= 0) return;
     try {
         if (!(await hasConversationTurnsTable(sql))) return;
         const truncated = clean.length > 1000 ? `${clean.slice(0, 997)}...` : clean;

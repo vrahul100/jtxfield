@@ -162,7 +162,7 @@ export function Users() {
                             Users
                         </h1>
                         <p className="text-sm text-slate-600 mt-1">
-                            Manage Office Managers (OM) scoped to a node and Super Users (SU) with cross-node access.
+                            Manage Office logins (Boss & delegated Office Managers scoped to one company) and platform Super Users (SU).
                         </p>
                     </div>
                     <div className="flex gap-2">
@@ -227,7 +227,7 @@ export function Users() {
                                     onChange={(e) => setFormData({ ...formData, role: e.target.value as 'OM' | 'SU' })}
                                     className="input-field"
                                 >
-                                    <option value="OM">Office Manager (OM)</option>
+                                    <option value="OM">Office (Owner / Delegated Manager)</option>
                                     <option value="SU">Super User (SU)</option>
                                 </select>
                             </div>
