@@ -869,94 +869,10 @@ export function TicketDrawer({
                                 </div>
                             </div>
 
-                            {/* Metadata & Financials Card (Compact Matrix) */}
-                            <div className="card p-2.5 bg-white border-2 border-slate-200 shadow-xs space-y-2">
-                                <div className="flex items-center justify-between">
-                                    <div className="flex items-center gap-1.5 text-slate-900 text-[11px] font-black uppercase tracking-wider">
-                                        <FileText className="w-3.5 h-3.5 text-sky-600" />
-                                        Job & Financial Breakdown
-                                    </div>
-                                </div>
-
-                                {/* Row 1: 4 Job Metadata Pills */}
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs">
-                                    {/* Project */}
-                                    <div className="p-1.5 bg-slate-50 rounded-md border border-slate-200">
-                                        <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block leading-none mb-1">Project</span>
-                                        <span className="font-black text-slate-950 truncate block text-xs" title={bucket.project_name || 'Unassigned'}>
-                                            {bucket.project_name || 'Unassigned'}
-                                        </span>
-                                    </div>
-
-                                    {/* Worker */}
-                                    <div className="p-1.5 bg-slate-50 rounded-md border border-slate-200">
-                                        <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block leading-none mb-1">Worker</span>
-                                        <div className="flex items-center gap-1 font-black text-slate-950 truncate text-xs">
-                                            <User className="w-3 h-3 text-slate-500 flex-shrink-0" />
-                                            <span className="truncate">{bucket.member_name || bucket.member_phone || 'Unknown'}</span>
-                                        </div>
-                                    </div>
-
-                                    {/* Logged Hours */}
-                                    <div className="p-1.5 bg-sky-50/70 rounded-md border border-sky-200">
-                                        <span className="text-[9px] font-bold text-sky-800 uppercase tracking-wider block leading-none mb-1">Logged Hours</span>
-                                        {onUpdateHours ? (
-                                            <div className="flex items-center gap-1">
-                                                <input
-                                                    type="number"
-                                                    step="0.5"
-                                                    min="0"
-                                                    value={bucket.hours || ''}
-                                                    onChange={(e) => {
-                                                        const val = e.target.value === '' ? null : parseFloat(e.target.value);
-                                                        onUpdateHours(val);
-                                                    }}
-                                                    className="w-14 px-1 py-0 text-xs font-black border border-sky-300 rounded bg-white text-sky-950 focus:ring-1 focus:ring-sky-400 focus:outline-none"
-                                                    placeholder="0"
-                                                />
-                                                <span className="text-sky-900 font-bold text-[10px]">hrs</span>
-                                            </div>
-                                        ) : (
-                                            <span className="font-black text-sky-950 text-xs">
-                                                {bucket.hours !== null ? `${bucket.hours} hrs` : '-'}
-                                            </span>
-                                        )}
-                                    </div>
-
-                                    {/* Audit Integrity */}
-                                    <div className="p-1.5 bg-slate-50 rounded-md border border-slate-200">
-                                        <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block leading-none mb-1">Integrity</span>
-                                        <span className={`inline-block px-1.5 py-0.2 rounded text-[9px] border leading-tight ${integrity.color}`}>
-                                            {integrity.label}
-                                        </span>
-                                    </div>
-                                </div>
-
-                                {/* Row 2: 3 Financial Metrics */}
-                                <div className="pt-1.5 border-t border-slate-200 grid grid-cols-3 gap-1.5 text-center">
-                                    <div className="p-1.5 bg-slate-100 rounded-md border border-slate-200">
-                                        <span className="text-[9px] font-bold text-slate-600 uppercase tracking-wider block leading-none mb-0.5">
-                                            Rate {bucket.worker_role ? `(${bucket.worker_role})` : ''}
-                                        </span>
-                                        <span className="text-xs font-black text-slate-900">${rate}/hr</span>
-                                    </div>
-                                    <div className="p-1.5 bg-sky-50 rounded-md border border-sky-200">
-                                        <span className="text-[9px] font-bold text-sky-800 uppercase tracking-wider block leading-none mb-0.5">Labor Cost</span>
-                                        <span className="text-xs font-black text-sky-950">
-                                            ${laborCost.toFixed(2)}
-                                        </span>
-                                    </div>
-                                    <div className="p-1.5 bg-emerald-50 border-2 border-emerald-300 rounded-md">
-                                        <span className="text-[9px] font-extrabold text-emerald-800 uppercase tracking-wider block leading-none mb-0.5">Billable Total</span>
-                                        <span className="text-xs sm:text-sm font-black text-emerald-950">
-                                            ${billableTotal.toFixed(2)}
-                                        </span>
-                                    </div>
-                                </div>
-                            </div>
 
                             {/* Site Verification & Message Timestamps Card */}
-                            <div className="card p-2.5 bg-white border border-slate-200 shadow-2xs space-y-2">
+
+                            <div className="card p-2.5 bg-orange-100 border border-slate-200 shadow-2xs space-y-2">
                                 <div className="flex items-center justify-between gap-2">
                                     <div className="flex items-center gap-1.5 text-slate-900 text-[11px] font-black uppercase tracking-wider">
                                         <MapPin className="w-3.5 h-3.5 text-sky-600" />
@@ -1078,6 +994,95 @@ export function TicketDrawer({
                                     </div>
                                 </div>
                             </div>
+
+
+                            {/* Metadata & Financials Card (Compact Matrix) */}
+                            <div className="card p-2.5 bg-white border-2 border-slate-200 shadow-xs space-y-2">
+                                <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-1.5 text-slate-900 text-[11px] font-black uppercase tracking-wider">
+                                        <FileText className="w-3.5 h-3.5 text-sky-600" />
+                                        Job & Financial Breakdown
+                                    </div>
+                                </div>
+
+                                {/* Row 1: 4 Job Metadata Pills */}
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs">
+                                    {/* Project */}
+                                    <div className="p-1.5 bg-slate-50 rounded-md border border-slate-200">
+                                        <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block leading-none mb-1">Project</span>
+                                        <span className="font-black text-slate-950 truncate block text-xs" title={bucket.project_name || 'Unassigned'}>
+                                            {bucket.project_name || 'Unassigned'}
+                                        </span>
+                                    </div>
+
+                                    {/* Worker */}
+                                    <div className="p-1.5 bg-slate-50 rounded-md border border-slate-200">
+                                        <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block leading-none mb-1">Worker</span>
+                                        <div className="flex items-center gap-1 font-black text-slate-950 truncate text-xs">
+                                            <User className="w-3 h-3 text-slate-500 flex-shrink-0" />
+                                            <span className="truncate">{bucket.member_name || bucket.member_phone || 'Unknown'}</span>
+                                        </div>
+                                    </div>
+
+                                    {/* Logged Hours */}
+                                    <div className="p-1.5 bg-sky-50/70 rounded-md border border-sky-200">
+                                        <span className="text-[9px] font-bold text-sky-800 uppercase tracking-wider block leading-none mb-1">Logged Hours</span>
+                                        {onUpdateHours ? (
+                                            <div className="flex items-center gap-1">
+                                                <input
+                                                    type="number"
+                                                    step="0.5"
+                                                    min="0"
+                                                    value={bucket.hours || ''}
+                                                    onChange={(e) => {
+                                                        const val = e.target.value === '' ? null : parseFloat(e.target.value);
+                                                        onUpdateHours(val);
+                                                    }}
+                                                    className="w-14 px-1 py-0 text-xs font-black border border-sky-300 rounded bg-white text-sky-950 focus:ring-1 focus:ring-sky-400 focus:outline-none"
+                                                    placeholder="0"
+                                                />
+                                                <span className="text-sky-900 font-bold text-[10px]">hrs</span>
+                                            </div>
+                                        ) : (
+                                            <span className="font-black text-sky-950 text-xs">
+                                                {bucket.hours !== null ? `${bucket.hours} hrs` : '-'}
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    {/* Audit Integrity */}
+                                    <div className="p-1.5 bg-slate-50 rounded-md border border-slate-200">
+                                        <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block leading-none mb-1">Integrity</span>
+                                        <span className={`inline-block px-1.5 py-0.2 rounded text-[9px] border leading-tight ${integrity.color}`}>
+                                            {integrity.label}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                {/* Row 2: 3 Financial Metrics */}
+                                <div className="pt-1.5 border-t border-slate-200 grid grid-cols-3 gap-1.5 text-center">
+                                    <div className="p-1.5 bg-slate-100 rounded-md border border-slate-200">
+                                        <span className="text-[9px] font-bold text-slate-600 uppercase tracking-wider block leading-none mb-0.5">
+                                            Rate {bucket.worker_role ? `(${bucket.worker_role})` : ''}
+                                        </span>
+                                        <span className="text-xs font-black text-slate-900">${rate}/hr</span>
+                                    </div>
+                                    <div className="p-1.5 bg-sky-50 rounded-md border border-sky-200">
+                                        <span className="text-[9px] font-bold text-sky-800 uppercase tracking-wider block leading-none mb-0.5">Labor Cost</span>
+                                        <span className="text-xs font-black text-sky-950">
+                                            ${laborCost.toFixed(2)}
+                                        </span>
+                                    </div>
+                                    <div className="p-1.5 bg-emerald-50 border-2 border-emerald-300 rounded-md">
+                                        <span className="text-[9px] font-extrabold text-emerald-800 uppercase tracking-wider block leading-none mb-0.5">Billable Total</span>
+                                        <span className="text-xs sm:text-sm font-black text-emerald-950">
+                                            ${billableTotal.toFixed(2)}
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            
                         </div>
                     )}
                 </div>

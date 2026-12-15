@@ -160,14 +160,41 @@ export function evaluatePickerLocation(params: {
     return { outcome: 'off_site', matches: [], nearest, accuracyMeters };
 }
 
+let lastObservedPublicBaseUrl: string | null = null;
+
+function isLocalhostUrl(url: string): boolean {
+    return /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?(?:\/|$)/i.test(url.trim());
+}
+
+/**
+ * Remember the latest public (non-localhost) origin observed on an incoming webhook/request
+ * so admin actions triggered from localhost (e.g. "Request GPS Check") still emit clickable
+ * public HTTPS links in WhatsApp.
+ */
+export function rememberPublicBaseUrl(url?: string | null): void {
+    const clean = (url ?? '').trim().replace(/\/+$/, '');
+    if (!clean || isLocalhostUrl(clean)) return;
+    if (/^https?:\/\/[^/\s]+\.[^/\s]+/i.test(clean)) {
+        lastObservedPublicBaseUrl = clean;
+    }
+}
+
 export function buildLocationCheckUrl(token: string, fallbackBaseUrl?: string): string {
-    const rawBase = (
+    const envBase = (
         process.env.FRONTEND_URL
         || process.env.PUBLIC_URL
         || process.env.APP_URL
-        || fallbackBaseUrl
-        || 'http://localhost:5173'
+        || ''
     ).trim().replace(/\/+$/, '');
+
+    const cleanFallback = (fallbackBaseUrl ?? '').trim().replace(/\/+$/, '');
+    if (cleanFallback) rememberPublicBaseUrl(cleanFallback);
+
+    const rawBase = envBase
+        || (cleanFallback && !isLocalhostUrl(cleanFallback) ? cleanFallback : '')
+        || lastObservedPublicBaseUrl
+        || cleanFallback
+        || 'http://localhost:5173';
     return `${rawBase}/loc/${token}`;
 }
 

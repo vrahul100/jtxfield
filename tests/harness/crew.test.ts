@@ -1575,4 +1575,89 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         expect(r3.reply).toBe('Moved ticket #21 to Westside Mall Expansion.');
         expect((await domain.getTicket(1, 21))?.projectName).toBe('Westside Mall Expansion');
     });
+
+    it('treats "submit #35" / "submit" / "redo" right after UNDO as a context-aware resubmit restoring hours & timesheet', async () => {
+        const westsideMall: CrewProjectInfo = { scopeRef: '5', projectId: 5, name: 'Westside Mall Expansion', coordinatorId: 10 };
+        const worker: CrewMemberProfile = {
+            id: 44,
+            nodeId: 1,
+            name: 'rv',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['5'],
+        };
+        const { coordinator, domain } = setupHarness({ nextTicketId: 35, members: [worker], projects: [westsideMall] });
+        const t0 = new Date('2026-12-14T23:44:00.000Z');
+
+        // 1. Log 4h on #35
+        const created = await coordinator.processTurn({
+            actor: worker,
+            text: '4 hours electrical work at Westside',
+            messageSid: 'SM-redo-1',
+            now: t0,
+        });
+        expect(created.ticketId).toBe(35);
+        expect(created.lifecycleState).toBe('ACTIVE_TODAY');
+
+        // 2. Worker sends UNDO -> ticket reverts to PENDING_HOURS (hours=null, timesheet cleared)
+        const undone = await coordinator.processTurn({
+            actor: worker,
+            text: 'UNDO',
+            messageSid: 'SM-redo-2',
+            now: new Date(t0.getTime() + 120_000),
+        });
+        expect(undone.reply).toBe('Undone. Ticket #35 is back to what it was.');
+        expect((await domain.getTicket(1, 35))?.hours).toBeNull();
+        expect((await domain.getTimesheet(1, worker.id, '2026-12-14')).totalHours).toBe(0);
+
+        // Sending UNDO a second time still says Nothing to undo (redo snapshot does not double-undo)
+        const undo2 = await coordinator.processTurn({
+            actor: worker,
+            text: 'UNDO',
+            messageSid: 'SM-redo-2b',
+            now: new Date(t0.getTime() + 130_000),
+        });
+        expect(undo2.reply).toBe('Nothing to undo.');
+
+        // 3. Worker sends "submit #35" -> restores the undone 4h and resubmits #35 cleanly!
+        const resubmitted = await coordinator.processTurn({
+            actor: worker,
+            text: 'submit #35',
+            messageSid: 'SM-redo-3',
+            now: new Date(t0.getTime() + 180_000),
+        });
+        expect(resubmitted.ticketId).toBe(35);
+        expect(resubmitted.lifecycleState).toBe('ACTIVE_TODAY');
+        expect(resubmitted.reply).toContain('Resubmitted.');
+        expect(resubmitted.reply).toContain('4h');
+        expect(resubmitted.reply).toContain('#35');
+        expect((await domain.getTicket(1, 35))?.hours).toBe(4);
+        expect((await domain.getTimesheet(1, worker.id, '2026-12-14')).totalHours).toBe(4);
+
+        // 4. Sending "submit #35" again when already submitted gives a clean status confirmation
+        const alreadySub = await coordinator.processTurn({
+            actor: worker,
+            text: 'submit #35',
+            messageSid: 'SM-redo-4',
+            now: new Date(t0.getTime() + 200_000),
+        });
+        expect(alreadySub.reply).toContain('already submitted');
+
+        // 5. UNDO again -> bare "submit" (no #35) also resubmits #35!
+        await coordinator.processTurn({
+            actor: worker,
+            text: 'UNDO',
+            messageSid: 'SM-redo-5',
+            now: new Date(t0.getTime() + 210_000),
+        });
+        const bareResubmit = await coordinator.processTurn({
+            actor: worker,
+            text: 'submit',
+            messageSid: 'SM-redo-6',
+            now: new Date(t0.getTime() + 220_000),
+        });
+        expect(bareResubmit.lifecycleState).toBe('ACTIVE_TODAY');
+        expect(bareResubmit.reply).toContain('Resubmitted.');
+        expect((await domain.getTicket(1, 35))?.hours).toBe(4);
+    });
 });

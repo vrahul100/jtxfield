@@ -79,6 +79,23 @@ export interface CrewUndoAction {
     expiresAt: string;
 }
 
+export interface CrewRedoAction {
+    [key: string]: JsonValue;
+    kind: 'redo';
+    ticketId: number;
+    postUndoRevision: number;
+    restoredHours: number | null;
+    restoredMediaRefs: string[];
+    restoredLifecycleState: LifecycleState;
+    restoredRawText?: string;
+    restoredSummary?: string;
+    restoredScopeRef?: string | null;
+    restoredProjectName?: string | null;
+    expiresAt: string;
+}
+
+const REDO_WINDOW_MS = 30 * 60_000;
+
 export interface CrewMemberProfile {
     id: number;
     nodeId: number;
@@ -755,6 +772,7 @@ function asExpectation(value: JsonValue): ArmedExpectation | null {
 function asUndoAction(value: JsonValue): CrewUndoAction | null {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
     const obj = value as Record<string, JsonValue>;
+    if (obj.kind === 'redo') return null;
     const ticketId = typeof obj.ticketId === 'number' ? obj.ticketId : (typeof obj.bucketId === 'number' ? obj.bucketId : null);
     if (ticketId === null || typeof obj.postEditRevision !== 'number' || typeof obj.expiresAt !== 'string') {
         return null;
@@ -774,6 +792,57 @@ function asUndoAction(value: JsonValue): CrewUndoAction | null {
         ...(typeof obj.previousSummary === 'string' ? { previousSummary: obj.previousSummary } : {}),
         expiresAt: obj.expiresAt,
     };
+}
+
+function asRedoAction(value: JsonValue): CrewRedoAction | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const obj = value as Record<string, JsonValue>;
+    if (obj.kind !== 'redo' || typeof obj.ticketId !== 'number' || typeof obj.postUndoRevision !== 'number' || typeof obj.expiresAt !== 'string') {
+        return null;
+    }
+    return {
+        kind: 'redo',
+        ticketId: obj.ticketId,
+        postUndoRevision: obj.postUndoRevision,
+        restoredHours: typeof obj.restoredHours === 'number' ? obj.restoredHours : null,
+        restoredMediaRefs: Array.isArray(obj.restoredMediaRefs)
+            ? obj.restoredMediaRefs.filter((item): item is string => typeof item === 'string')
+            : [],
+        restoredLifecycleState: (typeof obj.restoredLifecycleState === 'string'
+            ? obj.restoredLifecycleState
+            : 'ACTIVE_TODAY') as LifecycleState,
+        ...(typeof obj.restoredRawText === 'string' ? { restoredRawText: obj.restoredRawText } : {}),
+        ...(typeof obj.restoredSummary === 'string' ? { restoredSummary: obj.restoredSummary } : {}),
+        ...(typeof obj.restoredScopeRef === 'string' || obj.restoredScopeRef === null ? { restoredScopeRef: obj.restoredScopeRef } : {}),
+        ...(typeof obj.restoredProjectName === 'string' || obj.restoredProjectName === null ? { restoredProjectName: obj.restoredProjectName } : {}),
+        expiresAt: obj.expiresAt,
+    };
+}
+
+function findRedoAction(targets: readonly JsonValue[]): CrewRedoAction | null {
+    for (let i = targets.length - 1; i >= 0; i -= 1) {
+        const parsed = asRedoAction(targets[i]);
+        if (parsed) return parsed;
+    }
+    return null;
+}
+
+function setRedoAction(targets: JsonValue[], redo: CrewRedoAction | null): JsonValue[] {
+    const filtered = targets.filter((item) => asRedoAction(item) === null);
+    return redo ? [...filtered, redo] : filtered;
+}
+
+function isResubmitCommand(text: string): boolean {
+    const clean = text
+        .trim()
+        .toLowerCase()
+        .replace(/[.!?]+$/g, '')
+        .replace(/\bticket\s*#?\s*\d+\b/g, '')
+        .replace(/#\d+\b/g, '')
+        .replace(/\b(?:it|that|this|again|please|por\s+favor|el|la|este|eso|de\s+nuevo|otra\s+vez)\b/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return /^(?:submit|resubmit|re-submit|redo|restore|send|confirm|log|enviar|reenviar|re-enviar|rehacer|restaurar|confirmar)$/.test(clean);
 }
 
 // ============================================================================
@@ -2038,6 +2107,15 @@ export class CrewCoordinator {
                 });
             }
 
+            // Capture the pre-UNDO state so a follow-up "submit #35" / "resubmit" / "redo" can restore it.
+            const undoneHours = ticket.hours;
+            const undoneMediaRefs = [...ticket.mediaRefs];
+            const undoneRawText = ticket.rawText;
+            const undoneSummary = ticket.summary;
+            const undoneLifecycleState = ticket.lifecycleState;
+            const undoneScopeRef = ticket.scopeRef;
+            const undoneProjectName = ticket.projectName;
+
             const restoredToNoHours = undo.previousHours === null && !ticket.isProgressOnly;
             ticket.hours = undo.previousHours;
             ticket.mediaRefs = [...undo.previousMediaRefs];
@@ -2050,8 +2128,23 @@ export class CrewCoordinator {
             await this.domain.saveTicket(ticket);
             await this.domain.syncTimesheetForTicket(ticket, restoredToNoHours);
 
+            const redoAction: CrewRedoAction = {
+                kind: 'redo',
+                ticketId: ticket.id,
+                postUndoRevision: ticket.revision,
+                restoredHours: undoneHours,
+                restoredMediaRefs: undoneMediaRefs,
+                restoredLifecycleState: undoneLifecycleState,
+                restoredRawText: undoneRawText,
+                restoredSummary: undoneSummary,
+                restoredScopeRef: undoneScopeRef,
+                restoredProjectName: undoneProjectName,
+                expiresAt: new Date(now.getTime() + REDO_WINDOW_MS).toISOString(),
+            };
+
             await this.commitSession(sessionHolder, (s) => {
                 s.lastUndoableAction = null;
+                s.recentTargets = setRedoAction(s.recentTargets, redoAction);
                 s.shiftReconciled = false;
                 if (restoredToNoHours && ticket.scopeRef) {
                     s.pendingTurn = {
@@ -2089,6 +2182,140 @@ export class CrewCoordinator {
                 verdict: { decision: 'ALLOW_FREEFORM' },
                 evidence,
             });
+        }
+
+        // 2b. System 0 — Context-aware SUBMIT / RESUBMIT / REDO
+        //     Restores a recently undone ticket (e.g. UNDO -> "submit #35" or "submit" / "redo"),
+        //     commits an editable draft that already has hours + project, or confirms if already submitted.
+        if (isResubmitCommand(text) && mediaRefs.length === 0) {
+            const explicitSubmitId = ticketIdFromText(text);
+            const redo = findRedoAction(sessionHolder.session.recentTargets);
+            const redoFresh = redo !== null && Date.parse(redo.expiresAt) > now.getTime();
+            const targetId = explicitSubmitId ?? (redoFresh ? redo!.ticketId : null);
+
+            // Case A: Restore & resubmit a recently undone ticket
+            if (redoFresh && redo && (explicitSubmitId === null || explicitSubmitId === redo.ticketId)) {
+                const ticket = await this.domain.getTicket(nodeId, redo.ticketId);
+                if (ticket && ticket.ownerId === actor.id && isEditable(ticket.lifecycleState) && ticket.revision === redo.postUndoRevision) {
+                    const prevHours = ticket.hours;
+                    const prevMediaRefs = [...ticket.mediaRefs];
+                    const prevLifecycleState = ticket.lifecycleState;
+                    const prevRawText = ticket.rawText;
+                    const prevSummary = ticket.summary;
+
+                    ticket.hours = redo.restoredHours;
+                    ticket.mediaRefs = [...redo.restoredMediaRefs];
+                    if (typeof redo.restoredRawText === 'string') ticket.rawText = redo.restoredRawText;
+                    if (typeof redo.restoredSummary === 'string') ticket.summary = redo.restoredSummary;
+                    if (redo.restoredScopeRef !== undefined) ticket.scopeRef = redo.restoredScopeRef;
+                    if (redo.restoredProjectName !== undefined) ticket.projectName = redo.restoredProjectName;
+                    ticket.lifecycleState = (ticket.scopeRef && (ticket.hours !== null || ticket.isProgressOnly))
+                        ? 'ACTIVE_TODAY'
+                        : redo.restoredLifecycleState;
+                    ticket.revision += 1;
+                    ticket.updatedAt = nowIso;
+
+                    await this.domain.saveTicket(ticket);
+                    if (ticket.lifecycleState === 'ACTIVE_TODAY') {
+                        await this.domain.syncTimesheetForTicket(ticket);
+                        if (ticket.scopeRef) {
+                            await this.domain.updateMemberProjectCache(nodeId, actor.id, ticket.scopeRef, nowIso);
+                        }
+                    }
+
+                    const undoAgain: CrewUndoAction = {
+                        ticketId: ticket.id,
+                        bucketId: ticket.id,
+                        postEditRevision: ticket.revision,
+                        previousHours: prevHours,
+                        previousMediaRefs: prevMediaRefs,
+                        previousLifecycleState: prevLifecycleState,
+                        previousRawText: prevRawText,
+                        previousSummary: prevSummary,
+                        expiresAt: new Date(now.getTime() + UNDO_WINDOW_MS).toISOString(),
+                    };
+                    await this.commitSession(sessionHolder, (s) => {
+                        s.pendingTurn = null;
+                        s.lastUndoableAction = undoAgain;
+                        s.recentTargets = setRedoAction(s.recentTargets, null);
+                        s.shiftReconciled = false;
+                    });
+
+                    let evidence: EvidenceEvent | null = null;
+                    if (ticket.scopeRef) {
+                        evidence = this.buildEvidenceEvent(ticket, source, actor.id, nowIso, correlationKey);
+                        await this.storage.appendEvidence(evidence);
+                    }
+
+                    const where = ticket.projectName ? ` · ${ticket.projectName}` : '';
+                    const hrsText = ticket.hours !== null ? `${formatHours(ticket.hours)}h ` : '';
+                    const reply = lang === 'es'
+                        ? `Reenviado. ${hrsText}en el ticket #${ticket.id}${where}. Responde UNDO para revertir.`
+                        : `Resubmitted. ${hrsText}on ticket #${ticket.id}${where}. Reply UNDO to revert.`;
+                    return finish({
+                        handled: true,
+                        reply,
+                        ticketId: ticket.id,
+                        revision: ticket.revision,
+                        lifecycleState: ticket.lifecycleState,
+                        verdict: { decision: 'ALLOW_FREEFORM' },
+                        evidence,
+                    });
+                }
+            }
+
+            // Case B/C: Explicit or latest editable ticket on "submit #35" / "submit"
+            let candidate: CrewTicket | null = null;
+            if (targetId !== null) {
+                candidate = await this.domain.getTicket(nodeId, targetId);
+            } else {
+                const ownTickets = await this.domain.listMemberTickets(nodeId, actor.id);
+                candidate = [...ownTickets]
+                    .filter((t) => t.effectiveDate === localDate && t.status !== 'rejected' && t.status !== 'cancelled')
+                    .sort((a, b) => b.id - a.id)[0] ?? null;
+            }
+
+            if (candidate && candidate.ownerId === actor.id) {
+                if (candidate.lifecycleState === 'ACTIVE_TODAY') {
+                    const where = candidate.projectName ? ` · ${candidate.projectName}` : '';
+                    const hrs = candidate.hours !== null ? `${formatHours(candidate.hours)}h` : '';
+                    const reply = lang === 'es'
+                        ? `El ticket #${candidate.id} ya está enviado (${[hrs, candidate.projectName].filter(Boolean).join(' · ')}).`
+                        : `Ticket #${candidate.id} is already submitted${hrs || where ? ` (${hrs}${where})` : ''}.`;
+                    return finish({
+                        handled: true,
+                        reply,
+                        ticketId: candidate.id,
+                        revision: candidate.revision,
+                        lifecycleState: candidate.lifecycleState,
+                        verdict: { decision: 'ALLOW_FREEFORM' },
+                    });
+                }
+
+                if (isEditable(candidate.lifecycleState) && candidate.scopeRef && (candidate.hours !== null || candidate.isProgressOnly)) {
+                    candidate.lifecycleState = 'ACTIVE_TODAY';
+                    candidate.revision += 1;
+                    candidate.updatedAt = nowIso;
+                    await this.domain.saveTicket(candidate);
+                    await this.domain.syncTimesheetForTicket(candidate);
+                    await this.domain.updateMemberProjectCache(nodeId, actor.id, candidate.scopeRef, nowIso);
+                    await this.commitSession(sessionHolder, (s) => {
+                        s.pendingTurn = null;
+                        s.shiftReconciled = false;
+                    });
+                    const evidence = this.buildEvidenceEvent(candidate, source, actor.id, nowIso, correlationKey);
+                    await this.storage.appendEvidence(evidence);
+                    return finish({
+                        handled: true,
+                        reply: formatCommittedWorkReply(lang, candidate),
+                        ticketId: candidate.id,
+                        revision: candidate.revision,
+                        lifecycleState: candidate.lifecycleState,
+                        verdict: { decision: 'ALLOW_FREEFORM' },
+                        evidence,
+                    });
+                }
+            }
         }
 
         // 3. System 0 — Nudge snooze ("stop", "busy", "driving")

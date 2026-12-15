@@ -21,7 +21,7 @@ import {
   runWithCostContext,
 } from '../services/costTracker.js';
 import { normalizeTwilioPayload } from '../utils/normalize.js'
-import { LOCATION_CONSENT_VERSION, parseLocationConsentCommand } from '../services/locationCheck.js';
+import { LOCATION_CONSENT_VERSION, parseLocationConsentCommand, rememberPublicBaseUrl } from '../services/locationCheck.js';
 import { getRequestBody } from '../utils/request.js';
 import { t, getLang } from '../services/i18n.js'
 interface Member {
@@ -430,6 +430,7 @@ Your message has been saved. An admin will add you to your project soon!`;
   const fwdHost = c.req.header('x-forwarded-host') || c.req.header('host') || '';
   const fwdProto = c.req.header('x-forwarded-proto') || (fwdHost.includes('localhost') ? 'http' : 'https');
   const webhookBaseUrl = fwdHost ? `${fwdProto}://${fwdHost}` : undefined;
+  rememberPublicBaseUrl(webhookBaseUrl);
 
   // Quoted replies take precedence. Unquoted replies fall through from the work logger.
   const crewTurn = await handleCrewWebhookTurn({

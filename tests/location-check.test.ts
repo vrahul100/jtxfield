@@ -9,6 +9,8 @@ import {
     formatLocationPromptLine,
     haversineMeters,
     parseLocationConsentCommand,
+    rememberPublicBaseUrl,
+    buildLocationCheckUrl,
     type GeofenceProject,
 } from '../src/services/locationCheck.js';
 
@@ -206,5 +208,22 @@ describe('GPS Site Check geofence evaluation & helpers', () => {
             .toContain('pick by location: https://app.test/loc/abc');
         expect(formatLocationPromptLine({ mode: 'confirm', url: 'https://app.test/loc/xyz', language: 'es' }))
             .toContain('confirmar que estás en obra: https://app.test/loc/xyz');
+    });
+
+    it('prefers remembered public webhook origin over localhost when env URLs are unset', () => {
+        const prevFront = process.env.FRONTEND_URL;
+        const prevPub = process.env.PUBLIC_URL;
+        const prevApp = process.env.APP_URL;
+        try {
+            delete process.env.FRONTEND_URL;
+            delete process.env.PUBLIC_URL;
+            delete process.env.APP_URL;
+            rememberPublicBaseUrl('https://demo.ngrok-free.dev');
+            expect(buildLocationCheckUrl('tok123', 'http://localhost:3000')).toBe('https://demo.ngrok-free.dev/loc/tok123');
+        } finally {
+            if (prevFront !== undefined) process.env.FRONTEND_URL = prevFront;
+            if (prevPub !== undefined) process.env.PUBLIC_URL = prevPub;
+            if (prevApp !== undefined) process.env.APP_URL = prevApp;
+        }
     });
 });
