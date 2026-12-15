@@ -6,6 +6,7 @@ export interface User {
     email: string;
     role: 'OM' | 'SU';
     nodeId: number | null;
+    nodeName?: string | null;
     fullName: string | null;
     termsAcceptedAt?: string | null;
     termsVersion?: string | null;

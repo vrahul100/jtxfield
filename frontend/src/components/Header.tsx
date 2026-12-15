@@ -61,6 +61,28 @@ export function Header({ onToggleMenu, menuOpen, onToggleChat, chatOpen, showBil
                         <h1 className="text-lg font-bold text-primary-950 tracking-tight">Jentyx</h1>
                         <span className="text-lg font-medium text-primary-700">Work</span>
                     </div>
+                    {user && (
+                        <span
+                            className={`hidden lg:inline-flex items-center gap-1.5 ml-2 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                                user.role === 'SU'
+                                    ? 'bg-amber-50 text-amber-900 border-amber-200'
+                                    : 'bg-slate-100 text-slate-800 border-slate-200'
+                            }`}
+                            title={user.role === 'SU' ? 'Viewing all companies (Super User)' : `Company: ${user.nodeName || `Node #${user.nodeId}`}`}
+                        >
+                            {user.role === 'SU' ? (
+                                <>
+                                    <Zap className="w-3 h-3 text-amber-600" />
+                                    <span>All Companies</span>
+                                </>
+                            ) : (
+                                <>
+                                    <Building className="w-3 h-3 text-slate-500" />
+                                    <span>{user.nodeName || `Company #${user.nodeId}`}</span>
+                                </>
+                            )}
+                        </span>
+                    )}
                 </div>
 
                 {/* Right side - User info & logout */}
@@ -95,12 +117,12 @@ export function Header({ onToggleMenu, menuOpen, onToggleChat, chatOpen, showBil
                                 {user.role === 'SU' ? (
                                     <>
                                         <Zap className="w-3 h-3 text-amber-500" />
-                                        <span>Super User</span>
+                                        <span>All Companies · Super User</span>
                                     </>
                                 ) : (
                                     <>
                                         <Building className="w-3 h-3 text-slate-400" />
-                                        <span>Office Manager</span>
+                                        <span>{user.nodeName ? `${user.nodeName} · Office` : 'Office'}</span>
                                     </>
                                 )}
                             </div>

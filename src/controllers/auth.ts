@@ -11,12 +11,25 @@ import {
 } from '../services/legal.js';
 import { getRequestBody } from '../utils/request.js';
 
-export function serializeAuthUser(user: User) {
+async function resolveNodeName(sql: Sql, nodeId: number | null | undefined): Promise<string | null> {
+    if (!nodeId) return null;
+    try {
+        const [row] = await sql<{ name: string }[]>`
+            SELECT name FROM nodes WHERE id = ${nodeId} LIMIT 1
+        `;
+        return row?.name ?? null;
+    } catch {
+        return null;
+    }
+}
+
+export function serializeAuthUser(user: User, nodeName: string | null = null) {
     return {
         id: user.id,
         email: user.email,
         role: user.role,
         nodeId: user.nodeId,
+        nodeName,
         fullName: user.fullName,
         termsAcceptedAt: user.termsAcceptedAt ?? null,
         termsVersion: user.termsVersion ?? null,
@@ -58,8 +71,9 @@ export async function login(c: Context, sql: Sql) {
         setSessionCookie(c, sessionId);
 
         // Return user (without password hash)
+        const nodeName = await resolveNodeName(sql, user.nodeId);
         return c.json({
-            user: serializeAuthUser(user),
+            user: serializeAuthUser(user, nodeName),
         });
     } catch (error: any) {
         console.error('[Auth] Login error:', error);
@@ -115,8 +129,9 @@ export async function checkSession(c: Context, sql: Sql) {
         }
 
         // Return user (without password hash)
+        const nodeName = await resolveNodeName(sql, user.nodeId);
         return c.json({
-            user: serializeAuthUser(user),
+            user: serializeAuthUser(user, nodeName),
         });
     } catch (error: any) {
         console.error('[Auth] Session check error:', error);
@@ -162,9 +177,10 @@ export async function acceptTerms(c: Context, sql: Sql) {
             return c.json({ error: 'User not found' }, 404);
         }
 
+        const nodeName = await resolveNodeName(sql, freshUser.nodeId);
         return c.json({
             success: true,
-            user: serializeAuthUser(freshUser),
+            user: serializeAuthUser(freshUser, nodeName),
         });
     } catch (error: any) {
         console.error('[Auth] Accept terms error:', error);

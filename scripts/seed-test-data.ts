@@ -58,12 +58,25 @@ const sql = postgres(DATABASE_URL, {
     },
 });
 
-async function ensureNode(name: string, hourlyRate: string, timezone: string): Promise<number> {
+async function ensureNode(
+    name: string,
+    hourlyRate: string,
+    timezone: string,
+    legacyNames: string[] = [],
+): Promise<number> {
     const existing = await sql`SELECT id FROM nodes WHERE name = ${name} ORDER BY id LIMIT 1`;
     if (existing.length > 0) {
         const id = Number(existing[0].id);
         await sql`UPDATE nodes SET timezone = ${timezone} WHERE id = ${id}`;
         return id;
+    }
+    for (const legacy of legacyNames) {
+        const old = await sql`SELECT id FROM nodes WHERE name = ${legacy} ORDER BY id LIMIT 1`;
+        if (old.length > 0) {
+            const id = Number(old[0].id);
+            await sql`UPDATE nodes SET name = ${name}, timezone = ${timezone} WHERE id = ${id}`;
+            return id;
+        }
     }
     const [created] = await sql`
         INSERT INTO nodes (name, default_hourly_rate, timezone)
@@ -73,7 +86,12 @@ async function ensureNode(name: string, hourlyRate: string, timezone: string): P
     return Number(created.id);
 }
 
-async function ensureProject(nodeId: number, name: string, isInbox = false): Promise<number> {
+async function ensureProject(
+    nodeId: number,
+    name: string,
+    isInbox = false,
+    legacyNames: string[] = [],
+): Promise<number> {
     const existing = await sql`
         SELECT id FROM projects
         WHERE node_id = ${nodeId} AND LOWER(name) = LOWER(${name})
@@ -82,12 +100,116 @@ async function ensureProject(nodeId: number, name: string, isInbox = false): Pro
     if (existing.length > 0) {
         return Number(existing[0].id);
     }
+    for (const legacy of legacyNames) {
+        const old = await sql`
+            SELECT id FROM projects
+            WHERE node_id = ${nodeId} AND LOWER(name) = LOWER(${legacy})
+            ORDER BY id LIMIT 1
+        `;
+        if (old.length > 0) {
+            const id = Number(old[0].id);
+            await sql`UPDATE projects SET name = ${name}, is_active = true WHERE id = ${id}`;
+            return id;
+        }
+    }
     const [created] = await sql`
         INSERT INTO projects (node_id, name, is_inbox, is_active)
         VALUES (${nodeId}, ${name}, ${isInbox}, true)
         RETURNING id
     `;
     return Number(created.id);
+}
+
+async function ensureSeedWorklog(params: {
+    seedKey: string;
+    nodeId: number;
+    memberId: number;
+    fromPhone: string;
+    projectId: number;
+    projectName: string;
+    rawText: string;
+    summary: string;
+    hours: number;
+    hourlyRate: number;
+    status: 'submitted' | 'approved' | 'pending_review';
+    lifecycleState: 'ACTIVE_TODAY' | 'FLAGGED_REVIEW';
+    locationStatus: 'confirmed' | 'off_site' | 'not_confirmed';
+    isFlagged?: boolean;
+    flagType?: string | null;
+    flagReason?: string | null;
+    potentialChange?: boolean;
+}): Promise<number> {
+    const sidJson = JSON.stringify([params.seedKey]);
+    const existing = await sql<{ id: number }[]>`
+        SELECT id FROM buckets
+        WHERE node_id = ${params.nodeId} AND message_sids = ${sidJson}
+        LIMIT 1
+    `;
+    if (existing.length > 0) {
+        return Number(existing[0].id);
+    }
+
+    const [hasLocCol] = await sql<{ ok: boolean }[]>`
+        SELECT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'buckets' AND column_name = 'location_status'
+        ) AS ok
+    `;
+
+    let bucketId: number;
+    if (hasLocCol?.ok) {
+        const [b] = await sql<{ id: number }[]>`
+            INSERT INTO buckets (
+                member_id, node_id, project_id, source, from_phone,
+                raw_text, summary, hours, status, lifecycle_state,
+                message_sids, is_flagged, flag_type, flag_reason, potential_change,
+                location_status, location_source, location_distance_m, location_captured_at,
+                reviewed_at
+            ) VALUES (
+                ${params.memberId}, ${params.nodeId}, ${params.projectId}, 'whatsapp', ${params.fromPhone},
+                ${params.rawText}, ${params.summary}, ${params.hours}, ${params.status}, ${params.lifecycleState},
+                ${sidJson}, ${Boolean(params.isFlagged)}, ${params.flagType ?? null}, ${params.flagReason ?? null}, ${Boolean(params.potentialChange)},
+                ${params.locationStatus},
+                ${params.locationStatus === 'not_confirmed' ? null : 'direct_tap'},
+                ${params.locationStatus === 'confirmed' ? 42 : params.locationStatus === 'off_site' ? 1480 : null},
+                ${params.locationStatus === 'not_confirmed' ? null : sql`NOW()`},
+                ${params.status === 'approved' ? sql`NOW()` : null}
+            )
+            RETURNING id
+        `;
+        bucketId = Number(b.id);
+    } else {
+        const [b] = await sql<{ id: number }[]>`
+            INSERT INTO buckets (
+                member_id, node_id, project_id, source, from_phone,
+                raw_text, summary, hours, status, lifecycle_state,
+                message_sids, is_flagged, flag_type, flag_reason, potential_change,
+                reviewed_at
+            ) VALUES (
+                ${params.memberId}, ${params.nodeId}, ${params.projectId}, 'whatsapp', ${params.fromPhone},
+                ${params.rawText}, ${params.summary}, ${params.hours}, ${params.status}, ${params.lifecycleState},
+                ${sidJson}, ${Boolean(params.isFlagged)}, ${params.flagType ?? null}, ${params.flagReason ?? null}, ${Boolean(params.potentialChange)},
+                ${params.status === 'approved' ? sql`NOW()` : null}
+            )
+            RETURNING id
+        `;
+        bucketId = Number(b.id);
+    }
+
+    if (!params.isFlagged) {
+        const revenue = Number((params.hours * params.hourlyRate).toFixed(2));
+        await sql`
+            INSERT INTO txns (
+                bucket_id, company_id, user_id, project_id, job,
+                scope_description, time, estimated_revenue, potential_change, status
+            ) VALUES (
+                ${bucketId}, ${params.nodeId}, ${params.memberId}, ${params.projectId}, ${params.projectName},
+                ${params.summary}, ${params.hours}, ${revenue}, ${Boolean(params.potentialChange)}, 'COMPLETED'
+            )
+        `;
+    }
+
+    return bucketId;
 }
 
 async function upsertMember(params: {
@@ -162,11 +284,11 @@ async function seedDatabase() {
     console.log('🌱 Seeding database with harness test data...\n');
 
     try {
-        // 1. Create / ensure Nodes (with local timezone for quiet-hours & tick sweeps)
+        // 1. Create / ensure Nodes (migrating legacy 'Westside Builders' -> 'Apex Builders' to avoid name collision with Node #1's 'Westside' site)
         console.log('→ Ensuring nodes...');
         const nodeId1 = await ensureNode('Downtown Construction', '95.00', 'America/Los_Angeles');
-        const nodeId2 = await ensureNode('Westside Builders', '85.00', 'America/Los_Angeles');
-        console.log(`  ✅ Nodes ready: #${nodeId1} (Downtown Construction), #${nodeId2} (Westside Builders)\n`);
+        const nodeId2 = await ensureNode('Apex Builders', '85.00', 'America/Los_Angeles', ['Westside Builders']);
+        console.log(`  ✅ Nodes ready: #${nodeId1} (Downtown Construction), #${nodeId2} (Apex Builders)\n`);
 
         // 2. Create Super User
         console.log('→ Ensuring Super User...');
@@ -230,40 +352,59 @@ async function seedDatabase() {
                 nodeId: nodeId2,
                 fullName: 'Sarah Williams',
             });
-            console.log(`  ✅ Office #2: ${om2.email} (Node #${nodeId2}: Westside Builders)`);
+            console.log(`  ✅ Office #2: ${om2.email} (Node #${nodeId2}: Apex Builders)`);
         } catch (e: any) {
             if (e.message?.includes('unique')) {
-                console.log('  ⏭️  Office #2 already exists');
+                await sql`UPDATE users SET node_id = ${nodeId2}, full_name = 'Sarah Williams' WHERE email = 'manager2@westside.com'`;
+                console.log('  ⏭️  Office #2 (manager2@westside.com) already exists');
             } else {
                 throw e;
             }
         }
 
-        // 4. Create Projects (including Westside & City Hall for manual test / weekly replay)
+        try {
+            const om2Alias = await createUser(sql, {
+                email: 'sarah@apexbuilders.com',
+                password: 'rurItsu123$',
+                role: 'OM',
+                nodeId: nodeId2,
+                fullName: 'Sarah Williams',
+            });
+            console.log(`  ✅ Office #2 Alias: ${om2Alias.email} (Node #${nodeId2}: Apex Builders)`);
+        } catch (e: any) {
+            if (e.message?.includes('unique')) {
+                console.log('  ⏭️  Office #2 Alias (sarah@apexbuilders.com) already exists');
+            } else {
+                throw e;
+            }
+        }
+
+        // 4. Create Projects (Node #1 keeps Westside & City Hall; Node #2 uses Hillsdale Mall, Residential Complex, RV Home)
         console.log('\n→ Ensuring projects...');
         const westsideId = await ensureProject(nodeId1, 'Westside');
         const cityHallId = await ensureProject(nodeId1, 'City Hall');
         await ensureProject(nodeId1, 'Downtown Office Renovation');
         await ensureProject(nodeId1, 'High-Rise Tower A');
-        await ensureProject(nodeId2, 'Westside Mall Expansion');
-        await ensureProject(nodeId2, 'Residential Complex Phase 2');
+        const hillsdaleId = await ensureProject(nodeId2, 'Hillsdale Mall Expansion', false, ['Westside Mall Expansion']);
+        const residentialId = await ensureProject(nodeId2, 'Residential Complex Phase 2');
+        const rvHomeId = await ensureProject(nodeId2, 'RV Home project');
         await ensureProject(nodeId1, 'Inbox', true);
         await ensureProject(nodeId2, 'Inbox', true);
-        console.log(`  ✅ Projects ready (Westside=#${westsideId}, City Hall=#${cityHallId}, + demo & Inbox projects)\n`);
+        console.log(`  ✅ Projects ready (Node #1: Westside=#${westsideId}, City Hall=#${cityHallId} | Node #2: Hillsdale=#${hillsdaleId}, Residential=#${residentialId}, RV Home=#${rvHomeId})\n`);
 
         // 5. Create / upsert Harness Members (flat SMB model: Field Leads + Crew pool)
         console.log('→ Ensuring Field Leads & flat Crew pool...');
 
+        // Node 1 — Downtown Construction (matches docs/insomnia/harness-local.postman_environment.json)
         const samId = await upsertMember({
             companyId: nodeId1,
-            phoneNumber: '+16504186696',
+            phoneNumber: '+15550000100',
             fullName: 'Sam Foreman',
             memberKind: 'foreman',
             role: 'Field Lead',
             languagePreference: 'en',
         });
 
-        // Optional digest routing preference only — Field Leads still see & coordinate all active company sites.
         await sql`UPDATE projects SET foreman_id = ${samId} WHERE id IN (${westsideId}, ${cityHallId}) AND foreman_id IS NULL`;
 
         const anaId = await upsertMember({
@@ -277,7 +418,7 @@ async function seedDatabase() {
 
         const carlosId = await upsertMember({
             companyId: nodeId1,
-            phoneNumber: '+15102198037',
+            phoneNumber: '+15550000121',
             fullName: 'Carlos Rodriguez',
             memberKind: 'worker',
             role: 'General Labor',
@@ -293,15 +434,31 @@ async function seedDatabase() {
             languagePreference: 'en',
         });
 
-        // Node 2 (tenant isolation / secondary node tests)
-        const mikeForemanId = await upsertMember({
+        // Node 2 — Apex Builders (live WhatsApp test numbers + secondary crew)
+        const apexLeadId = await upsertMember({
             companyId: nodeId2,
-            phoneNumber: '+15551234567',
+            phoneNumber: '+16504186696',
             fullName: 'Mike Foreman',
             memberKind: 'foreman',
             role: 'Field Lead',
             languagePreference: 'en',
         });
+
+        const apexCrewRvId = await upsertMember({
+            companyId: nodeId2,
+            phoneNumber: '+15102198037',
+            fullName: 'rv',
+            memberKind: 'worker',
+            role: 'Electrician',
+            languagePreference: 'en',
+        });
+
+        // Remove superseded dummy foreman phone on Node 2 if unused so roster stays clean
+        await sql`
+            DELETE FROM members
+            WHERE phone_number = '+15551234567' AND company_id = ${nodeId2}
+              AND NOT EXISTS (SELECT 1 FROM buckets WHERE member_id = members.id)
+        `;
 
         const davidId = await upsertMember({
             companyId: nodeId2,
@@ -312,7 +469,131 @@ async function seedDatabase() {
             languagePreference: 'en',
         });
 
+        await sql`UPDATE projects SET foreman_id = ${apexLeadId} WHERE id = ${hillsdaleId} AND foreman_id IS NULL`;
+
+        // Move any historical buckets/txns created by the 2 live phones onto Apex Builders (nodeId2)
+        await sql`
+            UPDATE buckets
+            SET node_id = ${nodeId2},
+                project_id = CASE
+                    WHEN project_id IN (SELECT id FROM projects WHERE node_id = ${nodeId2}) THEN project_id
+                    ELSE ${hillsdaleId}
+                END
+            WHERE member_id IN (${apexLeadId}, ${apexCrewRvId}) AND node_id <> ${nodeId2}
+        `;
+        await sql`
+            UPDATE txns
+            SET company_id = ${nodeId2},
+                project_id = CASE
+                    WHEN project_id IN (SELECT id FROM projects WHERE node_id = ${nodeId2}) THEN project_id
+                    ELSE ${hillsdaleId}
+                END
+            WHERE user_id IN (${apexLeadId}, ${apexCrewRvId}) AND company_id <> ${nodeId2}
+        `;
+
         console.log('  ✅ Field Leads & Crew active with fresh 24h inbound window\n');
+
+        // 6. Seed realistic sample Work Logs (buckets + txns) for BOTH companies so every Office Manager sees data out of the box
+        console.log('→ Ensuring sample work logs for Downtown Construction & Apex Builders...');
+        // Node 1 sample logs
+        await ensureSeedWorklog({
+            seedKey: 'SEED-N1-B1',
+            nodeId: nodeId1,
+            memberId: anaId,
+            fromPhone: '+15550000120',
+            projectId: westsideId,
+            projectName: 'Westside',
+            rawText: '6 hours interior framing and header install on 2nd floor',
+            summary: 'Interior framing and header install on 2nd floor',
+            hours: 6.0,
+            hourlyRate: 95,
+            status: 'approved',
+            lifecycleState: 'ACTIVE_TODAY',
+            locationStatus: 'confirmed',
+        });
+        await ensureSeedWorklog({
+            seedKey: 'SEED-N1-B2',
+            nodeId: nodeId1,
+            memberId: carlosId,
+            fromPhone: '+15550000121',
+            projectId: cityHallId,
+            projectName: 'City Hall',
+            rawText: '4 horas demolición y limpieza en entrada norte',
+            summary: 'Demolition and cleanup at north entrance',
+            hours: 4.0,
+            hourlyRate: 95,
+            status: 'submitted',
+            lifecycleState: 'ACTIVE_TODAY',
+            locationStatus: 'confirmed',
+        });
+        await ensureSeedWorklog({
+            seedKey: 'SEED-N1-B3',
+            nodeId: nodeId1,
+            memberId: mikeLeadId,
+            fromPhone: '+15550000122',
+            projectId: westsideId,
+            projectName: 'Westside',
+            rawText: 'Extra blocking for rerouted HVAC ducting — GC requested on site, 3.5 hours',
+            summary: 'Extra blocking for rerouted HVAC ducting (GC request)',
+            hours: 3.5,
+            hourlyRate: 95,
+            status: 'submitted',
+            lifecycleState: 'ACTIVE_TODAY',
+            locationStatus: 'not_confirmed',
+            potentialChange: true,
+        });
+
+        // Node 2 (Apex Builders — Sarah Williams) sample logs
+        await ensureSeedWorklog({
+            seedKey: 'SEED-N2-B1',
+            nodeId: nodeId2,
+            memberId: apexCrewRvId,
+            fromPhone: '+15102198037',
+            projectId: hillsdaleId,
+            projectName: 'Hillsdale Mall Expansion',
+            rawText: '6.5 hours rough-in electrical conduit and panel terminations',
+            summary: 'Rough-in electrical conduit and panel terminations',
+            hours: 6.5,
+            hourlyRate: 85,
+            status: 'approved',
+            lifecycleState: 'ACTIVE_TODAY',
+            locationStatus: 'confirmed',
+        });
+        await ensureSeedWorklog({
+            seedKey: 'SEED-N2-B2',
+            nodeId: nodeId2,
+            memberId: davidId,
+            fromPhone: '+15559876543',
+            projectId: residentialId,
+            projectName: 'Residential Complex Phase 2',
+            rawText: '4 hours masonry anchor drilling and rebar tie-in on east wall',
+            summary: 'Masonry anchor drilling and rebar tie-in on east wall',
+            hours: 4.0,
+            hourlyRate: 85,
+            status: 'submitted',
+            lifecycleState: 'ACTIVE_TODAY',
+            locationStatus: 'confirmed',
+            potentialChange: true,
+        });
+        await ensureSeedWorklog({
+            seedKey: 'SEED-N2-B3',
+            nodeId: nodeId2,
+            memberId: davidId,
+            fromPhone: '+15559876543',
+            projectId: rvHomeId,
+            projectName: 'RV Home project',
+            rawText: '3.5 hours electrical trenching and panel prep',
+            summary: 'Electrical trenching and panel prep',
+            hours: 3.5,
+            hourlyRate: 85,
+            status: 'pending_review',
+            lifecycleState: 'FLAGGED_REVIEW',
+            locationStatus: 'off_site',
+            isFlagged: true,
+            flagType: 'media_mismatch',
+            flagReason: 'Photo shows wooded hillside with no electrical panel or trenching visible.',
+        });
+        console.log('  ✅ Sample work logs & timesheet txns ready for both companies\n');
 
         console.log('🎉 Seed complete!\n');
         console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
@@ -325,15 +606,18 @@ async function seedDatabase() {
         console.log('   Owner:          manager1@downtown.com / jujItsu123$');
         console.log('   Delegated OM:   office@downtown.com   / jujItsu123$');
         console.log(`   Projects:       Westside (#${westsideId}), City Hall (#${cityHallId}), Downtown Office Renovation, High-Rise Tower A`);
-        console.log(`\n👔 Office User (Node #${nodeId2} — Westside Builders, America/Los_Angeles):`);
-        console.log('   Owner/OM:       manager2@westside.com / rurItsu123$');
-        console.log(`\n💬 Harness Phones (Node #${nodeId1} — flat pool, matches docs/insomnia/harness-local.postman_environment.json):`);
-        console.log(`   +16504186696 - Sam Foreman       (field lead, id=${samId}, en; optional digest lead on Westside & City Hall)`);
+        console.log(`\n👔 Office Users (Node #${nodeId2} — Apex Builders, America/Los_Angeles):`);
+        console.log('   Sarah Williams: manager2@westside.com   / rurItsu123$');
+        console.log('   Sarah Alias:    sarah@apexbuilders.com  / rurItsu123$');
+        console.log(`   Projects:       Hillsdale Mall Expansion (#${hillsdaleId}), Residential Complex Phase 2 (#${residentialId}), RV Home project (#${rvHomeId})`);
+        console.log(`\n💬 Downtown Construction Phones (Node #${nodeId1} — Postman/Insomnia harness):`);
+        console.log(`   +15550000100 - Sam Foreman       (field lead, id=${samId}, en)`);
         console.log(`   +15550000120 - Ana Worker        (crew,       id=${anaId}, en)`);
-        console.log(`   +15102198037 - Carlos Rodriguez  (crew,       id=${carlosId}, es)`);
+        console.log(`   +15550000121 - Carlos Rodriguez  (crew,       id=${carlosId}, es)`);
         console.log(`   +15550000122 - Mike Lead         (crew,       id=${mikeLeadId}, en)`);
-        console.log(`\n💬 Secondary Node Phones (Node #${nodeId2} — flat pool):`);
-        console.log(`   +15551234567 - Mike Foreman      (field lead, id=${mikeForemanId}, en)`);
+        console.log(`\n💬 Apex Builders Phones (Node #${nodeId2} — Live WhatsApp + Demo):`);
+        console.log(`   +16504186696 - Mike Foreman      (field lead, id=${apexLeadId}, en)`);
+        console.log(`   +15102198037 - rv                (crew,       id=${apexCrewRvId}, en)`);
         console.log(`   +15559876543 - David Builder     (crew,       id=${davidId}, en)`);
         console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
     } catch (error) {
