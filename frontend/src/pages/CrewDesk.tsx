@@ -1,6 +1,24 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { ArrowUpRight, Camera, ChevronRight, ClipboardCheck, LayoutDashboard, MessageCircle, Mic, RefreshCw, UserPlus } from 'lucide-react';
+import {
+    AlertTriangle,
+    ArrowUpRight,
+    Camera,
+    Check,
+    CheckCircle2,
+    ChevronRight,
+    ClipboardCheck,
+    CircleDot,
+    LayoutDashboard,
+    MessageCircle,
+    Mic,
+    Plus,
+    RefreshCw,
+    RotateCcw,
+    Target,
+    UserPlus,
+    X,
+} from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { PageHeader } from '../components/PageHeader';
 import { useAuth } from '../hooks/useAuth';
@@ -10,6 +28,35 @@ interface Workspace {
     id: number;
     name: string;
     timezone: string | null;
+}
+
+interface SiteGoalSummary {
+    id: number;
+    node_id: number;
+    project_id: number;
+    project_name: string;
+    title: string;
+    status: 'open' | 'in_progress' | 'completed' | 'blocked' | 'cancelled';
+    horizon: 'today' | 'week' | 'custom';
+    blocker_note: string | null;
+    total_hours: number;
+    ticket_count: number;
+    photo_count: number;
+    latest_summary: string | null;
+    latest_worker_name: string | null;
+    completed_by_worker_name: string | null;
+}
+
+interface UnlinkedWorkSummary {
+    project_id: number;
+    project_name: string;
+    total_hours: number;
+    ticket_count: number;
+}
+
+interface ProjectOption {
+    id: number;
+    name: string;
 }
 
 interface WorkLog {
@@ -24,11 +71,17 @@ interface WorkLog {
     extraWork: boolean | null;
     hasPhotos: boolean;
     hasVoice: boolean;
+    goalId?: number | null;
+    goalSignal?: string | null;
+    goalTitle?: string | null;
 }
 
 interface CrewOverview {
     workspace: Workspace | null;
     workspaces: Workspace[];
+    projects?: ProjectOption[];
+    siteGoals?: SiteGoalSummary[];
+    unlinkedSiteWork?: UnlinkedWorkSummary[];
     whatsappUrl: string | null;
     activityWindowDays: number;
     activity: {
@@ -124,11 +177,221 @@ function WorkLogRow({ log, formatter, from }: { log: WorkLog; formatter: Intl.Da
                         {log.status === 'draft_hours_pending' && <span className="font-semibold text-amber-800">Hours needed</span>}
                         {needsReview && <span className="font-semibold text-amber-800">Needs review</span>}
                         {log.extraWork && <span className="font-semibold text-slate-700">Possible extra work</span>}
+                        {log.goalTitle && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-primary-50 px-2 py-0.5 text-[11px] font-semibold text-primary-800 border border-primary-200">
+                                <Target className="h-3 w-3" aria-hidden="true" /> {log.goalTitle}
+                            </span>
+                        )}
                     </div>
                 </div>
                 <ChevronRight className="h-5 w-5 shrink-0 text-slate-400 group-hover:text-slate-700" aria-hidden="true" />
             </Link>
         </li>
+    );
+}
+
+function SiteAsksPanel({
+    projects,
+    goals,
+    unlinkedWork,
+    workspaceQuery,
+    onChanged,
+}: {
+    projects: ProjectOption[];
+    goals: SiteGoalSummary[];
+    unlinkedWork: UnlinkedWorkSummary[];
+    workspaceQuery: string;
+    onChanged: () => void;
+}) {
+    const [projectId, setProjectId] = useState<string>(() => (projects[0] ? String(projects[0].id) : ''));
+    const [askTitle, setAskTitle] = useState('');
+    const [saving, setSaving] = useState(false);
+    const [updatingId, setUpdatingId] = useState<number | null>(null);
+    const [errorMsg, setErrorMsg] = useState('');
+
+    useEffect(() => {
+        if (!projectId && projects.length > 0) {
+            setProjectId(String(projects[0].id));
+        }
+    }, [projects, projectId]);
+
+    async function handleAddAsk(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        const pid = Number(projectId || projects[0]?.id);
+        if (!pid || !askTitle.trim()) return;
+        setSaving(true);
+        setErrorMsg('');
+        try {
+            await api('/api/site-goals', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ projectId: pid, title: askTitle.trim(), horizon: 'today' }),
+            });
+            setAskTitle('');
+            onChanged();
+        } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : 'Could not save site ask.');
+        } finally {
+            setSaving(false);
+        }
+    }
+
+    async function handleStatusChange(goalId: number, status: 'completed' | 'open' | 'cancelled') {
+        setUpdatingId(goalId);
+        try {
+            await api(`/api/site-goals/${goalId}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status }),
+            });
+            onChanged();
+        } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : 'Could not update ask.');
+        } finally {
+            setUpdatingId(null);
+        }
+    }
+
+    const totalUnlinkedHours = unlinkedWork.reduce((sum, u) => sum + u.total_hours, 0);
+    const totalUnlinkedCount = unlinkedWork.reduce((sum, u) => sum + u.ticket_count, 0);
+
+    return (
+        <section className="card overflow-hidden" aria-labelledby="site-asks-heading">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-3 sm:px-5 border-b border-primary-100">
+                <div className="flex items-center gap-2">
+                    <Target className="h-5 w-5 text-primary-600" aria-hidden="true" />
+                    <div>
+                        <h2 id="site-asks-heading" className="text-lg font-bold text-primary-950">Active site asks</h2>
+                        <p className="text-xs text-slate-500">Boss &amp; Office asks — crew updates tie in automatically.</p>
+                    </div>
+                </div>
+                {totalUnlinkedCount > 0 && (
+                    <Link
+                        to={`/tickets?${[workspaceQuery, 'goalId=unlinked'].filter(Boolean).join('&')}`}
+                        className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200 border border-slate-200"
+                    >
+                        +{totalUnlinkedHours.toFixed(1).replace(/\.0$/, '')}h general / unplanned ({totalUnlinkedCount})
+                    </Link>
+                )}
+            </div>
+
+            {projects.length > 0 && (
+                <form onSubmit={handleAddAsk} className="flex flex-col sm:flex-row gap-2 p-4 sm:px-5 bg-primary-50/50 border-b border-primary-100">
+                    <select
+                        aria-label="Site for new ask"
+                        value={projectId}
+                        onChange={(e) => setProjectId(e.target.value)}
+                        className="input-field sm:w-44 text-sm"
+                    >
+                        {projects.map((p) => (
+                            <option key={p.id} value={p.id}>{p.name}</option>
+                        ))}
+                    </select>
+                    <input
+                        type="text"
+                        value={askTitle}
+                        onChange={(e) => setAskTitle(e.target.value)}
+                        placeholder="What needs to get done? (e.g. Dig north trench and fix back gate)"
+                        className="input-field flex-1 text-sm"
+                        disabled={saving}
+                    />
+                    <button type="submit" disabled={saving || !askTitle.trim()} className="btn-primary btn-sm shrink-0">
+                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                        {saving ? 'Adding...' : 'Add ask'}
+                    </button>
+                </form>
+            )}
+
+            {errorMsg && (
+                <p role="alert" className="px-4 py-2 text-xs font-semibold text-rose-700 bg-rose-50 border-b border-rose-100 sm:px-5">
+                    {errorMsg}
+                </p>
+            )}
+
+            {goals.length > 0 ? (
+                <ul className="divide-y divide-primary-100">
+                    {goals.map((g) => {
+                        const ticketsUrl = `/tickets?${[workspaceQuery, `goalId=${g.id}`].filter(Boolean).join('&')}`;
+                        return (
+                            <li key={g.id} className="px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-start justify-between gap-3 hover:bg-slate-50/60">
+                                <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        {g.status === 'completed' ? (
+                                            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                                        ) : g.status === 'blocked' ? (
+                                            <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" aria-hidden="true" />
+                                        ) : (
+                                            <CircleDot className={`h-4 w-4 shrink-0 ${g.status === 'in_progress' ? 'text-primary-600' : 'text-slate-400'}`} aria-hidden="true" />
+                                        )}
+                                        <span className={`text-sm font-semibold ${g.status === 'completed' ? 'text-slate-500 line-through' : 'text-slate-900'}`}>
+                                            {g.title}
+                                        </span>
+                                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 border border-slate-200">
+                                            {g.project_name}
+                                        </span>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 pl-6">
+                                        <Link to={ticketsUrl} className="font-semibold text-primary-700 hover:underline">
+                                            {g.total_hours.toFixed(1).replace(/\.0$/, '')}h · {g.ticket_count} {g.ticket_count === 1 ? 'log' : 'logs'}
+                                        </Link>
+                                        {g.photo_count > 0 && (
+                                            <span className="inline-flex items-center gap-1">
+                                                <Camera className="h-3 w-3" aria-hidden="true" /> {g.photo_count}
+                                            </span>
+                                        )}
+                                        {g.status === 'blocked' && g.blocker_note && (
+                                            <span className="text-rose-700 font-medium">Blocked: &ldquo;{g.blocker_note}&rdquo;</span>
+                                        )}
+                                        {g.status !== 'blocked' && g.latest_summary && (
+                                            <span className="truncate max-w-md text-slate-500">
+                                                {g.latest_worker_name ? `${g.latest_worker_name}: ` : ''}{g.latest_summary}
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0 pl-6 sm:pl-0">
+                                    {g.status !== 'completed' ? (
+                                        <button
+                                            type="button"
+                                            disabled={updatingId === g.id}
+                                            onClick={() => handleStatusChange(g.id, 'completed')}
+                                            className="btn-secondary btn-xs text-emerald-700 border-emerald-200 hover:bg-emerald-50"
+                                            title="Mark ask done"
+                                        >
+                                            <Check className="h-3.5 w-3.5" aria-hidden="true" /> Done
+                                        </button>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            disabled={updatingId === g.id}
+                                            onClick={() => handleStatusChange(g.id, 'open')}
+                                            className="btn-secondary btn-xs"
+                                            title="Reopen ask"
+                                        >
+                                            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Reopen
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        disabled={updatingId === g.id}
+                                        onClick={() => handleStatusChange(g.id, 'cancelled')}
+                                        className="btn-ghost px-2 py-1 text-slate-400 hover:text-rose-700"
+                                        title="Dismiss ask"
+                                        aria-label={`Dismiss ${g.title}`}
+                                    >
+                                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                </div>
+                            </li>
+                        );
+                    })}
+                </ul>
+            ) : (
+                <p className="p-4 sm:px-5 text-sm text-slate-500">
+                    No active site asks yet. Add one above or text e.g. &ldquo;At Westside, fix back gate&rdquo; in WhatsApp or AI Dispatcher.
+                </p>
+            )}
+        </section>
     );
 }
 
@@ -251,6 +514,13 @@ export function CrewDesk() {
                             </section>
                         </div>
                         <div className="min-w-0 space-y-5">
+                            <SiteAsksPanel
+                                projects={current?.projects ?? []}
+                                goals={current?.siteGoals ?? []}
+                                unlinkedWork={current?.unlinkedSiteWork ?? []}
+                                workspaceQuery={workspaceQuery}
+                                onChanged={reload}
+                            />
                             <section className="card overflow-hidden" aria-labelledby="crew-attention">
                                 <h2 id="crew-attention" className="px-4 pt-4 text-lg font-bold text-primary-950 sm:px-5 sm:pt-5">Needs attention</h2>
                                 <div className="mt-2 divide-y divide-primary-100">

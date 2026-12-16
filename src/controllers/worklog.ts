@@ -1,6 +1,7 @@
 import { Context } from 'hono';
 import { Sql } from 'postgres';
 import { User } from '../services/auth.js';
+import { isSiteGoalsSchemaAvailable, setBucketGoalManualOverride } from '../services/siteGoals.js';
 import { getRequestBody } from '../utils/request.js';
 
 /**
@@ -21,6 +22,8 @@ export async function getWorklog(c: Context, sql: Sql) {
         const isFlagged = c.req.query('isFlagged');
         const flagType = c.req.query('flagType');
         const locationStatus = c.req.query('locationStatus');
+        const goalId = c.req.query('goalId');
+        const hasSiteGoals = await isSiteGoalsSchemaAvailable(sql);
         const search = c.req.query('search') || '';
         const page = parseInt(c.req.query('page') || '1');
         const limit = parseInt(c.req.query('limit') || '20');
@@ -66,6 +69,16 @@ export async function getWorklog(c: Context, sql: Sql) {
         }
         if (locationStatus && ['confirmed', 'not_confirmed', 'off_site'].includes(locationStatus)) {
             conditions.push(`COALESCE(b.location_status, 'not_confirmed') = '${locationStatus}'`);
+        }
+        if (hasSiteGoals && goalId) {
+            if (goalId === 'unlinked') {
+                conditions.push(`b.goal_id IS NULL`);
+            } else if (goalId === 'linked') {
+                conditions.push(`b.goal_id IS NOT NULL`);
+            } else if (/^\d+$/.test(goalId)) {
+                const gid = parseInt(goalId, 10);
+                conditions.push(`(b.goal_id = ${gid} OR EXISTS (SELECT 1 FROM site_goal_events sge WHERE sge.goal_id = ${gid} AND sge.bucket_id = b.id AND sge.reverted_at IS NULL))`);
+            }
         }
 
         // Search across ID, member name, project name, raw text, AI summary, and transcripts
@@ -148,6 +161,7 @@ export async function getWorklog(c: Context, sql: Sql) {
                 b.node_id,
                 b.project_id,
                 b.member_id,
+                ${hasSiteGoals ? 'b.goal_id, b.goal_signal, b.goal_match_source, sg.title as goal_title,' : 'NULL::int as goal_id, NULL::text as goal_signal, NULL::text as goal_match_source, NULL::text as goal_title,'}
                 p.name as project_name,
                 m.full_name as member_name,
                 m.phone_number as member_phone,
@@ -159,6 +173,7 @@ export async function getWorklog(c: Context, sql: Sql) {
             FROM buckets b
             LEFT JOIN projects p ON b.project_id = p.id
             LEFT JOIN members m ON b.member_id = m.id
+            ${hasSiteGoals ? 'LEFT JOIN site_goals sg ON b.goal_id = sg.id' : ''}
             LEFT JOIN users ou ON b.location_override_by = ou.id
             LEFT JOIN nodes n ON b.node_id = n.id
             LEFT JOIN rate_cards rc ON rc.company_id = b.node_id 
@@ -189,6 +204,7 @@ export async function getWorklogById(c: Context, sql: Sql) {
     try {
         const user: User = c.get('user');
         const bucketId = parseInt(c.req.param('id'));
+        const hasSiteGoals = await isSiteGoalsSchemaAvailable(sql);
 
         let conditions = [`b.id = ${bucketId}`];
         if (user.role === 'OM') {
@@ -198,6 +214,7 @@ export async function getWorklogById(c: Context, sql: Sql) {
         const [bucket] = await sql.unsafe(`
             SELECT 
                 b.*,
+                ${hasSiteGoals ? 'sg.title as goal_title,' : 'NULL::text as goal_title,'}
                 p.name as project_name,
                 m.full_name as member_name,
                 m.phone_number as member_phone,
@@ -212,6 +229,7 @@ export async function getWorklogById(c: Context, sql: Sql) {
             FROM buckets b
             LEFT JOIN projects p ON b.project_id = p.id
             LEFT JOIN members m ON b.member_id = m.id
+            ${hasSiteGoals ? 'LEFT JOIN site_goals sg ON b.goal_id = sg.id' : ''}
             LEFT JOIN users ou ON b.location_override_by = ou.id
             LEFT JOIN nodes n ON b.node_id = n.id
             LEFT JOIN rate_cards rc ON rc.company_id = b.node_id 
@@ -301,7 +319,7 @@ export async function updateBucket(c: Context, sql: Sql) {
         const user: User = c.get('user');
         const bucketId = parseInt(c.req.param('id'));
         const body = await getRequestBody(c);
-        const { rawText, summary, projectId, potential_change, hours, status, is_flagged, flag_type, flag_reason } = body;
+        const { rawText, summary, projectId, potential_change, hours, status, is_flagged, flag_type, flag_reason, goalId, goalSignal } = body;
 
         // Get bucket
         const buckets = await sql`SELECT * FROM buckets WHERE id = ${bucketId}`;
@@ -379,15 +397,17 @@ export async function updateBucket(c: Context, sql: Sql) {
             values.push(flag_reason);
         }
 
-        if (updates.length === 0) {
-            return c.json({ error: 'At least one field (rawText, summary, projectId, potential_change, hours, status) is required' }, 400);
+        if (updates.length === 0 && goalId === undefined) {
+            return c.json({ error: 'At least one field (rawText, summary, projectId, potential_change, hours, status, goalId) is required' }, 400);
         }
 
-        updates.push('updated_at = NOW()');
-        values.push(bucketId);
+        if (updates.length > 0) {
+            updates.push('updated_at = NOW()');
+            values.push(bucketId);
 
-        const query = `UPDATE buckets SET ${updates.join(', ')} WHERE id = $${paramIndex}`;
-        await sql.unsafe(query, values);
+            const query = `UPDATE buckets SET ${updates.join(', ')} WHERE id = $${paramIndex}`;
+            await sql.unsafe(query, values);
+        }
 
         // Keep linked txns row in sync with manual overrides
         const effectiveStatus = status ?? bucket.status;
@@ -425,6 +445,19 @@ export async function updateBucket(c: Context, sql: Sql) {
         }
 
         console.log(`[Tickets] Bucket #${bucketId} updated by user ${user.id}`);
+
+        if (goalId !== undefined) {
+            const parsedGoalId = goalId === null || goalId === '' ? null : Number(goalId);
+            if (parsedGoalId === null || (Number.isSafeInteger(parsedGoalId) && parsedGoalId > 0)) {
+                await setBucketGoalManualOverride(sql, {
+                    nodeId: bucket.node_id,
+                    bucketId,
+                    goalId: parsedGoalId,
+                    signal: goalSignal === 'completed' || goalSignal === 'blocked' ? goalSignal : 'progress',
+                    actorUserId: user.id,
+                });
+            }
+        }
 
         // Notification logic for hours change
         if (hours !== undefined && parseFloat(hours) !== parseFloat(bucket.hours || '0')) {

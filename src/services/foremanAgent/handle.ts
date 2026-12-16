@@ -234,6 +234,18 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
                 input.messageSid,
                 { storage: input.harnessStorage },
             ),
+            updateGoalStatus: async (status, goalQuery) => goalTurn(
+                input.sql,
+                input.foreman,
+                status === 'open'
+                    ? { kind: 'reopen', query: goalQuery }
+                    : status === 'cancelled'
+                        ? { kind: 'cancel_query', query: goalQuery }
+                        : { kind: 'done_query', query: goalQuery },
+                now,
+                input.messageSid,
+                { storage: input.harnessStorage },
+            ),
         };
         // Ambient Concierge 2-way mediation: if the foreman has an active blocked goal and
         // sends an authorization/instruction, relay it directly to the blocked worker.
@@ -377,6 +389,19 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
                         collectProjectStatus(input, { kind: 'collect_project_status', projectName, question }, crew, timeZone, now, lang),
                     createGoal: (weekly, objective) =>
                         goalTurn(input.sql, input.foreman, { kind: 'plan', weekly, objective }, now, input.messageSid, { storage: input.harnessStorage }),
+                    updateGoalStatus: (status, goalQuery) =>
+                        goalTurn(
+                            input.sql,
+                            input.foreman,
+                            status === 'open'
+                                ? { kind: 'reopen', query: goalQuery }
+                                : status === 'cancelled'
+                                    ? { kind: 'cancel_query', query: goalQuery }
+                                    : { kind: 'done_query', query: goalQuery },
+                            now,
+                            input.messageSid,
+                            { storage: input.harnessStorage },
+                        ),
                 },
                 options: input.qaOptions,
             });

@@ -3,6 +3,7 @@ import type { Sql } from 'postgres';
 import { CrewCoordinator, PostgresCrewDomainStore } from '../harness/crew.js';
 import { PostgresHarnessStorage } from '../harness/postgres.js';
 import { zonedDayBounds } from '../services/foremanAgent/time.js';
+import { linkBucketToSiteGoals } from '../services/goalLinker.js';
 import {
     DEFAULT_GEOFENCE_RADIUS_M,
     evaluateConfirmLocation,
@@ -480,6 +481,17 @@ export async function submitLocationCheck(c: Context, sql: Sql) {
                     locationStatus,
                     distanceMeters,
                     projectId: chosenProject.id,
+                });
+                await linkBucketToSiteGoals(
+                    tx as unknown as Sql,
+                    {
+                        nodeId: tok.node_id,
+                        bucketId: bucket.id,
+                        actorMemberId: member.id,
+                    },
+                    { now },
+                ).catch((err) => {
+                    console.warn('[GoalLinker] Location-picker goal link failed:', err instanceof Error ? err.message : err);
                 });
                 await tx`UPDATE location_check_tokens SET consumed_at = ${now} WHERE token = ${token}`;
 

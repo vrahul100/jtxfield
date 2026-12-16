@@ -593,6 +593,105 @@ async function seedDatabase() {
             flagType: 'media_mismatch',
             flagReason: 'Photo shows wooded hillside with no electrical panel or trenching visible.',
         });
+
+        // 8. Seed realistic Fluid Site Goals ("Boss Asks") + link sample logs
+        console.log('\n→ Ensuring sample Site Asks (site_goals)...');
+        const [hasSiteGoalsTable] = await sql<{ ok: boolean }[]>`
+            SELECT to_regclass('public.site_goals') IS NOT NULL AS ok
+        `;
+        if (hasSiteGoalsTable?.ok) {
+            const ensureSeedSiteGoal = async (opts: {
+                nodeId: number;
+                projectId: number;
+                title: string;
+                status: 'open' | 'in_progress' | 'completed' | 'blocked';
+                seedTag: string;
+                linkSeedTicketKey?: string;
+                signal?: 'progress' | 'completed' | 'blocked';
+                blockerNote?: string;
+            }) => {
+                const [existing] = await sql<{ id: number }[]>`
+                    SELECT id FROM site_goals
+                    WHERE node_id = ${opts.nodeId}
+                      AND project_id = ${opts.projectId}
+                      AND source_message_id = ${opts.seedTag}
+                    LIMIT 1
+                `;
+                let goalId = existing?.id;
+                if (!goalId) {
+                    const [inserted] = await sql<{ id: number }[]>`
+                        INSERT INTO site_goals (
+                            node_id, project_id, title, status, horizon,
+                            blocker_note, completed_at, source, source_message_id
+                        ) VALUES (
+                            ${opts.nodeId},
+                            ${opts.projectId},
+                            ${opts.title},
+                            ${opts.status},
+                            'today',
+                            ${opts.blockerNote ?? null},
+                            ${opts.status === 'completed' ? new Date().toISOString() : null},
+                            'seed',
+                            ${opts.seedTag}
+                        )
+                        RETURNING id
+                    `;
+                    goalId = inserted.id;
+                }
+                if (opts.linkSeedTicketKey) {
+                    await sql`
+                        UPDATE buckets
+                        SET goal_id = ${goalId},
+                            goal_signal = ${opts.signal ?? 'progress'},
+                            goal_match_confidence = 0.92,
+                            goal_match_source = 'ai'
+                        WHERE node_id = ${opts.nodeId}
+                          AND message_sids = ${JSON.stringify([opts.linkSeedTicketKey])}
+                          AND goal_id IS NULL
+                    `;
+                    if (opts.status === 'completed') {
+                        await sql`
+                            UPDATE site_goals sg
+                            SET completed_by_bucket_id = (
+                                SELECT id FROM buckets
+                                WHERE node_id = ${opts.nodeId}
+                                  AND message_sids = ${JSON.stringify([opts.linkSeedTicketKey])}
+                                LIMIT 1
+                            )
+                            WHERE sg.id = ${goalId}
+                              AND sg.completed_by_bucket_id IS NULL
+                        `;
+                    }
+                }
+            };
+
+            await ensureSeedSiteGoal({
+                nodeId: nodeId2,
+                projectId: hillsdaleId,
+                title: 'Finish rough-in electrical conduit & panel terminations',
+                status: 'completed',
+                seedTag: 'SEED-N2-G1',
+                linkSeedTicketKey: 'SEED-N2-B1',
+                signal: 'completed',
+            });
+            await ensureSeedSiteGoal({
+                nodeId: nodeId2,
+                projectId: residentialId,
+                title: 'Drill masonry anchors & tie rebar on east wall',
+                status: 'in_progress',
+                seedTag: 'SEED-N2-G2',
+                linkSeedTicketKey: 'SEED-N2-B2',
+                signal: 'progress',
+            });
+            await ensureSeedSiteGoal({
+                nodeId: nodeId2,
+                projectId: hillsdaleId,
+                title: 'Clear north loading dock & haul scrap',
+                status: 'open',
+                seedTag: 'SEED-N2-G3',
+            });
+            console.log('  ✅ Sample Site Asks ready for Apex Builders');
+        }
         console.log('  ✅ Sample work logs & timesheet txns ready for both companies\n');
 
         console.log('🎉 Seed complete!\n');

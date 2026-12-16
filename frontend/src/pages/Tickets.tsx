@@ -22,6 +22,13 @@ interface Project {
     name: string;
 }
 
+interface SiteGoalOption {
+    id: number;
+    project_id: number;
+    title: string;
+    status: string;
+}
+
 interface WorklogResponse {
     buckets?: Bucket[];
     totalPages?: number;
@@ -56,6 +63,7 @@ export function Tickets() {
     const statusFilter = searchParams.get('status') || 'all';
     const nodeId = searchParams.get('nodeId');
     const projectFilter = searchParams.get('project') || 'all';
+    const goalFilter = searchParams.get('goalId') || 'all';
     const changeFilter = searchParams.get('change') || 'all';
     const locationFilter = searchParams.get('location') || searchParams.get('locationStatus') || 'all';
     const sortCombined = searchParams.get('sort') || 'created_at:desc';
@@ -66,6 +74,7 @@ export function Tickets() {
     const [searchInput, setSearchInput] = useState(urlSearch);
     const [buckets, setBuckets] = useState<Bucket[]>([]);
     const [projects, setProjects] = useState<Project[]>([]);
+    const [siteGoals, setSiteGoals] = useState<SiteGoalOption[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState('');
 
@@ -149,6 +158,7 @@ export function Tickets() {
             if (nodeId) params.set('nodeId', nodeId);
             if (statusFilter !== 'all') params.append('status', statusFilter);
             if (projectFilter !== 'all') params.append('projectId', projectFilter);
+            if (goalFilter !== 'all') params.append('goalId', goalFilter);
             if (changeFilter !== 'all') params.append('potentialChange', changeFilter);
             if (locationFilter !== 'all') params.append('locationStatus', locationFilter);
             params.append('sortBy', sortBy || 'created_at');
@@ -184,7 +194,14 @@ export function Tickets() {
                 setRefreshing(false);
             }
         }
-    }, [nodeId, statusFilter, projectFilter, sortCombined, urlSearch, changeFilter, locationFilter, page]);
+    }, [nodeId, statusFilter, projectFilter, goalFilter, sortCombined, urlSearch, changeFilter, locationFilter, page]);
+
+    useEffect(() => {
+        const q = nodeId ? `?nodeId=${encodeURIComponent(nodeId)}` : '';
+        api<{ goals?: SiteGoalOption[] }>(`/api/site-goals${q}`)
+            .then((res) => setSiteGoals(res.goals ?? []))
+            .catch(() => setSiteGoals([]));
+    }, [nodeId]);
 
     useEffect(() => {
         fetchBuckets();
@@ -204,6 +221,9 @@ export function Tickets() {
             hours: values.hours === '' || values.hours === null || values.hours === undefined
                 ? null
                 : Number(values.hours),
+            goalId: values.goalId === '' || values.goalId === null || values.goalId === undefined
+                ? null
+                : Number(values.goalId),
         };
         if (values.status && values.status !== editingBucket.status) {
             payload.status = values.status;
@@ -331,6 +351,10 @@ export function Tickets() {
     const getEditFields = (): EditField[] => {
         if (!editingBucket) return [];
 
+        const matchingGoals = siteGoals.filter(
+            (g) => !editingBucket.project_id || g.project_id === editingBucket.project_id,
+        );
+
         return [
             {
                 name: 'projectId',
@@ -338,6 +362,16 @@ export function Tickets() {
                 type: 'select',
                 value: editingBucket.project_id,
                 options: projects.map(p => ({ value: p.id, label: p.name })),
+            },
+            {
+                name: 'goalId',
+                label: 'Site Ask (Goal)',
+                type: 'select',
+                value: editingBucket.goal_id ?? '',
+                options: [
+                    { value: '', label: 'None (General / Unplanned Work)' },
+                    ...matchingGoals.map((g) => ({ value: g.id, label: g.title })),
+                ],
             },
             {
                 name: 'summary',
@@ -526,7 +560,7 @@ export function Tickets() {
                             />
                         </div>
 
-                        <div className="grid shrink-0 grid-cols-2 gap-1.5 sm:grid-cols-5">
+                        <div className="grid shrink-0 grid-cols-2 gap-1.5 sm:grid-cols-6">
                             {/* Status Filter */}
                             <select
                                 aria-label="Work log status"
@@ -594,6 +628,23 @@ export function Tickets() {
                                 <option value="confirmed">Site Confirmed</option>
                                 <option value="off_site">Off-Site</option>
                                 <option value="not_confirmed">Not Confirmed</option>
+                            </select>
+
+                            {/* Site Ask / Goal Filter */}
+                            <select
+                                aria-label="Site ask"
+                                value={goalFilter}
+                                onChange={(e) => updateListParam('goalId', e.target.value, 'all')}
+                                className="input-field min-w-0 max-w-44 truncate px-2 text-xs"
+                            >
+                                <option value="all">All Site Asks</option>
+                                <option value="linked">Linked to Ask</option>
+                                <option value="unlinked">Other / Unplanned</option>
+                                {siteGoals.map((g) => (
+                                    <option key={g.id} value={String(g.id)}>
+                                        🎯 {g.title}
+                                    </option>
+                                ))}
                             </select>
                         </div>
                     </div>
@@ -700,6 +751,11 @@ export function Tickets() {
                                                     <span className="line-clamp-2" title={bucket.summary || bucket.raw_text || ''}>
                                                         {bucket.summary || bucket.raw_text || '-'}
                                                     </span>
+                                                    {bucket.goal_title && (
+                                                        <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-primary-50 text-primary-800 border border-primary-200 max-w-full truncate">
+                                                            {bucket.goal_signal === 'completed' ? '✅' : bucket.goal_signal === 'blocked' ? '⚠️' : '🎯'} {bucket.goal_title}
+                                                        </span>
+                                                    )}
                                                 </td>
                                                 <td className="p-3 font-extrabold text-slate-950 text-sm text-center whitespace-nowrap">
                                                     {bucket.hours !== null ? `${bucket.hours} h` : '-'}

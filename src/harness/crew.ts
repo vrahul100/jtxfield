@@ -1,7 +1,9 @@
 import type { Sql, TransactionSql } from 'postgres';
 import type { z } from 'zod';
 import { zonedDayBounds, addDaysToDateLabel } from '../services/foremanAgent/time.js';
+import { decorateReplyWithGoalMatch, linkBucketToSiteGoals } from '../services/goalLinker.js';
 import { formatLocationPromptLine, mintLocationCheckToken } from '../services/locationCheck.js';
+import { revertGoalEventsForBucket } from '../services/siteGoals.js';
 import {
     BURST_WINDOW_MS,
     EXPECTATION_WINDOW_MS,
@@ -4047,6 +4049,13 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
                 });
             }
         }
+        capturedResult = await reconcileBucketGoalLinkOnTurn(tx as unknown as Sql, {
+            nodeId,
+            actor,
+            result: capturedResult,
+            text: effectiveReceipt.text,
+            now: new Date(effectiveReceipt.receivedAt),
+        });
         capturedResult = await maybeAttachLocationPrompt(tx as unknown as Sql, {
             nodeId,
             actor,
@@ -4143,6 +4152,55 @@ async function applyLocationCarryForwardOnBucket(
     }
 
     return 'none';
+}
+
+async function reconcileBucketGoalLinkOnTurn(
+    sql: Sql,
+    params: {
+        nodeId: number;
+        actor: CrewMemberProfile;
+        result: CrewTurnResult;
+        text: string;
+        now: Date;
+    },
+): Promise<CrewTurnResult> {
+    const { nodeId, actor, result, text, now } = params;
+    if (!result.handled || result.duplicate || !result.ticketId) {
+        return result;
+    }
+
+    try {
+        if (isUndoMessage(text)) {
+            await revertGoalEventsForBucket(sql, nodeId, result.ticketId);
+            return result;
+        }
+
+        if (result.lifecycleState === 'PENDING_PROJECT') {
+            return result;
+        }
+
+        const linked = await linkBucketToSiteGoals(
+            sql,
+            {
+                nodeId,
+                bucketId: result.ticketId,
+                actorMemberId: actor.id,
+            },
+            { now },
+        );
+
+        if (!linked.matched || !linked.primaryMatch || !result.reply) {
+            return result;
+        }
+
+        return {
+            ...result,
+            reply: decorateReplyWithGoalMatch(result.reply, linked.primaryMatch, langOf(actor.language)),
+        };
+    } catch (err) {
+        console.warn('[GoalLinker] Turn reconciliation skipped:', err instanceof Error ? err.message : err);
+        return result;
+    }
 }
 
 async function maybeAttachLocationPrompt(

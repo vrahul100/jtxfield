@@ -1,5 +1,7 @@
 # Video demonstration — crew, Field Lead, and the dispatcher
 
+Spanglish version, same three people, with the boss's goal tied to David's site update: [chat-test-samples-spanglish.md](./chat-test-samples-spanglish.md).
+
 One take, about 6 minutes. Three pictures:
 
 - **Laptop:** Office is logged in. Work logs on the left, **AI Dispatcher** open on the right.

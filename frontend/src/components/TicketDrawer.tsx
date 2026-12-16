@@ -78,6 +78,10 @@ export interface Bucket {
     location_override_by?: number | null;
     location_override_by_name?: string | null;
     location_override_note?: string | null;
+    goal_id?: number | null;
+    goal_signal?: 'progress' | 'completed' | 'blocked' | string | null;
+    goal_match_source?: string | null;
+    goal_title?: string | null;
 }
 
 interface TicketDrawerProps {

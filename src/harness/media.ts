@@ -4,6 +4,7 @@ import {
     type FastIntakeResult,
 } from '../services/fastIntakeService.js';
 import { copyTwilioMedia } from '../services/mediaStorage.js';
+import { linkBucketToSiteGoals } from '../services/goalLinker.js';
 import { sendTwilioMessage } from '../services/twilio.js';
 import { recordOutboundMessage } from '../services/chatTools/index.js';
 import { buildSessionConversationId, runWithCostContext } from '../services/costTracker.js';
@@ -527,6 +528,16 @@ export async function processDueMediaJobsFromSql(
                             updated_at = NOW()
                         WHERE id = ${update.bucketId} AND node_id = ${update.nodeId}
                     `;
+
+                    if (!update.isMismatch && nextSummary) {
+                        await linkBucketToSiteGoals(tx as unknown as Sql, {
+                            nodeId: update.nodeId,
+                            bucketId: update.bucketId,
+                            actorMemberId: bucket.member_id,
+                        }).catch((err) => {
+                            console.warn('[GoalLinker] Post-media goal link failed:', err instanceof Error ? err.message : err);
+                        });
+                    }
 
                     if (update.isMismatch && !wasAlreadyFlagged && bucket.member_id && process.env.NODE_ENV !== 'test') {
                         const [member] = await tx<{ phone_number: string; language_preference: string | null }[]>`

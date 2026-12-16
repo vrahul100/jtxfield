@@ -2048,4 +2048,93 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
             expect(chatRes.json.reply).toContain('/legal/license');
         });
     });
+
+    describe('Fluid Goal Linking — Site Goals CRUD, Auto-Linking & UNDO Rollback', () => {
+        it('creates compound site asks, auto-links crew WhatsApp updates, supports manual override, and reverts on UNDO', async () => {
+            const projectsRes = await req('GET', '/api/projects?limit=20', { cookie: omCookie });
+            expect(projectsRes.status).toBe(200);
+            const alphaProject = projectsRes.json.projects.find((p: any) => /alpha/i.test(p.name))
+                ?? projectsRes.json.projects[0];
+            const project1Id = Number(alphaProject.id);
+
+            // 1. Boss/OM creates compound asks via POST /api/site-goals
+            const createRes = await req('POST', '/api/site-goals', {
+                cookie: omCookie,
+                body: {
+                    projectId: project1Id,
+                    title: 'Dig the north trench and fix the back gate',
+                    horizon: 'today',
+                },
+            });
+            expect(createRes.status).toBe(201);
+            expect(createRes.json.goals).toHaveLength(2);
+            const trenchGoal = createRes.json.goals.find((g: any) => /trench/i.test(g.title));
+            const gateGoal = createRes.json.goals.find((g: any) => /gate/i.test(g.title));
+            expect(trenchGoal).toBeTruthy();
+            expect(gateGoal).toBeTruthy();
+
+            // 2. Crew sends a natural WhatsApp update (no goal IDs!) finishing the back gate
+            const waPhone = '+15557770042';
+            await sql`
+                INSERT INTO members (company_id, phone_number, full_name, status, member_kind, language_preference, terms_accepted_at, terms_version)
+                VALUES (${nodeId}, ${waPhone}, 'Carlos Gate', 'active', 'worker', 'en', NOW(), '2026-12-v1')
+                ON CONFLICT (phone_number) DO UPDATE
+                SET company_id = ${nodeId}, status = 'active', terms_accepted_at = NOW(), terms_version = '2026-12-v1'
+            `;
+
+            const sendWa = async (bodyText: string, sid: string) => {
+                const res = await app.request('/twhook', {
+                    method: 'POST',
+                    body: new URLSearchParams({
+                        From: `whatsapp:${waPhone}`,
+                        Body: bodyText,
+                        MessageSid: sid,
+                        NumMedia: '0',
+                    }),
+                });
+                expect(res.status).toBe(200);
+                return res.text();
+            };
+
+            const twiml1 = await sendWa(`2h finished fixing the back gate at ${alphaProject.name}, latches fine now`, 'SM_GOAL_GATE_1');
+            expect(twiml1).toContain('Fix the back gate');
+
+            // Verify gate goal flipped to completed and rolled up 2h
+            const listAfter = await req('GET', `/api/site-goals?projectId=${project1Id}&includeCompleted=true`, { cookie: omCookie });
+            expect(listAfter.status).toBe(200);
+            const updatedGate = listAfter.json.goals.find((g: any) => g.id === gateGoal.id);
+            expect(updatedGate.status).toBe('completed');
+            expect(updatedGate.total_hours).toBe(2);
+            expect(updatedGate.ticket_count).toBe(1);
+
+            // 3. Crew replies UNDO -> ticket reverts AND gate goal rolls back to open!
+            const undoReply = await sendWa('UNDO', 'SM_GOAL_UNDO_2');
+            expect(undoReply).toContain('Undone');
+
+            const listAfterUndo = await req('GET', `/api/site-goals?projectId=${project1Id}&includeCompleted=true`, { cookie: omCookie });
+            const revertedGate = listAfterUndo.json.goals.find((g: any) => g.id === gateGoal.id);
+            expect(revertedGate.status).toBe('open');
+
+            // 4. Manual Office override on a ticket via PUT /api/worklog/:id
+            const [manualTicket] = await sql`
+                SELECT id FROM buckets WHERE node_id = ${nodeId} AND project_id = ${project1Id} ORDER BY id DESC LIMIT 1
+            `;
+            const overrideRes = await req('PUT', `/api/worklog/${manualTicket.id}`, {
+                cookie: omCookie,
+                body: { goalId: trenchGoal.id, goalSignal: 'progress' },
+            });
+            expect(overrideRes.status).toBe(200);
+
+            const worklogCheck = await req('GET', `/api/worklog?goalId=${trenchGoal.id}`, { cookie: omCookie });
+            expect(worklogCheck.status).toBe(200);
+            expect(worklogCheck.json.buckets.some((b: any) => b.id === manualTicket.id && b.goal_id === trenchGoal.id)).toBe(true);
+
+            // 5. Tenant isolation: another company's OM cannot PATCH our site goal
+            const crossRes = await req('PATCH', `/api/site-goals/${trenchGoal.id}`, {
+                cookie: otherOmCookie,
+                body: { status: 'completed' },
+            });
+            expect(crossRes.status).toBe(404);
+        });
+    });
 });

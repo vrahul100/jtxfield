@@ -1,9 +1,19 @@
 import type { Sql } from 'postgres';
 import { listConstructionProjectCoordinators } from '../../harness/constructionScopes.js';
+import { matchProjectInText, type CrewProjectInfo } from '../../harness/crew.js';
+import { matchProjectWithJev } from '../../harness/jevOpenRouter.js';
 import { PostgresHarnessStorage } from '../../harness/postgres.js';
 import { isHarnessNodeEnabled } from '../../harness/rollout.js';
 import type { CoordinationGoal, HarnessStorage } from '../../harness/storage.js';
 import type { OutboundIntent } from '../../harness/types.js';
+import {
+    createSiteGoals,
+    findSiteGoalByIdOrTitle,
+    getUnlinkedSiteWorkSummaries,
+    isSiteGoalsSchemaAvailable,
+    listSiteGoalsWithRollups,
+    updateSiteGoalStatus,
+} from '../siteGoals.js';
 import {
     buildForemanPortfolio,
     type CoordinatorPlanInstruction,
@@ -42,29 +52,73 @@ export interface ForemanCheckinsOptions {
 export type ParsedGoalCommand =
     | { kind: 'view' }
     | { kind: 'done'; id: string }
+    | { kind: 'done_query'; query: string }
+    | { kind: 'reopen'; query: string }
     | { kind: 'cancel'; id: string }
+    | { kind: 'cancel_query'; query: string }
     | { kind: 'plan'; weekly: boolean; objective: string };
 
 export function planningPrompt(es: boolean) {
     return es
-        ? '¿Qué quieres lograr hoy o esta semana? Responde “Hoy: …” o “Esta semana: …”. Envía “proyectos” para ver el avance.'
-        : 'What do you want the crew to accomplish today or this week? Reply “Today: …” or “This week: …”. Send “projects” for progress.';
+        ? '¿Qué quieres lograr hoy o esta semana? Responde “Hoy: …” o dime qué necesitas hacer en cada obra. Envía “metas” para ver el avance.'
+        : 'What do you want the crew to get done today or this week? Say e.g. “At Westside, dig north trench and fix back gate” or “Today: …”. Send “goals” for progress.';
 }
 
 export function parseGoalCommand(text: string): ParsedGoalCommand | null {
     const raw = text.trim();
-    if (/^(?:my goals|goals|projects|mis metas|proyectos|where do things stand|how do things stand)[?!.]?$/i.test(raw)) {
+    if (/^(?:my goals|goals|site asks|asks|projects|mis metas|metas|proyectos|where do things stand|how do things stand)[?!.]?$/i.test(raw)) {
         return { kind: 'view' };
     }
     const done = raw.match(/^(?:goal done|meta cumplida)\s+(?:number\s+|no\.?\s*)?#?(\d+)[.!?]?$/i);
     if (done) return { kind: 'done', id: done[1] };
+
+    const doneByTitle =
+        raw.match(/^(?:goal\s+done|mark\s+goal\s+done|complete\s+goal|meta\s+cumplida|cerrar\s+meta)\s+["“]?([^"”.!?]{2,100})["”]?[.!?]*$/i)
+        ?? raw.match(/^(?:mark|set)\s+["“]?([^"”.!?]{2,80}?)["”]?\s+(?:goal\s+|ask\s+)?(?:as\s+)?(?:done|complete|completed)[.!?]*$/i);
+    if (doneByTitle) {
+        const q = doneByTitle[1].trim();
+        if (/^#?\d+$/.test(q)) return { kind: 'done', id: q.replace(/^#/, '') };
+        return { kind: 'done_query', query: q };
+    }
+
+    const reopen = raw.match(/^(?:reopen\s+goal|goal\s+reopen|reopen\s+ask|reopen|reabrir\s+meta|reabrir)\s+(?:number\s+|no\.?\s*)?["“]?([^"”.!?]{1,100})["”]?[.!?]*$/i);
+    if (reopen) {
+        return { kind: 'reopen', query: reopen[1].trim() };
+    }
+
     const cancel = raw.match(/^(?:cancel goal|goal cancel|cancelar meta)\s+(?:number\s+|no\.?\s*)?#?(\d+)[.!?]?$/i);
     if (cancel) return { kind: 'cancel', id: cancel[1] };
-    // Typed punctuation ("Today: ...", "This week - ...") OR natural voice-note speech ("Today, finish...", "Today finish...")
-    const explicitPlan = raw.match(/^(today|this week|hoy|esta semana)\s*[:—-]\s*(\S[\s\S]*)$/i);
+
+    const cancelByTitle = raw.match(/^(?:cancel\s+goal|goal\s+cancel|drop\s+goal|cancel\s+ask|cancelar\s+meta)\s+["“]?([^"”.!?]{2,100})["”]?[.!?]*$/i);
+    if (cancelByTitle) {
+        const q = cancelByTitle[1].trim();
+        if (/^#?\d+$/.test(q)) return { kind: 'cancel', id: q.replace(/^#/, '') };
+        return { kind: 'cancel_query', query: q };
+    }
+
+    // Typed punctuation ("Today: ...", "This week - ...", "Goal: ...", "Site ask: ...")
+    const explicitPlan = raw.match(/^(today|this week|hoy|esta semana|goal|new goal|site ask|ask|meta|nueva meta)\s*[:—-]\s*(\S[\s\S]*)$/i);
     if (explicitPlan) {
         return { kind: 'plan', weekly: /week|semana/i.test(explicitPlan[1]), objective: explicitPlan[2].trim() };
     }
+
+    // Fluid natural Boss directives starting with "Goal for <site>: ..." or "At/On <site>, get/finish/fix/dig..."
+    const fluidSiteDirective = raw.match(
+        /^(?:(?:new\s+)?(?:goal|site\s+ask|meta)\s+(?:for|on|at|para|en)\s+[^:,\n]{2,45}\s*[:—,-]\s*|(?:at|on|for|en)\s+[A-Z0-9][\w\s.-]{1,35}?[,:]\s+(?:today\s+|this\s+week\s+)?(?=(?:get|finish|complete|wrap\s+up|fix|repair|dig|trench|pull|wire|hang|install|frame|pour|patch|paint|clean|clear|make\s+sure|we\s+need|need\s+to|have\s+the\s+crew|termina|arregla|excava|instala|limpia|hay\s+que|necesitamos)\b))(\S[\s\S]*)$/i,
+    );
+    if (fluidSiteDirective) {
+        const fullText = raw.replace(/[.!]+$/, '').trim();
+        const isQuestion = /\?$/.test(raw);
+        const hasOwnHours = /\b\d+(?:[.,]\d+)?\s*(?:h|hr|hrs|hour|hours|horas)\b/i.test(raw);
+        if (!isQuestion && !hasOwnHours) {
+            return {
+                kind: 'plan',
+                weekly: /\b(?:this\s+week|by\s+friday|esta\s+semana|viernes)\b/i.test(raw),
+                objective: fullText,
+            };
+        }
+    }
+
     const spokenPlan = raw.match(/^(today|this week|hoy|esta semana)(?:,\s*|\s+)(\S[\s\S]*)$/i);
     if (spokenPlan) {
         const objective = spokenPlan[2].trim();
@@ -189,6 +243,273 @@ async function projectDigest(sql: Sql, boss: ForemanActor, day: string, zone: st
     return rows.map(p => `${p.name}: ${p.hours}h (${p.reports})`).join('\n');
 }
 
+function escapeRegexLiteral(s: string): string {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function stripSiteReferenceFromObjective(
+    rawObjective: string,
+    project: { name: string; aliases?: readonly string[] },
+): string {
+    let text = rawObjective.trim();
+    const candidates = [project.name, ...(project.aliases ?? [])]
+        .filter(Boolean)
+        .flatMap((n) => {
+            const parts = n.trim().split(/\s+/);
+            // Include full name and distinctive leading token (e.g. "Westside" for "Westside Mall Expansion")
+            return parts.length > 1 && parts[0].length >= 3 ? [n.trim(), parts[0]] : [n.trim()];
+        })
+        .sort((a, b) => b.length - a.length);
+
+    for (const cand of candidates) {
+        const esc = escapeRegexLiteral(cand);
+        const leadingRe = new RegExp(
+            `^(?:(?:new\\s+)?(?:goal|site\\s+ask|ask|meta)\\s+(?:for|on|at|para|en)\\s+${esc}\\s*(?:project|site|obra)?\\s*[:—,-]?\\s*|(?:at|on|for|in|en|para)\\s+${esc}\\s*(?:project|site|obra)?\\s*(?:[,:—-]|\\s+(?=(?:today|this\\s+week|get|finish|fix|dig|pull|hang|install|clean|clear|make\\s+sure|we\\s+need|need\\s+to)))\\s*(?:today\\s*[:,-]?\\s*|this\\s+week\\s*[:,-]?\\s*)?)`,
+            'i',
+        );
+        if (leadingRe.test(text)) {
+            const stripped = text.replace(leadingRe, '').trim();
+            if (stripped.length >= 3) {
+                text = stripped;
+                break;
+            }
+        }
+    }
+
+    for (const cand of candidates) {
+        const esc = escapeRegexLiteral(cand);
+        const trailingRe = new RegExp(`\\s+(?:at|on|for|in|en)\\s+${esc}(?:\\s+(?:project|site|obra))?[.!\\s]*$`, 'i');
+        if (trailingRe.test(text)) {
+            const stripped = text.replace(trailingRe, '').trim();
+            if (stripped.split(/\s+/).length >= 2) {
+                text = stripped;
+                break;
+            }
+        }
+    }
+
+    return text;
+}
+
+async function handleFluidSiteGoalTurn(
+    sql: Sql,
+    boss: ForemanActor,
+    cmd: ParsedGoalCommand,
+    now: Date,
+    zone: string,
+    sid?: string | null,
+    options?: GoalTurnOptions,
+): Promise<string | null> {
+    const es = boss.language_preference === 'es';
+    const { label, start } = zonedDayBounds(zone, now);
+
+    const projectRows = await sql<{
+        id: number;
+        name: string;
+        aliases: string[] | null;
+        address: string | null;
+    }[]>`
+        SELECT id, name, aliases, address
+        FROM projects
+        WHERE node_id = ${boss.company_id}
+          AND is_active = true
+          AND NOT is_inbox
+        ORDER BY id ASC
+    `;
+
+    if (projectRows.length === 0) {
+        return es ? 'No hay obras activas configuradas.' : 'No active sites configured yet.';
+    }
+
+    const crewProjects: CrewProjectInfo[] = projectRows.map((p) => ({
+        scopeRef: String(p.id),
+        name: p.name,
+        aliases: Array.isArray(p.aliases) ? p.aliases : [],
+    }));
+
+    if (cmd.kind === 'plan') {
+        let matched = matchProjectInText(cmd.objective, crewProjects);
+        if (!matched && crewProjects.length > 1) {
+            const jevPick = await matchProjectWithJev({
+                nodeId: boss.company_id,
+                text: cmd.objective,
+                language: es ? 'es' : 'en',
+                projects: projectRows.map((p) => ({
+                    scopeRef: String(p.id),
+                    name: p.name,
+                    aliases: Array.isArray(p.aliases) ? p.aliases : [],
+                    address: p.address,
+                })),
+            }).catch(() => null);
+            if (jevPick) {
+                matched = crewProjects.find((p) => p.scopeRef === jevPick.scopeRef) ?? null;
+            }
+        }
+        if (!matched && options?.defaultScopeRef) {
+            matched = crewProjects.find((p) => p.scopeRef === options.defaultScopeRef) ?? null;
+        }
+        if (!matched && crewProjects.length === 1) {
+            matched = crewProjects[0];
+        }
+
+        if (!matched) {
+            const names = crewProjects.map((p) => p.name).join(', ');
+            return es
+                ? `¿Para qué obra? Incluye el nombre de la obra (${names}).`
+                : `Which site is that for? Include the site name (${names}).`;
+        }
+
+        const projectId = Number(matched.scopeRef);
+        const cleanedObjective = stripSiteReferenceFromObjective(cmd.objective, matched);
+        const periodInfo = zonedPlanningPeriod(zone, now, cmd.weekly);
+
+        const { created, existing, all } = await createSiteGoals(sql, {
+            nodeId: boss.company_id,
+            projectId,
+            objectiveText: cleanedObjective,
+            horizon: cmd.weekly ? 'week' : 'today',
+            dueDate: periodInfo.endsOn,
+            createdByMemberId: boss.id > 0 ? boss.id : null,
+            source: boss.id > 0 ? 'whatsapp' : 'web_chat',
+            sourceMessageId: sid ?? null,
+        });
+
+        if (all.length === 0) {
+            return planningPrompt(es);
+        }
+
+        if (created.length === 0 && existing.length > 0) {
+            const titles = existing.map((g) => `"${g.title}"`).join(', ');
+            return es
+                ? `🎯 Ya estoy siguiendo en ${matched.name}: ${titles}.`
+                : `🎯 Already tracking on ${matched.name}: ${titles}.`;
+        }
+
+        if (all.length === 1) {
+            const g = all[0];
+            return es
+                ? `🎯 Anotado para ${matched.name}: "${g.title}" (#${g.id}). Vincularé los reportes del equipo automáticamente.`
+                : `🎯 Noted for ${matched.name}: "${g.title}" (#${g.id}). I'll tie incoming crew updates to it automatically.`;
+        }
+
+        const bullets = all.map((g) => `• ${g.title} (#${g.id})`).join('\n');
+        return es
+            ? `🎯 Siguiendo ${all.length} metas en ${matched.name}:\n${bullets}\nVincularé los reportes del equipo automáticamente.`
+            : `🎯 Tracking ${all.length} asks on ${matched.name}:\n${bullets}\nI'll tie incoming crew updates to them automatically.`;
+    }
+
+    if (cmd.kind === 'done' || cmd.kind === 'done_query') {
+        const query = cmd.kind === 'done' ? `#${cmd.id}` : cmd.query;
+        const found = await findSiteGoalByIdOrTitle(sql, boss.company_id, query, { includeCompleted: true });
+        if (!found) {
+            if (cmd.kind === 'done') return null; // Fall back to legacy coordination_goals if numeric ID wasn't in site_goals
+            return es ? `No encontré la meta "${query}".` : `Couldn't find an active ask matching "${query}".`;
+        }
+        await updateSiteGoalStatus(sql, {
+            nodeId: boss.company_id,
+            goalId: found.id,
+            status: 'completed',
+            actorMemberId: boss.id > 0 ? boss.id : null,
+        });
+        return es
+            ? `✅ Meta cumplida: "${found.title}" (#${found.id}).`
+            : `✅ Marked done: "${found.title}" (#${found.id}).`;
+    }
+
+    if (cmd.kind === 'reopen') {
+        const found = await findSiteGoalByIdOrTitle(sql, boss.company_id, cmd.query, { includeCompleted: true });
+        if (!found) {
+            return es ? `No encontré la meta "${cmd.query}".` : `Couldn't find an ask matching "${cmd.query}".`;
+        }
+        await updateSiteGoalStatus(sql, {
+            nodeId: boss.company_id,
+            goalId: found.id,
+            status: 'open',
+            actorMemberId: boss.id > 0 ? boss.id : null,
+        });
+        return es
+            ? `🔄 Meta reabierta: "${found.title}" (#${found.id}).`
+            : `🔄 Reopened: "${found.title}" (#${found.id}).`;
+    }
+
+    if (cmd.kind === 'cancel' || cmd.kind === 'cancel_query') {
+        const query = cmd.kind === 'cancel' ? `#${cmd.id}` : cmd.query;
+        const found = await findSiteGoalByIdOrTitle(sql, boss.company_id, query, { includeCompleted: false });
+        if (!found) {
+            if (cmd.kind === 'cancel') return null;
+            return es ? `No encontré la meta "${query}".` : `Couldn't find an active ask matching "${query}".`;
+        }
+        await updateSiteGoalStatus(sql, {
+            nodeId: boss.company_id,
+            goalId: found.id,
+            status: 'cancelled',
+            actorMemberId: boss.id > 0 ? boss.id : null,
+        });
+        return es
+            ? `Meta cancelada: "${found.title}" (#${found.id}).`
+            : `Cancelled ask: "${found.title}" (#${found.id}).`;
+    }
+
+    // cmd.kind === 'view'
+    const [goals, unlinked, digestText] = await Promise.all([
+        listSiteGoalsWithRollups(sql, {
+            nodeId: boss.company_id,
+            includeCompletedSinceHours: 24,
+        }),
+        getUnlinkedSiteWorkSummaries(sql, boss.company_id, {
+            sinceIso: start.toISOString(),
+        }),
+        projectDigest(sql, boss, label, zone).catch(() => ''),
+    ]);
+
+    if (goals.length === 0) {
+        return [
+            es ? 'Proyectos · horas y reportes de hoy' : 'Projects · crew hours and report counts today',
+            digestText || projectRows.map((p) => `${p.name}: 0h (0)`).join('\n'),
+            es
+                ? 'Sin metas activas. Di p. ej. "En Westside, excavar zanja norte y arreglar puerta".'
+                : 'No active site asks. Say e.g. "At Westside, dig north trench and fix back gate".',
+        ].filter(Boolean).join('\n');
+    }
+
+    const lines: string[] = [];
+    for (const proj of projectRows) {
+        const siteGoals = goals.filter((g) => g.project_id === proj.id);
+        const siteUnlinked = unlinked.find((u) => u.project_id === proj.id);
+        if (siteGoals.length === 0 && !siteUnlinked) continue;
+
+        lines.push(`📍 ${proj.name}`);
+        for (const g of siteGoals) {
+            const hrs = g.total_hours > 0 ? `${g.total_hours}h` : '0h';
+            const logsLabel = g.ticket_count === 1 ? '1 log' : `${g.ticket_count} logs`;
+            if (g.status === 'completed') {
+                const who = g.completed_by_worker_name || g.latest_worker_name;
+                const detail = [who, g.total_hours > 0 ? hrs : null, g.latest_bucket_id ? `#${g.latest_bucket_id}` : null]
+                    .filter(Boolean)
+                    .join(' · ');
+                lines.push(`• ✅ ${g.title} — ${es ? 'Listo' : 'Done'}${detail ? ` (${detail})` : ''}`);
+            } else if (g.status === 'blocked') {
+                const quote = g.blocker_note ? `: "${g.blocker_note}"` : '';
+                lines.push(`• ⚠️ ${g.title} — ${es ? 'Bloqueado' : 'Blocked'} (${hrs})${quote}`);
+            } else if (g.status === 'in_progress' || g.ticket_count > 0) {
+                const snippet = g.latest_summary ? ` — "${g.latest_summary.slice(0, 60)}"` : '';
+                lines.push(`• 🔄 ${g.title} — ${es ? 'En curso' : 'In progress'} (${hrs} · ${logsLabel})${snippet}`);
+            } else {
+                lines.push(`• ⏳ ${g.title} — ${es ? 'Sin actividad aún' : 'No logs yet'}`);
+            }
+        }
+        if (siteUnlinked && siteUnlinked.ticket_count > 0) {
+            lines.push(
+                es
+                    ? `• ➕ Otro trabajo en obra: ${siteUnlinked.total_hours}h en ${siteUnlinked.ticket_count} reporte(s)`
+                    : `• ➕ Other site work: ${siteUnlinked.total_hours}h across ${siteUnlinked.ticket_count} log(s)`,
+            );
+        }
+    }
+
+    return lines.join('\n');
+}
+
 async function canonicalGoalTurn(
     sql: Sql,
     storage: HarnessStorage,
@@ -200,6 +521,20 @@ async function canonicalGoalTurn(
 ): Promise<string> {
     const es = boss.language_preference === 'es';
     const zone = await resolveTimeZone(sql, boss.company_id, options?.timeZone);
+
+    // When connected to real PostgreSQL with `site_goals` (not an isolated in-memory storage unit test),
+    // run the fluid site-scoped Office Manager goal ledger.
+    const useFluidLedger =
+        (!options?.storage || options.storage instanceof PostgresHarnessStorage)
+        && (await isSiteGoalsSchemaAvailable(sql));
+
+    if (useFluidLedger) {
+        const fluidReply = await handleFluidSiteGoalTurn(sql, boss, cmd, now, zone, sid, options);
+        if (fluidReply !== null) {
+            return fluidReply;
+        }
+    }
+
     const { label } = zonedDayBounds(zone, now);
     const projects = await resolveSupervisedProjects(sql, boss.company_id, boss.id, options?.projects);
     if (!projects.length) return es ? 'No tienes obras asignadas.' : 'You have no assigned sites.';

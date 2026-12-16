@@ -2,6 +2,11 @@ import type { Context } from 'hono';
 import type { Sql } from 'postgres';
 import type { User } from '../services/auth.js';
 import { INACTIVITY_DAYS, inactivityCutoff } from '../services/crewActivity.js';
+import {
+    getUnlinkedSiteWorkSummaries,
+    isSiteGoalsSchemaAvailable,
+    listSiteGoalsWithRollups,
+} from '../services/siteGoals.js';
 
 export async function getCrewOverview(c: Context, sql: Sql) {
     const user: User = c.get('user');
@@ -26,7 +31,8 @@ export async function getCrewOverview(c: Context, sql: Sql) {
         if (!workspace) return c.json({ ...base, activity: null });
 
         const recentSince = inactivityCutoff(new Date());
-        const [[roster], [review], recentLogs] = await Promise.all([
+        const hasSiteGoals = await isSiteGoalsSchemaAvailable(sql);
+        const [[roster], [review], recentLogs, siteGoals, unlinkedSiteWork, activeProjects] = await Promise.all([
             sql`
                 SELECT
                     COUNT(*) FILTER (WHERE m.status = 'pending')::int AS "pendingInvites",
@@ -43,23 +49,58 @@ export async function getCrewOverview(c: Context, sql: Sql) {
                 WHERE b.node_id = ${workspace.id}
                   AND (b.is_flagged = true OR b.status IN ('flagged', 'pending_review'))
             `,
-            sql`
-                SELECT
-                    b.id, b.status, b.hours, b.source, b.created_at AS "createdAt",
-                    NULLIF(b.summary, '') AS summary, m.full_name AS worker,
-                    b.is_flagged AS "flagged", b.potential_change AS "extraWork",
-                    NULLIF(NULLIF(b.image_urls, ''), '[]') IS NOT NULL AS "hasPhotos",
-                    NULLIF(NULLIF(b.audio_urls, ''), '[]') IS NOT NULL AS "hasVoice"
-                FROM buckets b
-                LEFT JOIN members m ON m.id = b.member_id
-                WHERE b.node_id = ${workspace.id}
-                  AND b.source IN ('whatsapp', 'sms')
-                ORDER BY b.created_at DESC NULLS LAST, b.id DESC
-                LIMIT 8
+            hasSiteGoals
+                ? sql`
+                    SELECT
+                        b.id, b.status, b.hours, b.source, b.created_at AS "createdAt",
+                        NULLIF(b.summary, '') AS summary, m.full_name AS worker,
+                        b.is_flagged AS "flagged", b.potential_change AS "extraWork",
+                        NULLIF(NULLIF(b.image_urls, ''), '[]') IS NOT NULL AS "hasPhotos",
+                        NULLIF(NULLIF(b.audio_urls, ''), '[]') IS NOT NULL AS "hasVoice",
+                        b.goal_id AS "goalId", b.goal_signal AS "goalSignal", sg.title AS "goalTitle"
+                    FROM buckets b
+                    LEFT JOIN members m ON m.id = b.member_id
+                    LEFT JOIN site_goals sg ON sg.id = b.goal_id
+                    WHERE b.node_id = ${workspace.id}
+                      AND b.source IN ('whatsapp', 'sms')
+                    ORDER BY b.created_at DESC NULLS LAST, b.id DESC
+                    LIMIT 8
+                `
+                : sql`
+                    SELECT
+                        b.id, b.status, b.hours, b.source, b.created_at AS "createdAt",
+                        NULLIF(b.summary, '') AS summary, m.full_name AS worker,
+                        b.is_flagged AS "flagged", b.potential_change AS "extraWork",
+                        NULLIF(NULLIF(b.image_urls, ''), '[]') IS NOT NULL AS "hasPhotos",
+                        NULLIF(NULLIF(b.audio_urls, ''), '[]') IS NOT NULL AS "hasVoice"
+                    FROM buckets b
+                    LEFT JOIN members m ON m.id = b.member_id
+                    WHERE b.node_id = ${workspace.id}
+                      AND b.source IN ('whatsapp', 'sms')
+                    ORDER BY b.created_at DESC NULLS LAST, b.id DESC
+                    LIMIT 8
+                `,
+            hasSiteGoals
+                ? listSiteGoalsWithRollups(sql, { nodeId: workspace.id, includeCompletedSinceHours: 36 })
+                : Promise.resolve([]),
+            hasSiteGoals
+                ? getUnlinkedSiteWorkSummaries(sql, workspace.id)
+                : Promise.resolve([]),
+            sql<{ id: number; name: string }[]>`
+                SELECT id, name
+                FROM projects
+                WHERE node_id = ${workspace.id} AND is_active = true AND NOT is_inbox
+                ORDER BY name ASC, id ASC
             `,
         ]);
 
-        return c.json({ ...base, activity: { ...roster, needsReview: review.count, recentLogs } });
+        return c.json({
+            ...base,
+            projects: activeProjects,
+            siteGoals,
+            unlinkedSiteWork,
+            activity: { ...roster, needsReview: review.count, recentLogs },
+        });
     } catch (error) {
         console.error('[Crew overview] Failed to load workspace activity:', error);
         return c.json({ error: 'Could not load crew activity' }, 500);

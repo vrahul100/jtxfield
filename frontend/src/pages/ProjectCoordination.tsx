@@ -13,6 +13,10 @@ interface Goal {
     deadline_at: string | null;
     revision: number;
     owner: string | null;
+    total_hours?: number;
+    ticket_count?: number;
+    photo_count?: number;
+    blocker_note?: string | null;
 }
 
 interface CrewReport {
@@ -39,6 +43,7 @@ function statusPillClass(status: string): string {
         case 'overdue':
             return 'bg-amber-100 text-amber-900 border-amber-200';
         case 'active':
+        case 'in_progress':
             return 'bg-primary-100 text-primary-800 border-primary-200';
         case 'completed':
             return 'bg-emerald-100 text-emerald-800 border-emerald-200';

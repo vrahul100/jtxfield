@@ -18,6 +18,7 @@ export interface ForemanActionHandlers {
     askWorker: (workerName: string, question: string) => Promise<string>;
     collectProjectStatus: (projectName: string, question: string) => Promise<string>;
     createGoal: (weekly: boolean, objective: string) => Promise<string>;
+    updateGoalStatus?: (status: 'completed' | 'open' | 'cancelled', goalQuery: string) => Promise<string>;
 }
 
 export interface ForemanQAToolCall {
@@ -221,18 +222,41 @@ export const FOREMAN_QA_TOOLS: ChatCompletionTool[] = [
         type: 'function',
         function: {
             name: 'create_goal',
-            description: 'Create a tracked daily or weekly goal for the crew through the policy-gated goal planner.',
+            description: 'Create one or more tracked site asks / goals for a job site when the Boss or Field Lead states what needs to get done (e.g. "At Westside, dig north trench and fix back gate", "Need framing wrapped up on RV today"). Always include the site name in objective if mentioned.',
             parameters: {
                 type: 'object',
                 properties: {
                     timeframe: {
                         type: 'string',
                         enum: ['today', 'this_week'],
-                        description: 'Whether the goal is for today or this week.',
+                        description: 'Whether the ask is for today or this week.',
                     },
-                    objective: { type: 'string', description: 'Concrete objective (e.g. "Westside framing ready for inspection", "Collect all crew hours").' },
+                    objective: { type: 'string', description: 'Natural directive including site name and one or more deliverables (e.g. "At Westside: dig north trench and fix back gate").' },
                 },
                 required: ['timeframe', 'objective'],
+                additionalProperties: false,
+            },
+        },
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'update_goal_status',
+            description: 'Mark a site ask / goal as completed, reopen it, or cancel it by goal ID or title substring (e.g. "back gate", "#3").',
+            parameters: {
+                type: 'object',
+                properties: {
+                    status: {
+                        type: 'string',
+                        enum: ['completed', 'open', 'cancelled'],
+                        description: '"completed" to check off a goal, "open" to reopen it, "cancelled" to drop it.',
+                    },
+                    goal_query: {
+                        type: 'string',
+                        description: 'Goal title phrase (e.g. "back gate") or "#ID".',
+                    },
+                },
+                required: ['status', 'goal_query'],
                 additionalProperties: false,
             },
         },
@@ -357,6 +381,9 @@ interface TicketRow {
     lifecycle_state: string | null;
     worker_name: string | null;
     project_name: string | null;
+    goal_id?: number | null;
+    goal_signal?: string | null;
+    goal_title?: string | null;
 }
 
 async function executeReadOnlyTool(
@@ -450,18 +477,36 @@ async function executeReadOnlyTool(
         `;
         const timeZone = nodes[0]?.timezone || 'UTC';
         const bounds = zonedDayBounds(timeZone, ctx.now);
-        const rows = await ctx.sql<TicketRow[]>`
-            SELECT b.id, b.summary, b.hours, b.status, b.lifecycle_state,
-                   m.full_name AS worker_name, p.name AS project_name
-            FROM buckets b
-            LEFT JOIN members m ON m.id = b.member_id
-            LEFT JOIN projects p ON p.id = b.project_id
-            WHERE b.node_id = ${ctx.foreman.company_id}
-              AND b.created_at >= ${bounds.start}
-              AND b.created_at < ${bounds.end}
-            ORDER BY b.id DESC
-            LIMIT 30
-        `;
+        let rows: TicketRow[] = [];
+        try {
+            rows = await ctx.sql<TicketRow[]>`
+                SELECT b.id, b.summary, b.hours, b.status, b.lifecycle_state,
+                       m.full_name AS worker_name, p.name AS project_name,
+                       b.goal_id, b.goal_signal, sg.title AS goal_title
+                FROM buckets b
+                LEFT JOIN members m ON m.id = b.member_id
+                LEFT JOIN projects p ON p.id = b.project_id
+                LEFT JOIN site_goals sg ON sg.id = b.goal_id
+                WHERE b.node_id = ${ctx.foreman.company_id}
+                  AND b.created_at >= ${bounds.start}
+                  AND b.created_at < ${bounds.end}
+                ORDER BY b.id DESC
+                LIMIT 30
+            `;
+        } catch {
+            rows = await ctx.sql<TicketRow[]>`
+                SELECT b.id, b.summary, b.hours, b.status, b.lifecycle_state,
+                       m.full_name AS worker_name, p.name AS project_name
+                FROM buckets b
+                LEFT JOIN members m ON m.id = b.member_id
+                LEFT JOIN projects p ON p.id = b.project_id
+                WHERE b.node_id = ${ctx.foreman.company_id}
+                  AND b.created_at >= ${bounds.start}
+                  AND b.created_at < ${bounds.end}
+                ORDER BY b.id DESC
+                LIMIT 30
+            `;
+        }
         let filtered: TicketRow[] = rows;
         if (projectFilter) {
             filtered = filtered.filter((r) => (r.project_name ?? '').toLowerCase().includes(projectFilter));
@@ -479,6 +524,7 @@ async function executeReadOnlyTool(
                 summary: r.summary ?? '',
                 hours: r.hours !== null && r.hours !== undefined ? Number(r.hours) : null,
                 status: r.lifecycle_state ?? r.status ?? 'unknown',
+                linkedGoal: r.goal_title ? { id: r.goal_id, title: r.goal_title, signal: r.goal_signal } : null,
             })),
         };
     }
@@ -513,6 +559,15 @@ async function tryExecutePolicyGatedAction(
         const objective = typeof tc.arguments.objective === 'string' ? tc.arguments.objective.trim() : '';
         if (objective) {
             return actions.createGoal(timeframe === 'this_week', objective);
+        }
+    }
+
+    if (tc.name === 'update_goal_status' && actions.updateGoalStatus) {
+        const rawStatus = tc.arguments.status;
+        const status = rawStatus === 'open' || rawStatus === 'cancelled' ? rawStatus : 'completed';
+        const goalQuery = typeof tc.arguments.goal_query === 'string' ? tc.arguments.goal_query.trim() : '';
+        if (goalQuery) {
+            return actions.updateGoalStatus(status, goalQuery);
         }
     }
 
