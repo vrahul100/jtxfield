@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
+import { PageHeader } from '../components/PageHeader';
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
-import { FileText, Download, Plus, Loader2, X } from 'lucide-react';
+import { FileText, Download, Plus, Loader2, RefreshCw, X } from 'lucide-react';
 
 interface COPacket {
     id: number;
@@ -162,49 +163,50 @@ export function COPackets() {
 
     return (
         <Layout>
-            <div className="relative">
-                <div className="sticky top-0 z-10 bg-primary-50 pt-2 pb-2 mb-4">
-                    <div className="flex justify-between items-center gap-3 flex-wrap mb-4">
-                        <div>
-                            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">Change Order Packets</h1>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                                Bundle scope-change work tickets into customer-ready Change Order PDFs.
-                            </p>
-                        </div>
-                        <div className="flex items-center gap-2">
+            <div className="w-full space-y-5">
+                <PageHeader
+                    sticky
+                    icon={FileText}
+                    title="Change Order Packets"
+                    subtitle="Bundle scope-change work tickets into customer-ready Change Order PDFs."
+                    actions={
+                        <>
                             <button
+                                type="button"
                                 onClick={fetchPackets}
                                 disabled={refreshing}
                                 className="btn-secondary btn-sm"
                             >
-                                {refreshing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                                Refresh
+                                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                                {refreshing ? 'Loading...' : 'Refresh'}
                             </button>
                             <button
+                                type="button"
                                 onClick={openCreateModal}
                                 className="btn-primary btn-sm"
                             >
-                                <Plus className="w-4 h-4" />
+                                <Plus className="w-3.5 h-3.5" />
                                 New CO Packet
                             </button>
-                        </div>
-                    </div>
+                        </>
+                    }
+                />
 
-                    <div className="mb-0 flex gap-2 border-b border-slate-200 overflow-x-auto">
-                        {['all', 'draft', 'submitted', 'approved', 'rejected', 'paid'].map(status => (
-                            <button
-                                key={status}
-                                className={`px-4 py-2 border-b-2 capitalize text-sm cursor-pointer transition-colors ${
-                                    statusFilter === status
-                                        ? 'tab-nav-active'
-                                        : 'tab-nav-inactive'
-                                }`}
-                                onClick={() => setStatusFilter(status)}
-                            >
-                                {status}
-                            </button>
-                        ))}
-                    </div>
+                <div className="flex gap-2 border-b border-slate-200 overflow-x-auto">
+                    {['all', 'draft', 'submitted', 'approved', 'rejected', 'paid'].map(status => (
+                        <button
+                            key={status}
+                            type="button"
+                            className={`px-4 py-2 border-b-2 capitalize text-sm cursor-pointer transition-colors ${
+                                statusFilter === status
+                                    ? 'tab-nav-active'
+                                    : 'tab-nav-inactive'
+                            }`}
+                            onClick={() => setStatusFilter(status)}
+                        >
+                            {status}
+                        </button>
+                    ))}
                 </div>
 
                 <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">

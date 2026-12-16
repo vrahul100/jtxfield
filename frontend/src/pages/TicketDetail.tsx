@@ -1,13 +1,14 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import { PageHeader } from '../components/PageHeader';
 import { AudioPlayerChip } from '../components/AudioPlayerChip';
 import { EditModal, EditField } from '../components/EditModal';
 import { ImageLightbox } from '../components/ImageLightbox';
 import { api } from '../lib/api';
 import { useConfirm } from '../lib/confirm';
 import { useToast } from '../lib/toast';
-import { MapPin, CheckCircle, AlertTriangle, ArrowLeft, Pencil, RotateCw, FileX2 } from 'lucide-react';
+import { ClipboardList, MapPin, CheckCircle, AlertTriangle, ArrowLeft, Pencil, RotateCw, FileX2 } from 'lucide-react';
 
 interface Project {
     id: number;
@@ -300,17 +301,23 @@ export function TicketDetail() {
 
     return (
         <Layout>
-            <div className="mb-6 flex flex-wrap items-center gap-3 pt-3">
-                <button type="button" onClick={handleBack} className="btn-secondary btn-sm">
-                    <ArrowLeft className="w-4 h-4" /> Back
-                </button>
-                <h1 className="text-2xl font-bold text-primary-950">Work log #{bucket.id}</h1>
-                <span className={`${getStatusBadgeClass(bucket.status)} capitalize`}>
-                    {bucket.status.replace(/_/g, ' ')}
-                </span>
-            </div>
+            <div className="w-full space-y-5">
+                <PageHeader
+                    icon={ClipboardList}
+                    title={`Work log #${bucket.id}`}
+                    badge={
+                        <span className={`${getStatusBadgeClass(bucket.status)} capitalize`}>
+                            {bucket.status.replace(/_/g, ' ')}
+                        </span>
+                    }
+                    back={
+                        <button type="button" onClick={handleBack} className="btn-secondary btn-sm">
+                            <ArrowLeft className="w-3.5 h-3.5" /> Work logs
+                        </button>
+                    }
+                />
 
-            <div className="flex flex-col lg:flex-row gap-6 pb-8">
+                <div className="flex flex-col lg:flex-row gap-6">
                 {/* Main Column */}
                 <div className="flex-1 space-y-6">
                     {/* Header Summary */}
@@ -493,6 +500,7 @@ export function TicketDetail() {
                         </div>
                     </div>
 
+                </div>
                 </div>
             </div>
 

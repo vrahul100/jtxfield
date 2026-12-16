@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Layout } from '../components/Layout';
+import { PageHeader } from '../components/PageHeader';
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
 import { Settings2, ArrowRight, CheckCircle2 } from 'lucide-react';
@@ -34,18 +35,14 @@ export function Integrations() {
 
     return (
         <Layout>
-            <div className="max-w-4xl mx-auto py-6 space-y-6">
-                <div>
-                    <h1 className="text-2xl font-bold text-primary-950 flex items-center gap-2">
-                        <Settings2 className="w-6 h-6 text-primary-700" />
-                        Integrations
-                    </h1>
-                    <p className="text-sm text-slate-600 mt-1">
-                        Connect Jentyx with your existing tools. Let us know which connections you need first.
-                    </p>
-                </div>
+            <div className="w-full space-y-5">
+                <PageHeader
+                    icon={Settings2}
+                    title="Integrations"
+                    subtitle="Connect Jentyx with your existing accounting, payroll, and project management tools."
+                />
 
-                <div className="grid md:grid-cols-2 gap-6">
+                <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
                     {INTEGRATIONS.map(int => (
                         <div key={int.id} className="card p-6 border border-primary-100 hover:border-primary-300 transition-colors">
                             <div className="flex items-start gap-4">

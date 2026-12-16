@@ -320,55 +320,55 @@ ${workerLines}`;
 
             {/* Cumulative Project KPI Ribbon */}
             {stats && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 print:grid-cols-5 print:gap-2 print:break-inside-avoid">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 print:grid-cols-5 print:gap-2 print:break-inside-avoid">
                     {/* Hours */}
-                    <div className="card p-4 bg-white border-2 border-slate-200 rounded-xl shadow-sm print:border-slate-300 print:p-2.5 print:shadow-none">
+                    <div className="card p-4 print:border-slate-300 print:p-2.5 print:shadow-none">
                         <div className="flex items-center justify-between mb-1">
-                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Cumulative Hours</span>
+                            <span className="text-xs font-semibold text-slate-500">Cumulative Hours</span>
                             <Clock className="w-4 h-4 text-primary-600" />
                         </div>
-                        <div className="text-2xl font-black text-slate-950">{stats.totalHours.toFixed(1)} <span className="text-xs font-normal text-slate-500">hrs</span></div>
-                        <span className="text-[11px] text-slate-500 mt-0.5 block">{stats.totalTickets} total work entries</span>
+                        <div className="text-2xl font-bold text-primary-950">{stats.totalHours.toFixed(1)} <span className="text-xs font-normal text-slate-500">hrs</span></div>
+                        <span className="text-xs text-slate-500 mt-1 block">{stats.totalTickets} total work entries</span>
                     </div>
 
                     {/* Labor Cost */}
-                    <div className="card p-4 bg-white border-2 border-slate-200 rounded-xl shadow-sm print:border-slate-300 print:p-2.5 print:shadow-none">
+                    <div className="card p-4 print:border-slate-300 print:p-2.5 print:shadow-none">
                         <div className="flex items-center justify-between mb-1">
-                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Total Labor Cost</span>
+                            <span className="text-xs font-semibold text-slate-500">Total Labor Cost</span>
                             <DollarSign className="w-4 h-4 text-emerald-600" />
                         </div>
-                        <div className="text-2xl font-black text-emerald-950">${stats.totalLaborCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                        <span className="text-[11px] text-emerald-700 font-semibold mt-0.5 block">Via Rate Card billing</span>
+                        <div className="text-2xl font-bold text-primary-950">${stats.totalLaborCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                        <span className="text-xs text-emerald-700 font-medium mt-1 block">Via Rate Card billing</span>
                     </div>
 
                     {/* Crew Members */}
-                    <div className="card p-4 bg-white border-2 border-slate-200 rounded-xl shadow-sm print:border-slate-300 print:p-2.5 print:shadow-none">
+                    <div className="card p-4 print:border-slate-300 print:p-2.5 print:shadow-none">
                         <div className="flex items-center justify-between mb-1">
-                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Total Active Crew</span>
+                            <span className="text-xs font-semibold text-slate-500">Total Active Crew</span>
                             <Users className="w-4 h-4 text-primary-600" />
                         </div>
-                        <div className="text-2xl font-black text-slate-950">{stats.activeWorkersCount} <span className="text-xs font-normal text-slate-500">workers</span></div>
-                        <span className="text-[11px] text-slate-500 mt-0.5 block">Across all trades</span>
+                        <div className="text-2xl font-bold text-primary-950">{stats.activeWorkersCount} <span className="text-xs font-normal text-slate-500">workers</span></div>
+                        <span className="text-xs text-slate-500 mt-1 block">Across all trades</span>
                     </div>
 
                     {/* Photos */}
-                    <div className="card p-4 bg-white border-2 border-slate-200 rounded-xl shadow-sm print:border-slate-300 print:p-2.5 print:shadow-none">
+                    <div className="card p-4 print:border-slate-300 print:p-2.5 print:shadow-none">
                         <div className="flex items-center justify-between mb-1">
-                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Site Evidence</span>
-                            <Camera className="w-4 h-4 text-accent-600" />
+                            <span className="text-xs font-semibold text-slate-500">Site Evidence</span>
+                            <Camera className="w-4 h-4 text-primary-600" />
                         </div>
-                        <div className="text-2xl font-black text-slate-950">{stats.totalPhotosCount} <span className="text-xs font-normal text-slate-500">photos</span></div>
-                        <span className="text-[11px] text-slate-500 mt-0.5 block">Visual audit records</span>
+                        <div className="text-2xl font-bold text-primary-950">{stats.totalPhotosCount} <span className="text-xs font-normal text-slate-500">photos</span></div>
+                        <span className="text-xs text-slate-500 mt-1 block">Visual audit records</span>
                     </div>
 
                     {/* Scope Flags / CO */}
-                    <div className="card p-4 bg-white border-2 border-slate-200 rounded-xl shadow-sm print:border-slate-300 print:p-2.5 print:shadow-none">
+                    <div className="card p-4 print:border-slate-300 print:p-2.5 print:shadow-none">
                         <div className="flex items-center justify-between mb-1">
-                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700">Flagged / COs</span>
+                            <span className="text-xs font-semibold text-amber-700">Flagged / COs</span>
                             <AlertTriangle className="w-4 h-4 text-amber-600" />
                         </div>
-                        <div className="text-2xl font-black text-amber-950">{stats.flaggedCount} <span className="text-xs font-normal text-slate-500">items</span></div>
-                        <span className="text-[11px] text-amber-800 font-semibold mt-0.5 block">Potential Change Orders</span>
+                        <div className="text-2xl font-bold text-amber-900">{stats.flaggedCount} <span className="text-xs font-normal text-slate-500">items</span></div>
+                        <span className="text-xs text-amber-700 font-medium mt-1 block">Potential Change Orders</span>
                     </div>
                 </div>
             )}
@@ -412,15 +412,15 @@ ${workerLines}`;
             </div>
 
             {/* GC-TO-CUSTOMER PROGRESS REPORT */}
-            <div className="card p-5 sm:p-7 bg-white border-2 border-primary-200 rounded-2xl shadow-md space-y-5 print:border-0 print:shadow-none print:p-0 print:space-y-4">
+            <div className="card p-5 sm:p-6 space-y-5 print:border-0 print:shadow-none print:p-0 print:space-y-4">
                 
                 {/* Header: From [Start] to [End] */}
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-slate-100 pb-4 print:border-b print:border-slate-300 print:pb-2">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-100 pb-4 print:border-b print:border-slate-300 print:pb-2">
                     <div>
-                        <span className="text-xs font-black uppercase tracking-wider text-primary-600 block mb-1">
+                        <span className="text-xs font-bold uppercase tracking-wider text-primary-600 block mb-1">
                             {projectName ? `${projectName} — Progress Report` : 'Project Progress Report'}
                         </span>
-                        <h2 className="text-xl sm:text-2xl font-black text-slate-950 tracking-tight flex items-center gap-2">
+                        <h2 className="text-xl font-bold text-primary-950 tracking-tight flex items-center gap-2">
                             <Calendar className="w-5 h-5 text-primary-600 print:hidden" />
                             From {report?.period || 'Selected Timeframe'}
                         </h2>
@@ -504,11 +504,11 @@ ${workerLines}`;
                                     {report.workerReports.map((w, idx) => (
                                         <div 
                                             key={idx} 
-                                            className="p-4 bg-white border-2 border-slate-200 hover:border-primary-300 rounded-xl flex flex-col sm:flex-row justify-between items-start gap-3 transition-colors shadow-sm print:border-slate-300 print:shadow-none print:break-inside-avoid print:p-3 print:mb-2"
+                                            className="p-4 bg-white border border-slate-200 hover:border-primary-300 rounded-xl flex flex-col sm:flex-row justify-between items-start gap-3 transition-colors shadow-sm print:border-slate-300 print:shadow-none print:break-inside-avoid print:p-3 print:mb-2"
                                         >
                                             <div className="flex-1 space-y-2">
                                                 <div className="flex items-center gap-2 flex-wrap">
-                                                    <span className="text-sm font-black text-slate-950">{w.workerName}</span>
+                                                    <span className="text-sm font-bold text-primary-950">{w.workerName}</span>
                                                     <span className="badge-primary">
                                                         {w.role}
                                                     </span>

@@ -1,12 +1,14 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import { PageHeader } from '../components/PageHeader';
 import { EditModal, EditField } from '../components/EditModal';
 import { TicketDrawer, Bucket } from '../components/TicketDrawer';
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
 import { useConfirm } from '../lib/confirm';
 import {
+    ClipboardList,
     SquareChevronLeft,
     SquareChevronRight,
     Search,
@@ -454,17 +456,27 @@ export function Tickets() {
 
     return (
         <Layout>
-            <div className="flex flex-1 flex-col pt-3 xl:min-h-0 xl:overflow-hidden">
-                
+            <div className="flex flex-1 flex-col w-full space-y-4 xl:min-h-0 xl:overflow-hidden">
                 {/* 1. Page Header & Actions */}
-                <div className="flex-shrink-0 mb-2">
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-                        <div>
-                            <h1 className="text-xl sm:text-2xl font-bold text-primary-950 tracking-tight">Daily Work Logs</h1>
-                            <p className="text-xs text-slate-500">Capture, verify, and classify inbound field tickets</p>
-                        </div>
+                <PageHeader
+                    className="flex-shrink-0"
+                    icon={ClipboardList}
+                    title="Work logs"
+                    subtitle="Capture, verify, and classify inbound field tickets."
+                    actions={
+                        <>
+                            <button
+                                type="button"
+                                onClick={fetchBuckets}
+                                disabled={refreshing}
+                                className="btn-secondary btn-sm"
+                                style={refreshing ? { cursor: 'wait' } : {}}
+                                title="Refresh work logs"
+                            >
+                                <RotateCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                                <span>{refreshing ? 'Loading...' : 'Refresh'}</span>
+                            </button>
 
-                        <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
                             {selectionMode ? (
                                 <>
                                     <button 
@@ -487,28 +499,16 @@ export function Tickets() {
                             ) : (
                                 <button 
                                     type="button"
-                                    className="btn-secondary btn-sm" 
+                                    className="btn-primary btn-sm" 
                                     onClick={() => setSelectionMode(true)}
                                 >
-                                    <PlusCircle className="w-3.5 h-3.5 text-accent-700" />
+                                    <PlusCircle className="w-3.5 h-3.5" />
                                     Select for CO Packet
                                 </button>
                             )}
-
-                            <button
-                                type="button"
-                                onClick={fetchBuckets}
-                                disabled={refreshing}
-                                className="btn-primary btn-sm"
-                                style={refreshing ? { cursor: 'wait' } : {}}
-                                title="Refresh work logs"
-                            >
-                                <RotateCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-                                <span>{refreshing ? 'Loading...' : 'Refresh'}</span>
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                        </>
+                    }
+                />
 
                 {/* Search and filters */}
                 <div className="bg-white rounded-xl p-2 px-3 mb-2 flex-shrink-0 shadow-sm border border-primary-200">

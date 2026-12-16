@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import { PageHeader } from '../components/PageHeader';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
 import { useConfirm } from '../lib/confirm';
-import { PencilIcon, TrashIcon, FileText, MapPin } from 'lucide-react';
+import { FolderKanban, PencilIcon, Plus, RefreshCw, TrashIcon, FileText, MapPin } from 'lucide-react';
 import { SiteCrew } from './SiteCrew';
 
 interface Project {
@@ -378,37 +379,35 @@ export function Projects() {
 
     return (
         <Layout>
-            <div className="relative">
-                <div className="sticky top-0 z-10 bg-primary-50 pt-2 pb-3 mb-4">
-                    <div className="flex justify-between items-center gap-3 flex-wrap">
-                        <div>
-                            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">Sites</h1>
-                            <p className="text-xs text-slate-500 mt-0.5">Manage job sites, geofences, and assigned foremen.</p>
-                        </div>
-                        <div className="flex gap-2">
+            <div className="w-full space-y-5">
+                <PageHeader
+                    sticky
+                    icon={FolderKanban}
+                    title="Sites"
+                    subtitle="Manage job sites, geofences, and optional Site Digest Leads."
+                    actions={
+                        <>
                             <button
+                                type="button"
                                 onClick={() => fetchProjects()}
                                 disabled={refreshing}
                                 className="btn-secondary btn-sm"
                                 style={refreshing ? { cursor: 'wait' } : {}}
                             >
-                                {refreshing && (
-                                    <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                                    </svg>
-                                )}
+                                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                                 {refreshing ? 'Loading...' : 'Refresh'}
                             </button>
                             <button
+                                type="button"
                                 onClick={() => setShowForm(!showForm)}
                                 className="btn-primary btn-sm"
                             >
-                                {showForm ? 'Cancel' : '+ Add Site'}
+                                {!showForm && <Plus className="w-3.5 h-3.5" />}
+                                {showForm ? 'Cancel' : 'Add Site'}
                             </button>
-                        </div>
-                    </div>
-                </div>
+                        </>
+                    }
+                />
 
                 {/* Company GPS Site Check Toggle Banner (OM & SU with company) */}
                 {gpsEnabled !== null && (

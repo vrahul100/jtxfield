@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import { PageHeader } from '../components/PageHeader';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
 import { useConfirm } from '../lib/confirm';
-import { Check, Clock, TrashIcon, PencilIcon } from 'lucide-react';
+import { Check, Clock, Plus, RefreshCw, TrashIcon, PencilIcon, Users } from 'lucide-react';
 
 interface Member {
     id: number;
@@ -275,31 +276,26 @@ export function Members() {
 
     return (
         <Layout>
-            <div className="relative">
-                <div className="sticky top-0 z-10 bg-primary-50 pt-2 pb-3 mb-4">
-                    <div className="flex justify-between items-center gap-3 flex-wrap">
-                        <div>
-                            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">Crew directory</h1>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                                Manage crew members, foremen, GPS opt-ins, and Terms compliance.
-                            </p>
-                        </div>
-                        <div className="flex gap-2">
+            <div className="w-full space-y-5">
+                <PageHeader
+                    sticky
+                    icon={Users}
+                    title="Crew directory"
+                    subtitle="Manage crew members, Field Leads, GPS opt-ins, and Terms compliance."
+                    actions={
+                        <>
                             <button
+                                type="button"
                                 onClick={() => fetchMembers()}
                                 disabled={refreshing}
                                 className="btn-secondary btn-sm"
                                 style={refreshing ? { cursor: 'wait' } : {}}
                             >
-                                {refreshing && (
-                                    <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                                    </svg>
-                                )}
+                                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                                 {refreshing ? 'Loading...' : 'Refresh'}
                             </button>
                             <button
+                                type="button"
                                 onClick={() => {
                                     if (showAddForm) {
                                         setShowAddForm(false);
@@ -312,11 +308,12 @@ export function Members() {
                                 }}
                                 className="btn-primary btn-sm"
                             >
-                                {showAddForm ? 'Cancel' : '+ Invite worker'}
+                                {!showAddForm && <Plus className="w-3.5 h-3.5" />}
+                                {showAddForm ? 'Cancel' : 'Invite worker'}
                             </button>
-                        </div>
-                    </div>
-                </div>
+                        </>
+                    }
+                />
 
                 {/* Add/Edit Member Form */}
                 {(showAddForm || editingMember) && (

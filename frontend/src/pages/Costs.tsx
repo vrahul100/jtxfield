@@ -12,6 +12,7 @@ import {
     X,
 } from 'lucide-react';
 import { Layout } from '../components/Layout';
+import { PageHeader } from '../components/PageHeader';
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
 
@@ -286,35 +287,31 @@ export function Costs() {
 
     return (
         <Layout>
-            <div className="py-6 space-y-6">
-                {/* Header */}
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <div className="flex items-center gap-2">
-                            <Coins className="w-6 h-6 text-primary-700" />
-                            <h1 className="text-2xl font-bold text-primary-950">Usage & Costs</h1>
-                            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
-                                Admin COGS
-                            </span>
-                        </div>
-                        <p className="text-sm text-slate-600 mt-1">
-                            Per-conversation and per-interaction spend across Twilio, Groq, and OpenRouter.
-                        </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        <select
-                            aria-label="Filter by company"
-                            value={selectedNodeId}
-                            onChange={e => setSelectedNodeId(e.target.value)}
-                            className="rounded-lg border border-primary-200 bg-white px-3 py-2 text-sm text-primary-950"
-                        >
-                            <option value="all">All companies</option>
-                            {nodes.map(n => (
-                                <option key={n.id} value={String(n.id)}>
-                                    {n.name}
-                                </option>
-                            ))}
-                        </select>
+            <div className="w-full space-y-5">
+                <PageHeader
+                    icon={Coins}
+                    title="Usage & Costs"
+                    badge={
+                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
+                            Admin COGS
+                        </span>
+                    }
+                    subtitle="Per-conversation and per-interaction spend across Twilio, Groq, and OpenRouter."
+                    actions={
+                        <>
+                            <select
+                                aria-label="Filter by company"
+                                value={selectedNodeId}
+                                onChange={e => setSelectedNodeId(e.target.value)}
+                                className="rounded-lg border border-primary-200 bg-white px-3 py-1.5 text-xs font-semibold text-primary-950"
+                            >
+                                <option value="all">All companies</option>
+                                {nodes.map(n => (
+                                    <option key={n.id} value={String(n.id)}>
+                                        {n.name}
+                                    </option>
+                                ))}
+                            </select>
 
                         <div className="inline-flex rounded-lg border border-primary-200 bg-white p-0.5">
                             {[
@@ -355,8 +352,9 @@ export function Costs() {
                             <RefreshCw className={`w-3.5 h-3.5 ${reconciling ? 'animate-spin' : ''}`} />
                             Reconcile Twilio
                         </button>
-                    </div>
-                </div>
+                        </>
+                    }
+                />
 
                 {/* KPI Strip */}
                 <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">

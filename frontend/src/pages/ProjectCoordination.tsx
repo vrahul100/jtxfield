@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import { PageHeader } from '../components/PageHeader';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
 import { api } from '../lib/api';
-import { Loader2 } from 'lucide-react';
+import { ArrowLeft, FolderKanban, RefreshCw } from 'lucide-react';
 
 interface Goal {
     id: number;
@@ -91,20 +92,29 @@ export function ProjectCoordination() {
 
     const goals: Goal[] | null = data?.goals ? sortGoals(data.goals) : data ? data.goals : null;
 
-    return <Layout><div className="mx-auto w-full max-w-6xl space-y-5 pb-12">
-        <Link to="/projects" className="text-sm font-semibold text-primary-700 hover:text-primary-800 hover:underline">← Sites</Link>
+    return <Layout><div className="w-full space-y-5">
+        <PageHeader
+            icon={FolderKanban}
+            title={data?.project.name ?? 'Project activity'}
+            subtitle="Active goals, watchlists, and recent crew coordination updates."
+            back={
+                <Link to="/projects" className="btn-secondary btn-sm">
+                    <ArrowLeft className="w-3.5 h-3.5" /> Sites
+                </Link>
+            }
+            actions={
+                <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => setRefresh((n) => n + 1)}
+                    disabled={refreshing}
+                >
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                    {refreshing ? 'Loading...' : 'Refresh'}
+                </button>
+            }
+        />
         {id && <ProjectViewTabs projectId={id} />}
-        <header className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">{data?.project.name ?? 'Project activity'}</h1>
-            <button
-                className="btn-secondary btn-sm disabled:opacity-60"
-                onClick={() => setRefresh((n) => n + 1)}
-                disabled={refreshing}
-            >
-                {refreshing && <Loader2 className="w-4 h-4 animate-spin" />}
-                Refresh
-            </button>
-        </header>
         {error && <p role="alert" className="card p-4 text-rose-700 bg-rose-50 border-rose-200">{error}</p>}
         {!error && !data && <p role="status" className="text-slate-600">Loading project…</p>}
         {data && <div className="grid items-start gap-5 lg:grid-cols-[2fr_3fr]">

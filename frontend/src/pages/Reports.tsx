@@ -1,9 +1,11 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import { PageHeader } from '../components/PageHeader';
 import { api } from '../lib/api';
 import { ProjectProgressReportView } from '../components/ProjectProgressReportView';
 import { 
+    ChartBar,
     FileText, 
     FolderKanban, 
     Users, 
@@ -142,41 +144,36 @@ export function Reports() {
 
     return (
         <Layout>
-            <div className="relative space-y-6 max-w-7xl w-full mx-auto pb-16 px-2 sm:px-4">
-                
-                {/* Page Header */}
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-200 pb-4 pt-1 print:hidden">
-                    <div>
-                        <h1 className="text-2xl sm:text-3xl font-black text-slate-950 tracking-tight">
-                            Reports & Analytics
-                        </h1>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                            Executive project progress summaries, labor rollups, and crew activity reporting.
-                        </p>
-                    </div>
-
-                    {activeTab !== 'project-report' && (
-                        <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
-                            <select
-                                value={dateRange}
-                                onChange={(e) => setDateRange(e.target.value)}
-                                className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-primary-500 cursor-pointer shadow-sm"
-                            >
-                                <option value="week">Last 7 Days</option>
-                                <option value="month">Last 30 Days</option>
-                                <option value="quarter">Last 90 Days</option>
-                            </select>
-                            <button
-                                onClick={() => setRefreshTrigger(prev => prev + 1)}
-                                disabled={refreshing}
-                                className="btn-primary btn-sm shadow-sm"
-                            >
-                                <RotateCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-                                <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
-                            </button>
-                        </div>
-                    )}
-                </div>
+            <div className="w-full space-y-5">
+                <PageHeader
+                    icon={ChartBar}
+                    title="Reports & Analytics"
+                    subtitle="Executive project progress summaries, labor rollups, and crew activity reporting."
+                    actions={
+                        activeTab !== 'project-report' ? (
+                            <>
+                                <select
+                                    value={dateRange}
+                                    onChange={(e) => setDateRange(e.target.value)}
+                                    className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-primary-500 cursor-pointer shadow-sm"
+                                >
+                                    <option value="week">Last 7 Days</option>
+                                    <option value="month">Last 30 Days</option>
+                                    <option value="quarter">Last 90 Days</option>
+                                </select>
+                                <button
+                                    type="button"
+                                    onClick={() => setRefreshTrigger(prev => prev + 1)}
+                                    disabled={refreshing}
+                                    className="btn-secondary btn-sm"
+                                >
+                                    <RotateCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                                    <span>{refreshing ? 'Loading...' : 'Refresh'}</span>
+                                </button>
+                            </>
+                        ) : undefined
+                    }
+                />
 
                 {/* Primary Navigation Tabs */}
                 <div className="border-b border-slate-200 print:hidden">

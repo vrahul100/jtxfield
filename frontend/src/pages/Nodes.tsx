@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Building2, FolderKanban, MapPin, Plus, RefreshCw, UserCheck, Users } from 'lucide-react';
 import { Layout } from '../components/Layout';
+import { PageHeader } from '../components/PageHeader';
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
 import { useConfirm } from '../lib/confirm';
@@ -137,37 +138,33 @@ export function Nodes() {
 
     return (
         <Layout>
-            <div className="py-6 space-y-6">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <h1 className="text-2xl font-bold text-primary-950 flex items-center gap-2">
-                            <Building2 className="w-6 h-6 text-primary-700" />
-                            Nodes
-                        </h1>
-                        <p className="text-sm text-slate-600 mt-1">
-                            Manage contractor companies, optional GPS site check defaults, and chat context windows.
-                        </p>
-                    </div>
-                    <div className="flex gap-2">
-                        <button
-                            type="button"
-                            onClick={() => fetchNodes()}
-                            disabled={refreshing}
-                            className="btn-secondary btn-sm"
-                        >
-                            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-                            {refreshing ? 'Loading...' : 'Refresh'}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => (showForm ? resetForm() : setShowForm(true))}
-                            className="btn-primary btn-sm"
-                        >
-                            {!showForm && <Plus className="w-3.5 h-3.5" />}
-                            {showForm ? 'Cancel' : 'Add Node'}
-                        </button>
-                    </div>
-                </div>
+            <div className="w-full space-y-5">
+                <PageHeader
+                    icon={Building2}
+                    title="Nodes"
+                    subtitle="Manage contractor companies, optional GPS site check defaults, and chat context windows."
+                    actions={
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => fetchNodes()}
+                                disabled={refreshing}
+                                className="btn-secondary btn-sm"
+                            >
+                                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                                {refreshing ? 'Loading...' : 'Refresh'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => (showForm ? resetForm() : setShowForm(true))}
+                                className="btn-primary btn-sm"
+                            >
+                                {!showForm && <Plus className="w-3.5 h-3.5" />}
+                                {showForm ? 'Cancel' : 'Add Node'}
+                            </button>
+                        </>
+                    }
+                />
 
                 {/* Node Form */}
                 {showForm && (

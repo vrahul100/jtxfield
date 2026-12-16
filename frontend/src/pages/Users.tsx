@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Check, Clock, Plus, RefreshCw, Shield } from 'lucide-react';
 import { Layout } from '../components/Layout';
+import { PageHeader } from '../components/PageHeader';
 import { api } from '../lib/api';
 import { useConfirm } from '../lib/confirm';
 import { useToast } from '../lib/toast';
@@ -154,37 +155,33 @@ export function Users() {
 
     return (
         <Layout>
-            <div className="py-6 space-y-6">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <h1 className="text-2xl font-bold text-primary-950 flex items-center gap-2">
-                            <Shield className="w-6 h-6 text-primary-700" />
-                            Users
-                        </h1>
-                        <p className="text-sm text-slate-600 mt-1">
-                            Manage Office logins (Boss & delegated Office Managers scoped to one company) and platform Super Users (SU).
-                        </p>
-                    </div>
-                    <div className="flex gap-2">
-                        <button
-                            type="button"
-                            onClick={() => fetchData()}
-                            disabled={refreshing}
-                            className="btn-secondary btn-sm"
-                        >
-                            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-                            {refreshing ? 'Loading...' : 'Refresh'}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => (showForm ? resetForm() : setShowForm(true))}
-                            className="btn-primary btn-sm"
-                        >
-                            {!showForm && <Plus className="w-3.5 h-3.5" />}
-                            {showForm ? 'Cancel' : 'Add User'}
-                        </button>
-                    </div>
-                </div>
+            <div className="w-full space-y-5">
+                <PageHeader
+                    icon={Shield}
+                    title="Users"
+                    subtitle="Manage Office logins (Boss & delegated Office Managers scoped to one company) and platform Super Users (SU)."
+                    actions={
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => fetchData()}
+                                disabled={refreshing}
+                                className="btn-secondary btn-sm"
+                            >
+                                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                                {refreshing ? 'Loading...' : 'Refresh'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => (showForm ? resetForm() : setShowForm(true))}
+                                className="btn-primary btn-sm"
+                            >
+                                {!showForm && <Plus className="w-3.5 h-3.5" />}
+                                {showForm ? 'Cancel' : 'Add User'}
+                            </button>
+                        </>
+                    }
+                />
 
                 {/* User Form */}
                 {showForm && (

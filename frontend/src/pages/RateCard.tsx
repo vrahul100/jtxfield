@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import { PageHeader } from '../components/PageHeader';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
@@ -246,59 +247,55 @@ export function RateCard() {
 
     return (
         <Layout>
-            <div className="flex-1 flex flex-col min-h-0 overflow-y-auto space-y-6 max-w-6xl w-full mx-auto">
-                
-                {/* Header */}
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-200 pb-4">
-                    <div>
-                        <div className="flex items-center gap-2.5">
-                            <div className="w-9 h-9 rounded-lg bg-primary-100 flex items-center justify-center text-primary-700">
-                                <BadgeDollarSign className="w-5 h-5" />
-                            </div>
-                            <div>
-                                <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Rate Card</h1>
-                                <p className="text-xs text-slate-500">
-                                    Set standard hourly billing rates per worker role for {nodeName ? <span className="font-semibold text-slate-700">{nodeName}</span> : 'your company'}
-                                </p>
-                            </div>
-                        </div>
-                    </div>
+            <div className="w-full space-y-5">
+                <PageHeader
+                    icon={BadgeDollarSign}
+                    title="Rate Card"
+                    subtitle={
+                        <>
+                            Set standard hourly billing rates per worker role for{' '}
+                            {nodeName ? <span className="font-semibold text-slate-800">{nodeName}</span> : 'your company'}.
+                        </>
+                    }
+                    actions={
+                        <>
+                            {user?.role === 'SU' && nodes.length > 0 && (
+                                <div className="flex items-center gap-2">
+                                    <Building2 className="w-4 h-4 text-slate-400" />
+                                    <select
+                                        value={selectedNodeId || ''}
+                                        onChange={(e) => setSelectedNodeId(parseInt(e.target.value))}
+                                        className="input-field text-xs h-8 py-1"
+                                    >
+                                        {nodes.map(n => (
+                                            <option key={n.id} value={n.id}>{n.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
 
-                    <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
-                        {user?.role === 'SU' && nodes.length > 0 && (
-                            <div className="flex items-center gap-2">
-                                <Building2 className="w-4 h-4 text-slate-400" />
-                                <select
-                                    value={selectedNodeId || ''}
-                                    onChange={(e) => setSelectedNodeId(parseInt(e.target.value))}
-                                    className="input-field text-xs h-9 py-1"
-                                >
-                                    {nodes.map(n => (
-                                        <option key={n.id} value={n.id}>{n.name}</option>
-                                    ))}
-                                </select>
-                            </div>
-                        )}
+                            <button
+                                type="button"
+                                onClick={fetchRateCardData}
+                                disabled={refreshing}
+                                className="btn-secondary btn-sm"
+                                title="Refresh rate card"
+                            >
+                                <RotateCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                                <span>{refreshing ? 'Loading...' : 'Refresh'}</span>
+                            </button>
 
-                        <button
-                            onClick={fetchRateCardData}
-                            disabled={refreshing}
-                            className="btn-secondary btn-sm"
-                            title="Refresh rate card"
-                        >
-                            <RotateCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-                            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
-                        </button>
-
-                        <button
-                            onClick={handleOpenAddModal}
-                            className="btn-primary btn-sm shadow-sm"
-                        >
-                            <Plus className="w-4 h-4" />
-                            <span>Add Role Rate</span>
-                        </button>
-                    </div>
-                </div>
+                            <button
+                                type="button"
+                                onClick={handleOpenAddModal}
+                                className="btn-primary btn-sm"
+                            >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Add Role Rate</span>
+                            </button>
+                        </>
+                    }
+                />
 
                 {/* Top Banner: Default Base Rate Card */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { ArrowUpRight, Camera, ChevronRight, ClipboardCheck, MessageCircle, Mic, RefreshCw, UserPlus } from 'lucide-react';
+import { ArrowUpRight, Camera, ChevronRight, ClipboardCheck, LayoutDashboard, MessageCircle, Mic, RefreshCw, UserPlus } from 'lucide-react';
 import { Layout } from '../components/Layout';
+import { PageHeader } from '../components/PageHeader';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
 
@@ -180,26 +181,27 @@ export function CrewDesk() {
     const reload = () => setRefresh(value => value + 1);
 
     return (
-        <Layout showBilling={false}>
-            <div className="mx-auto w-full max-w-6xl space-y-5 pb-8 pt-4 sm:space-y-6 sm:pt-7">
-                <header className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                        <h1 className="text-3xl font-bold tracking-tight text-primary-950">Crew desk</h1>
-                        {workspace && <p className="mt-1 text-sm text-slate-600">{workspace.name}</p>}
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                        {current?.whatsappUrl && (
-                            <a href={current.whatsappUrl} target="_blank" rel="noopener noreferrer"
-                                className="btn-secondary btn-md min-h-11 border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100">
-                                <MessageCircle className="h-4 w-4" aria-hidden="true" /> Open WhatsApp <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                            </a>
-                        )}
-                        <button type="button" className="btn-secondary btn-md min-h-11" disabled={loading} onClick={reload}>
-                            <RefreshCw className={`h-4 w-4 ${loading ? 'motion-safe:animate-spin' : ''}`} aria-hidden="true" />
-                            Refresh
-                        </button>
-                    </div>
-                </header>
+        <Layout>
+            <div className="w-full space-y-5">
+                <PageHeader
+                    icon={LayoutDashboard}
+                    title="Crew desk"
+                    subtitle={workspace ? `Live field activity and daily overview for ${workspace.name}.` : 'Live field activity and daily overview.'}
+                    actions={
+                        <>
+                            {current?.whatsappUrl && (
+                                <a href={current.whatsappUrl} target="_blank" rel="noopener noreferrer"
+                                    className="btn-secondary btn-sm border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100">
+                                    <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" /> Open WhatsApp <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                                </a>
+                            )}
+                            <button type="button" className="btn-secondary btn-sm" disabled={loading} onClick={reload}>
+                                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'motion-safe:animate-spin' : ''}`} aria-hidden="true" />
+                                {loading ? 'Loading...' : 'Refresh'}
+                            </button>
+                        </>
+                    }
+                />
 
                 {user?.role === 'SU' && (
                     <label className="block max-w-sm text-sm font-semibold text-slate-700">

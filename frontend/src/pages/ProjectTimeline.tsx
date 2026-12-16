@@ -1,9 +1,10 @@
 import { useParams, useNavigate } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import { PageHeader } from '../components/PageHeader';
 import { useAuth } from '../hooks/useAuth';
 import { ProjectProgressReportView } from '../components/ProjectProgressReportView';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, FolderKanban } from 'lucide-react';
 
 export function ProjectTimeline() {
     const { id } = useParams<{ id: string }>();
@@ -12,18 +13,22 @@ export function ProjectTimeline() {
 
     return (
         <Layout>
-            <div className="flex-1 flex flex-col min-h-0 overflow-y-auto space-y-6 max-w-7xl w-full mx-auto pb-16 px-2 sm:px-4">
-                {/* Back to Reports navigation header */}
-                <div className="flex items-center gap-3 pt-2 print:hidden">
-                    <button
-                        onClick={() => navigate('/reports')}
-                        className="btn-secondary btn-sm"
-                        title="Back to Reports"
-                    >
-                        <ArrowLeft className="w-4 h-4" />
-                        <span>Back to Reports</span>
-                    </button>
-                </div>
+            <div className="w-full space-y-5">
+                <PageHeader
+                    icon={FolderKanban}
+                    title="Site timeline & progress report"
+                    subtitle="Chronological daily rollups, crew activity, and photographic evidence."
+                    back={
+                        <button
+                            type="button"
+                            onClick={() => navigate('/projects')}
+                            className="btn-secondary btn-sm"
+                        >
+                            <ArrowLeft className="w-3.5 h-3.5" />
+                            <span>Sites</span>
+                        </button>
+                    }
+                />
 
                 {id && <ProjectViewTabs projectId={id} />}
 
