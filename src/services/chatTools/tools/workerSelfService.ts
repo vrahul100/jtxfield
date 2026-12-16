@@ -17,10 +17,10 @@ export function parseWorkerSelfServiceCommand(text: string): WorkerSelfServiceMa
     if (!raw) return null;
 
     // 1. Hours queries: "TOTAL", "TOTAL HOY", "my hours", "my hours this week", "mis horas", "how many hours did i log"
-    if (/^(?:total\s+hoy|my\s+hours(?:\s+today)?|hours\s+today|how\s+many\s+hours(?:\s+(?:did\s+i\s+log|do\s+i\s+have))?(?:\s+today)?|m[ie]s\s+horas(?:\s+hoy)?|cu[aá]ntas\s+horas\s+(?:llevo|tengo)(?:\s+hoy)?)[.!?]*$/i.test(raw)) {
+    if (/^(?:total\s+hoy|my[,\s]+hours(?:\s+today)?|hours\s+today|how\s+many\s+hours(?:\s+(?:did\s+i\s+log|do\s+i\s+have))?(?:\s+today)?|m[ie]s[,\s]+horas(?:\s+hoy)?|cu[aá]ntas\s+horas\s+(?:llevo|tengo)(?:\s+hoy)?)[.!?]*$/i.test(raw)) {
         return { kind: 'my_hours', period: 'today' };
     }
-    if (/^(?:total|my\s+hours\s+(?:this\s+week|for\s+the\s+week|weekly)|hours\s+this\s+week|how\s+many\s+hours\s+(?:did\s+i\s+log\s+)?this\s+week|m[ie]s\s+horas\s+(?:esta\s+semana|de\s+la\s+semana)|cu[aá]ntas\s+horas\s+(?:llevo|tengo)\s+esta\s+semana)[.!?]*$/i.test(raw)) {
+    if (/^(?:total|my[,\s]+hours\s+(?:this\s+week|for\s+the\s+week|weekly)|hours\s+this\s+week|how\s+many\s+hours\s+(?:did\s+i\s+log\s+)?this\s+week|m[ie]s[,\s]+horas\s+(?:esta\s+semana|de\s+la\s+semana)|cu[aá]ntas\s+horas\s+(?:llevo|tengo)\s+esta\s+semana)[.!?]*$/i.test(raw)) {
         return { kind: 'my_hours', period: 'week' };
     }
 

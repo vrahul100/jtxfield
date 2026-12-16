@@ -1736,4 +1736,46 @@ describe('M2 Crew Coordinator & Intake Harness', () => {
         // 5. Dotted acronym ("R.V.") also resolves cleanly
         expect(matchProjectInText('change project on ticket 41 to R.V.', projects)?.name).toBe('RV Home project');
     });
+
+    it('rejects garbled standalone voice notes without creating junk PENDING_HOURS drafts', async () => {
+        const projects: CrewProjectInfo[] = [
+            { scopeRef: '1', projectId: 1, name: 'Hillsdale Mall Expansion', aliases: [] },
+        ];
+        const { coordinator, domain } = setupHarness({ projects });
+        const worker: CrewMemberProfile = {
+            id: 21,
+            nodeId: 1,
+            name: 'rv',
+            role: 'crew',
+            language: 'en',
+            assignedScopeRefs: ['1'],
+        };
+        const t0 = new Date('2026-12-16T17:27:00.000Z');
+
+        const garbled = await coordinator.processTurn({
+            actor: worker,
+            text: 'Entity math, then you go in.',
+            audioRefs: ['https://media.example/garbled.ogg'],
+            messageSid: 'SM-garbled-1',
+            now: t0,
+        });
+        expect(garbled.handled).toBe(true);
+        expect(garbled.nonWorkChatter).toBe(true);
+        expect(garbled.ticketId).toBeUndefined();
+        expect(garbled.reply).toContain('I heard: "Entity math, then you go in."');
+        expect(await domain.listMemberTickets(1, 21)).toHaveLength(0);
+
+        // Valid trade voice note without hours still opens a draft and asks for hours
+        const validVoice = await coordinator.processTurn({
+            actor: worker,
+            text: 'Pulling electrical conduit upstairs',
+            audioRefs: ['https://media.example/work.ogg'],
+            messageSid: 'SM-work-voice-2',
+            now: new Date(t0.getTime() + 10_000),
+        });
+        expect(validVoice.handled).toBe(true);
+        expect(validVoice.nonWorkChatter).toBeUndefined();
+        expect(validVoice.lifecycleState).toBe('PENDING_HOURS');
+        expect(validVoice.reply).toContain('How many hours');
+    });
 });

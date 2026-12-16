@@ -76,7 +76,16 @@ flowchart TD
 
 ---
 
-## 3. The 4 Invariants
+## 3. Predictable 4-Lane Conversation Model & Invariants
+
+Every inbound message enters **one** deterministic lane in strict priority order so interleaved chats never loop or drop data:
+
+1. **Lane 1 — Explicit Commands & `#ticket` Edits (Always Win):** `UNDO`, `0 / Cancel / Do nothing`, `My hours / Mis horas`, `My tickets`, `Help`, `Terms`, `Translate`, `Location ON/OFF`, and explicit `#<id>` edits. Always execute immediately and clear any stale disambiguation menu.
+2. **Lane 2 — Direct Reply to a Live Prompt:** Short answers (`"1"`, `"2"`, `"4"`, `"yes"`, `"create a new ticket"`, `"0"`) to an active prompt. Sending an unrelated new work message or command supersedes any abandoned prompt cleanly.
+3. **Lane 3 — Work Log Intake (Bias to New Ticket + `UNDO`):** Any message with hours, a photo, or a work description without `#id` creates a **new ticket** (or attaches to a 90s photo burst) instead of interrupting with an old-ticket menu. Multi-ticket disambiguation only fires for bare numbers across 2+ `PENDING_HOURS` drafts or explicit correction phrases (`"actually make it 5h"`, `"wrong hours"`), and always includes **`Create a new ticket`** (lossless resume of saved text/hours) + **`0. Do nothing / Cancel`**. Garbled standalone voice notes with no hours, site, or work keywords echo the transcript instead of creating junk drafts.
+4. **Lane 4 — Conversational Q&A & Boss Ops:** Read-only Q&A, fluid Boss Asks, crew relays, and `YES/NO`-confirmed destructive site/roster operations.
+
+### The 4 Invariants
 
 1. **Worker-stated hours only; zero foreign payroll edits.**
    - Hours stay empty (`PENDING_HOURS`) until the worker states a number—never defaulted to 8h. Progress-only updates (`"Frame checked at noon"`) emit `EvidenceEvent` with `hours: null` and `0` timesheet hours.

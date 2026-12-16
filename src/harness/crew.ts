@@ -610,6 +610,22 @@ function isGreetingMessage(text: string): boolean {
     return NON_WORK_GREETINGS.has(clean);
 }
 
+const STANDALONE_VOICE_WORK_RE =
+    /\b(?:drywall|electrical|electric|plumbing|framing|masonry|concrete|roofing|painting|paint|tiling|tile|trench|trenching|conduit|wire|wiring|panel|breaker|pipe|piping|rebar|gate|fence|fencing|yard|cleanup|clean\s+up|install(?:ed|ing)?|repair(?:ed|ing)?|fix(?:ed|ing)?|dig(?:ging)?|dug|pour(?:ed|ing)?|patch(?:ed|ing)?|hang(?:ing)?|hung|pull(?:ed|ing)?|rough[\s-]?in|roughing|demo(?:lition)?|sheetrock|grout|lumber|scaffolding|wall|floor|roof|door|window|tablaroca|el[eé]ctric[oa]|plomer[ií]a|concreto|pintura|pintando|zanja|cable(?:ado)?|puerta|cerca|techo|piso|limpieza|limpiando|instala(?:r|ndo|do)|repara(?:r|ndo|do)|arregla(?:r|ndo|do)|excava(?:r|ndo|do)|jalando|termin(?:amos|[eé]|ado)|trabaj(?:ando|amos|[eé]|o))\b/i;
+
+function formatUnrecognizedVoiceReply(lang: 'en' | 'es', transcript: string): string {
+    const clean = transcript.trim();
+    if (!clean) {
+        return lang === 'es'
+            ? 'No pude escuchar bien tu nota de voz — intenta de nuevo o escribe tu reporte (ej. "4 horas de tablaroca en Westside").'
+            : 'Couldn\'t hear your voice note clearly — please try again or type your update (e.g. "4 hours drywall at Westside").';
+    }
+    const snippet = clean.length > 90 ? `${clean.slice(0, 87)}...` : clean;
+    return lang === 'es'
+        ? `Escuché: "${snippet}" — no lo entendí como reporte de trabajo. Di p. ej. "4 horas de eléctrico en Westside", o "Mis horas".`
+        : `I heard: "${snippet}" — didn't catch that as a work log. Say e.g. "4 hours electrical at Westside", or "My hours".`;
+}
+
 function formatNonWorkReply(lang: 'en' | 'es'): string {
     return lang === 'es'
         ? 'Recibí tu mensaje — no se creó ningún ticket. Para registrar trabajo, incluye tus horas, una foto o una actualización de avance (ej. "4 horas tablaroca en Westside").'
@@ -3545,13 +3561,19 @@ export class CrewCoordinator {
         }
 
         // 9B-guard. Allowlist gate: only create a work-log ticket when the turn has a concrete
-        // deterministic work signal (stated hours, media/audio, or progress/blocker/readiness)
+        // deterministic work signal (stated hours, photo media, progress/blocker/readiness,
+        // or a standalone voice note whose transcript actually describes field work / site)
         // OR Jev System 1 explicitly verified it as a field work report.
+        const isStandaloneVoice = audioRefs.length > 0 && mediaRefs.length === 0;
+        const voiceHasWorkSignal = isStandaloneVoice && (
+            matchProjectInText(text, projects) !== null
+            || STANDALONE_VOICE_WORK_RE.test(text)
+        );
         const hasConcreteWorkSignal =
             statedHours !== null
             || mediaRefs.length > 0
-            || audioRefs.length > 0
-            || progressOnly;
+            || progressOnly
+            || voiceHasWorkSignal;
         if (!hasConcreteWorkSignal && turn.workLogVerified !== true) {
             if (!replyToProviderId && mediaRefs.length === 0 && audioRefs.length === 0) {
                 const relay = await turn.tryBareRelayReply?.();
@@ -3561,7 +3583,7 @@ export class CrewCoordinator {
                 handled: true,
                 nonWorkChatter: true,
                 verdict: { decision: 'ALLOW_FREEFORM' },
-                reply: formatNonWorkReply(lang),
+                reply: isStandaloneVoice ? formatUnrecognizedVoiceReply(lang, text) : formatNonWorkReply(lang),
             });
         }
 

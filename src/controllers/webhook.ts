@@ -468,6 +468,23 @@ Your message has been saved. An admin will add you to your project soon!`;
     now: new Date(turnAt),
   });
   if (toolOutcome.handled) {
+    // Lane 1 escape: clear any stale disambiguation prompt so an interleaved command never leaves a ghost menu.
+    try {
+      const [nodeTz] = await sql<{ timezone: string | null }[]>`SELECT timezone FROM nodes WHERE id = ${member.company_id}`;
+      const sessionDate = zonedDayBounds(nodeTz?.timezone || 'UTC', new Date(turnAt)).label;
+      const existingSession = await storage.getSession({ ...tenant, memberId: member.id, sessionDate });
+      const pt = existingSession?.pendingTurn && typeof existingSession.pendingTurn === 'object' && !Array.isArray(existingSession.pendingTurn)
+        ? (existingSession.pendingTurn as Record<string, unknown>)
+        : null;
+      if (existingSession && pt?.kind === 'disambiguation') {
+        await storage.saveSession(
+          { ...existingSession, revision: existingSession.revision + 1, pendingTurn: null },
+          existingSession.revision,
+        );
+      }
+    } catch {
+      // Non-fatal in lightweight test mocks
+    }
     return completeAndReply(toolOutcome.reply);
   }
 
@@ -867,11 +884,17 @@ export async function evaluateSystem0AndJev(input: {
     t => t.ownerId === member.id
       && (t.lifecycleState === 'DRAFTING' || t.lifecycleState === 'PENDING_HOURS' || t.lifecycleState === 'PENDING_PROJECT'),
   );
+  const openPendingHoursCount = openTickets.filter(
+    t => t.ownerId === member.id && (t.lifecycleState === 'PENDING_HOURS' || t.lifecycleState === 'DRAFTING'),
+  ).length;
   const hasExplicitTicketRef = ticketIdFromText(intentText) !== null;
   const looksLikeTicketEdit =
     /\b(?:change(?!\s+order)|update\s+(?:my\s+|the\s+)?(?:hours|ticket|time|log)|correct\s+(?:my\s+|the\s+)?(?:hours|ticket|time)|fix\s+(?:my\s+|the\s+)?(?:hours|ticket|time|log|typo|mistake)|edit\s+(?:my\s+|the\s+)?(?:hours|ticket|time|log)|actually\s+make\s+it|make\s+it\s+\d|bump\s+(?:it|hours|that)|instead|wrong\s+(?:hours|project|site|ticket)|cambia(?:r)?\s+(?:las\s+horas|el\s+ticket|a\s+\d)|actualiza(?:r)?\s+(?:las\s+horas|el\s+ticket)|corrige|en\s+vez)\b/i.test(intentText)
     || hasExplicitTicketRef;
-  const isCleanNewWorkLog = extractHoursFromText(intentText) !== null && !hasOpenDrafts && !looksLikeTicketEdit;
+  const isBareHoursReply = /^\s*\d+(?:[.,]\d+)?\s*(?:h|hr|hrs|hour|hours|horas)?\s*[.!?]*$/i.test(intentText);
+  // Lane 3 default-to-new-ticket rule: any substantive work message with stated hours (and no explicit
+  // edit verb or bare-number ambiguity) bypasses Jev old-ticket disambiguation and creates a new ticket + UNDO.
+  const isCleanNewWorkLog = extractHoursFromText(intentText) !== null && !isBareHoursReply && !looksLikeTicketEdit;
 
   // Never let Jev hijack an explicit #ticket reference (e.g. "change that to #4" or "4 hours #14"):
   // CrewCoordinator Step 5 loads the exact ticket from Postgres (even from prior shifts) and handles it directly.
@@ -892,13 +915,12 @@ export async function evaluateSystem0AndJev(input: {
         }
       }
 
-      const hasStatedHours = extractHoursFromText(intentText) !== null;
       const isForemanOnlyClarify =
         jevOutcome.promptKey === 'clarify_recipient' || jevOutcome.promptKey === 'clarify_compound_intent';
       const canClarify = jevOutcome.status === 'clarify'
         && Boolean(jevOutcome.promptText)
         && (jevOutcome.candidates.length !== 1)
-        && (isForemanOnlyClarify || (hasOpenDrafts && hasStatedHours) || looksLikeTicketEdit)
+        && (isForemanOnlyClarify || (openPendingHoursCount >= 2 && isBareHoursReply) || looksLikeTicketEdit)
         && (!isForemanMember(member) || isForemanOnlyClarify);
 
       const terminalReply =
