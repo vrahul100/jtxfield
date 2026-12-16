@@ -1,264 +1,194 @@
-# Video demonstration — Spanglish, voice, and "get this done"
+# Live Demo & Voiceover Script — "Gloves On, Zero Jira" (Spanglish Voice + Digital Office Manager)
 
-Same three people as [chat-test-samples.md](./chat-test-samples.md). Same places.
+**Goal:** Show a contractor, ops manager, or investor the full power of **Jentyx Work** in **~3:45–4:00** — zero crew apps, authentic Spanglish voice notes, cross-language Boss-Ask ↔ Crew-Log glue, instant blocker escalation, and payroll-ready timesheets.
 
-- **Laptop:** Office, the boss. Work logs, the site's **Plan & Activity** tab, and the **AI Dispatcher** drawer. Office types. They are at a desk.
-- **Phone 1:** Mike, the Field Lead, on WhatsApp. No web login. Gloves on. He does not type.
-- **Phone 2:** David, crew, on WhatsApp. No web login. Gloves on. He does not type.
+### Cast & Screens
+- **Laptop (Main Screen Capture):** Office / Boss logged into Jentyx Web (**Crew Desk**, **Work Logs**, **Timesheets**, and the persistent **AI Dispatcher** drawer).
+- **Phone 1 (Picture-in-Picture / Side Frame):** **Mike** (Field Lead) on WhatsApp. No web login. Gloves on.
+- **Phone 2 (Picture-in-Picture / Side Frame):** **David** (Crew) on WhatsApp. No web login. Gloves on.
 
-A voice note with no caption is the whole message. The app transcribes it, reads the hours out of the words, and matches that transcript to the open ask on the site. The audio clip and the transcript sit on the ticket. Office can play the clip in Work logs.
-
-They speak the way a crew actually talks: Spanish and English in the same breath. The app still answers in the language saved on the person. Leave Mike, David, and Office on English for this take, so the receipts stay in English.
-
-About 6 minutes. Mike says what to get done. David never hears that message. His later voice note is tied to it on its own.
+> **Demo Superpower to Highlight:** Boss/Lead speaks **English** (or Spanglish). Crew speaks **Spanglish**. Neither opens a task board, neither types a ticket ID, and Jentyx quietly connects the dots like a sharp Office Manager.
 
 ---
 
-## How to send it with gloves
+## Pre-Flight Checklist (Before You Hit Record)
 
-Hold the microphone with a knuckle or the side of the glove. Speak. Release. Do not type a caption on that note. A caption skips the transcript, and the spoken words never become the update.
-
-Say the site name the way it is spelled, **Westside**, and say the work out loud (`rough-in eléctrico`). Those words are what tie the note to the ask. "Cuatro horas", "tres horas", and "dos horas" are read as 4h, 3h, and 2h. The reply takes a second longer than a text, because the note is transcribed first.
-
----
-
-## How a voice note connects to "get this done"
-
-Mike names the site and the job in one breath. He does not @ David.
-
-> En Westside, get the rough-in eléctrico done
-
-The app saves that as an ask on Westside: **"Get the rough-in eléctrico done"**. David is not texted.
-
-When David later speaks a work note on Westside, the transcript is compared with the open asks on that site. A match is written on his receipt, in the same message as the hours:
-
-| What David says | Tag on his receipt | What `goals` shows |
-| --- | --- | --- |
-| Hours plus the work (`rough-in eléctrico`) | `(🎯 Get the rough-in eléctrico done)` | In progress, with his hours and the log |
-| He is stuck (`esperando` or `waiting on`) | `(⚠️ Get the rough-in eléctrico done — blocked)` | Blocked, with his words. Mike gets a blocker note. |
-| He finished it (`terminamos`, `ya quedó`, `done with`) | `(✅ Get the rough-in eléctrico done)` | Done, with his name and the ticket |
-
-"Cuatro horas" with no work in the sentence does not attach. "Casi listo" and "todavía no" do not count as finished.
-
-Two jobs in one breath become two asks: "En Westside, get the rough-in done and fix the back gate." This take uses one.
+1. **Clean Westside state:** Make sure **Westside** (or **Hillsdale Mall Expansion** if shooting on Apex Builders — swap the site name consistently) has **no other open electrical/rough-in asks** so auto-matching is 100% unambiguous on camera.
+2. **24h WhatsApp window:** Send one test message from **Mike** and **David** within the last 24 hours so WhatsApp session replies deliver freely. Shoot before **6:00 PM** company time (quiet hours).
+3. **Blocker alert timing (Important!):** Blocker alerts to Mike's phone enqueue into `outbound_intents` and are dispatched by the harness tick. Before recording, set `HARNESS_SCHEDULER_ENABLED=true` and `HARNESS_TICK_INTERVAL_MS=5000` locally (or trigger `/api/internal/harness/tick` off-camera right after Scene 4) so Mike's phone buzzes within **2–5 seconds** instead of waiting up to 5 minutes.
+4. **Language settings:** Keep Mike, David, and Office on **English** so receipts and Office screens stay readable for an English-speaking audience while David speaks Spanglish.
+5. **Voice note hygiene:** Hold the mic, speak clearly, release — **no text caption** (a caption overrides voice transcription). Say the site name cleanly (**Westside**).
+6. **Pre-open tabs / verify refresh:** Have **Crew Desk** open on the laptop with the **AI Dispatcher** drawer collapsed or docked cleanly so you can toggle it smoothly.
 
 ---
 
-## Before you hit record
+## Pacing & Shot List (~3:50 Total)
 
-Same setup as the English take.
-
-1. Office is logged in. The drawer is Mike's thread.
-2. Mike is the Field Lead. David is crew, not assigned under Mike. **Westside** is an active site.
-3. David has sent the bot one note in the last 24 hours. A voice note counts. Shoot before 6:00 PM company time.
-4. Language preference for all three stays English.
-5. No other open ask on Westside is already about electrical or a rough-in. A second similar ask makes the match ambiguous on camera.
-6. The drawer refreshes about every 10 seconds. After a voice note, wait for the receipt, then give the drawer that beat, or hit refresh, before Office types `goals`.
-7. Rehearse the three voice notes once, off camera. If the site name comes back as something else, say "Westside" again, slower.
-
----
-
-## Shot list
-
-| Time | Who | What the viewer should see |
-| --- | --- | --- |
-| 0:00 | Mike, voice | He says what to get done at Westside. David is not texted. |
-| 0:25 | Office, drawer | The transcript of that note, labeled WhatsApp. |
-| 0:45 | David, voice | Hours and the work. The receipt names the ask. |
-| 1:25 | Office, drawer | `goals`. The ask is in progress, with David's hours. |
-| 1:50 | Office, Work logs | The ticket, with the voice clip and the transcript. |
-| 2:15 | David, voice | He is stuck. The receipt marks the ask blocked. |
-| 2:45 | Mike, WhatsApp | The blocker note, with David's name and ticket. |
-| 3:15 | David, voice | He says they finished it. The receipt marks the ask done. |
-| 3:45 | Office, drawer | `goals` shows it done, under David's name. |
+| Time | Screen | Beat | Why It Sells Jentyx |
+| :--- | :--- | :--- | :--- |
+| **0:00** | Crew Desk (Laptop) | Cold open: the contractor pain | Frames dollars lost to messy WhatsApp chats & missed hours |
+| **0:20** | Phone 1 (Mike, voice) | Mike sets today's ask with gloves on | Zero Jira, zero forms, David isn't spammed |
+| **0:50** | Phone 2 (David, voice) | David logs 4h in Spanglish | Cross-language auto-tie `(🎯 ...)` + `UNDO` safety |
+| **1:25** | Laptop (Crew Desk → Work Logs) | Live Site Ask rollup + play audio clip | Shows real SaaS polish: hours, audio playback, transcript, `🎯` chip |
+| **2:05** | Phone 2 → Phone 1 | David hits a blocker (`esperando el panel`) | Ask flips to `⚠️ Blocked`; Mike gets instant escalation with exact quote |
+| **2:45** | Phone 2 → AI Dispatcher | David finishes (`terminamos`, 2h) + natural Q&A | Ask closes `✅ Done` automatically; Boss asks *"How's Westside?"* |
+| **3:20** | Laptop (Timesheets) | Money shot: 9h payroll-ready + Off-Goal radar | Connects WhatsApp voice notes directly to billable dollars & Change Orders |
 
 ---
 
-## Scene 1 — Mike says what to get done (0:00)
+## Scene 0 — Cold Open (0:00–0:20)
 
-**On screen:** Mike's WhatsApp. Gloves on. David's phone is in frame and quiet.
+**On screen:** Laptop showing **Crew Desk** (clean, calm overview).
 
-**Say:** He does not take the gloves off. He holds the mic and says the site and the job.
+**Voiceover:**
+> *"Every trade contractor runs their business on WhatsApp—and every week, hours go missing, blockers get buried in group chats, and extra work never gets billed. Crews won't download another app, and nobody wants Jira on a jobsite. Watch what happens when Jentyx sits quietly between the field and the office—like a digital office manager."*
 
-**Mike says:**
+---
 
-> En Westside, get the rough-in eléctrico done
+## Scene 1 — Field Lead Sets Today's Ask, Gloves On (0:20–0:50)
 
-**App:**
+**On screen:** Phone 1 (**Mike's WhatsApp**). Phone 2 (**David's WhatsApp**) visible beside it, staying quiet.
 
-```
-🎯 Noted for Westside: "Get the rough-in eléctrico done" (#4). I'll tie incoming crew updates to it automatically.
+**Voiceover:**
+> *"It's morning. Mike, our field lead, doesn't take his gloves off and doesn't open a project tracker. He just holds the mic and says what needs to get done at Westside."*
+
+**Mike speaks (voice note, no caption):**
+> *"At Westside, finish the electrical rough-in."*
+
+**Expected App Reply (Mike):**
+```text
+🎯 Noted for Westside: "Finish the electrical rough-in" (#4). I'll tie incoming crew updates to it automatically.
 ```
 
-The title in quotes is the ask. The number is the one to read later. David still has nothing new.
+**Voiceover:**
+> *"Notice David's phone didn't buzz. No task assignment spam. Jentyx just wrote Mike's ask on the site's notepad."*
 
-If it asks `Which site is that for?`, the site name was missing from the transcript. Say the line again, with "Westside" slower.
-
----
-
-## Scene 2 — Office sees the ask (0:25)
-
-**On screen:** the AI Dispatcher drawer.
-
-**Say:** That voice note is already on the office desk, as text. Same thread. Labeled WhatsApp. Office did not type it.
-
-Wait for the refresh, or click the refresh icon. Point at Mike's line and the noted ask under it.
+*(Quick pan to Laptop **Crew Desk** — refresh if needed — point briefly at **"Finish the electrical rough-in"** sitting under **Active site asks** at `0h · 0 logs`.)*
 
 ---
 
-## Scene 3 — David reports the work out loud (0:45)
+## Scene 2 — Crew Logs Work in Spanglish, Zero Task Codes (0:50–1:25)
 
-**On screen:** David's WhatsApp. Gloves on.
+**On screen:** Phone 2 (**David's WhatsApp**). Gloves on.
 
-**Say:** He does not mention a goal, and he does not type. He says the hours, the work, and the site. Those are the same words Mike used.
+**Voiceover:**
+> *"Hours later, David finishes his morning run. He never saw Mike's message, doesn't know any goal ID, and speaks the way real crews actually talk—Spanglish, straight into WhatsApp."*
 
-**David says:**
+**David speaks (voice note, no caption):**
+> *"Cuatro horas jalando rough-in eléctrico en Westside."*
 
-> Cuatro horas jalando rough-in eléctrico en Westside
-
-**App:**
-
-```
-Got it. 4h on ticket #10 · Westside (🎯 Get the rough-in eléctrico done). Reply UNDO to revert.
-```
-
-The tag in parentheses is the correlation. The transcript of the voice note is now that ask. The number is whatever the transcript heard. "Four hours" and "cuatro horas" both come back as 4h.
-
-If the picker appears, he holds the mic and says "one". The tag is on the receipt after that.
-
-Then, still without typing:
-
-**David says:**
-
-> Mis horas
-
-**App:**
-
-```
-⏱️ You have logged 4 hours today.
+**Expected App Reply (David):**
+```text
+Got it. 4h on ticket #10 · Westside (🎯 Finish the electrical rough-in). Reply UNDO to revert.
 ```
 
-Speak only those two words. Extra words turn it into another work log.
+**Voiceover:**
+> *"Look at that one-line receipt. Jentyx transcribed the Spanglish audio, extracted 4 hours, matched it across languages to Mike's English ask, and gave David a one-word UNDO if anything looks off. Zero extra prompts."*
 
 ---
 
-## Scene 4 — The boss reads it back (1:25)
+## Scene 3 — Office Clickthrough: Live Rollup & Audio Proof (1:25–2:05)
 
-**On screen:** the drawer. This send is **Web**. Office types. They are not wearing gloves.
+**On screen:** Laptop — **Crew Desk** → click `4h · 1 log` → **Work Logs**.
 
-**Say:** Office asks how the asks are doing. David's voice note is already on the one Mike just made.
+**Voiceover:**
+> *"Back at the office, nobody had to copy-paste from WhatsApp."*
 
-**Office types:**
+**Clickthrough:**
+1. On **Crew Desk → Active site asks**, point at **"Finish the electrical rough-in"** now showing **In progress · `4h · 1 log`** with David's transcript snippet underneath.
+2. Click **`4h · 1 log`** — it jumps straight to **Work Logs** filtered to that ask, showing the **`🎯 Finish the electrical rough-in`** chip on ticket `#10`.
+3. Click ticket `#10` to open the drawer. **Play 2 seconds of David's voice clip**, and point at the saved transcript.
 
+**Voiceover:**
+> *"The original voice clip, the transcript, and the linked ask are all right here on the work log. And if office ever wants to re-tag or clear a match, it's one dropdown in Edit."*
+
+---
+
+## Scene 4 — Blocker Hits, Escalates Automatically (2:05–2:45)
+
+**On screen:** Phone 2 (**David's WhatsApp**), then cut to Phone 1 (**Mike's WhatsApp**).
+
+**Voiceover:**
+> *"Now something goes wrong on site. David hits a wall—he's waiting on the breaker panel. He just says it naturally."*
+
+**David speaks (voice note, no caption):**
+> *"Tres horas de rough-in eléctrico en Westside, esperando el panel."*
+
+**Expected App Reply (David):**
+```text
+Got it. 3h on ticket #11 · Westside (⚠️ Finish the electrical rough-in — blocked). Reply UNDO to revert.
 ```
+
+**Cut to Phone 1 (Mike's WhatsApp) — arrives automatically:**
+```text
+⚠️ Goal blocked at Westside — "Finish the electrical rough-in" (David Builder, ticket #11): "Tres horas de rough-in eléctrico en Westside, esperando el panel"
+```
+
+**Voiceover:**
+> *"Instead of finding out on Friday that the job stalled Tuesday, Mike gets pinged immediately—which ask is blocked, who reported it, and David's exact words. Meanwhile, David's 3 hours are still safely logged."*
+
+---
+
+## Scene 5 — Job Finished & Conversational Status Check (2:45–3:20)
+
+**On screen:** Phone 2 (**David's WhatsApp**), then Laptop (**AI Dispatcher** drawer).
+
+**Voiceover:**
+> *"The panel shows up, they wrap the job, and David sends one last voice note. You can snap a photo here too as visual proof."*
+
+*(Optional for visual punch: David sends 1 jobsite photo with no caption, then immediately sends the voice note below.)*
+
+**David speaks (voice note, no caption):**
+> *"Ya terminamos el rough-in eléctrico en Westside, dos horas."*
+
+**Expected App Reply (David):**
+```text
+Got it. 2h on ticket #12 · Westside (✅ Finish the electrical rough-in). Reply UNDO to revert.
+```
+
+**Cut to Laptop — open the AI Dispatcher drawer. Office types:**
+```text
 goals
 ```
+*(Or ask naturally: `How's Westside looking today?`)*
 
-**App:**
-
-```
+**Expected App Reply (AI Dispatcher):**
+```text
 📍 Westside
-• 🔄 Get the rough-in eléctrico done — In progress (4h · 1 log) — "Cuatro horas jalando rough-in eléctrico en Westside"
+• ✅ Finish the electrical rough-in — Done (David Builder · 9h · #12)
 ```
 
-The snippet is the transcript, shortened. Point at `4h` and at the ask title.
-
-Open the ticket in **Work logs**. Play the voice clip for two seconds, and point at the transcript. Then open **Westside → Plan & Activity**. The same ask is on the site, with his ticket. Come back to the drawer.
+**Voiceover:**
+> *"Nine total hours across three voice notes—four, three, and two—rolled up automatically, and the ask Mike spoke this morning is checked off done with David's name and proof attached. Nobody typed a single field update."*
 
 ---
 
-## Scene 5 — He gets stuck, and the ask goes with him (2:15)
+## Scene 6 — The Money Shot: Payroll & Unplanned Work (3:20–3:50)
 
-**On screen:** David's WhatsApp, then Mike's phone.
+**On screen:** Laptop — click **Timesheets** in the left sidebar, then briefly gesture at **Crew Desk / Work Logs**.
 
-**Say:** Same gesture. He keeps the work in the sentence, and says what stopped him. "Esperando" marks the ask blocked. He still does not name the goal.
+**Clickthrough:**
+1. Click **Timesheets** — point at David's **9.0 hours** already totaled and priced from his Rate Card, with **Export Approved (CSV)** one click away.
+2. *(Optional 5-second callout)* Mention the **Other / Unplanned Work** filter in **Work Logs**.
 
-**David says:**
+**Voiceover:**
+> *"And the best part—those nine hours are already sitting in Timesheets, priced at David's rate and ready for payroll export. And any crew work that doesn't match what the boss asked for gets separated as unplanned work—so you spot billable Change Orders before they slip through the cracks."*
 
-> Tres horas de rough-in eléctrico en Westside, esperando el panel
-
-**App, to David:**
-
-```
-Got it. 3h on ticket #11 · Westside (⚠️ Get the rough-in eléctrico done — blocked). Reply UNDO to revert.
-```
-
-Cut to Mike. He receives:
-
-```
-⚠️ Goal blocked at Westside — "Get the rough-in eléctrico done" (David Builder, ticket #11): "Tres horas de rough-in eléctrico en Westside, esperando el panel"
-```
-
-That note is the correlation arriving on the Field Lead's phone: which ask, who reported it, which ticket. The quote is the transcript.
-
-**Office types:**
-
-```
-goals
-```
-
-**App:**
-
-```
-📍 Westside
-• ⚠️ Get the rough-in eléctrico done — Blocked (7h): "Tres horas de rough-in eléctrico en Westside, esperando el panel"
-```
-
-Hours on the ask are the two notes added together.
+**Closing Line:**
+> *"Zero crew apps. Zero Jira. Just WhatsApp, voice notes in English or Spanglish, and an AI office manager keeping every jobsite humming."*
 
 ---
 
-## Scene 6 — He finishes it (3:15)
+## Bonus Cut / B-Roll Lines (Clip 2 — Edge Cases & Smart Guardrails)
 
-**On screen:** David's WhatsApp, then the drawer.
+Great for a 60-second follow-up clip showing why Jentyx doesn't hallucinate or break in messy real-world chats:
 
-**Say:** When the work is actually finished, he says so. "Terminamos" closes the ask. "Casi listo" would leave it in progress.
-
-**David says:**
-
-> Ya terminamos el rough-in eléctrico en Westside, dos horas
-
-**App, to David:**
-
-```
-Got it. 2h on ticket #12 · Westside (✅ Get the rough-in eléctrico done). Reply UNDO to revert.
-```
-
-**Office types:**
-
-```
-goals
-```
-
-**App:**
-
-```
-📍 Westside
-• ✅ Get the rough-in eléctrico done — Done (David Builder · 9h · #12)
-```
-
-End on that line. The ask Mike spoke this morning is closed by the voice note David just sent. Nobody typed the goal, and nobody typed the update.
-
-Saying "UNDO" puts the ask back. Do not say it in this take unless you want to show the rollback.
-
----
-
-## Other lines, spoken unless marked
-
-Use these in a second clip. Field lines are voice notes. Office still types.
-
-| Who | Say this | What comes back |
-| --- | --- | --- |
-| Mike | "En Westside, get the rough-in done and fix the back gate" | Two asks, and a line that incoming crew updates will be tied to them. |
-| Mike | "goals" | The Westside asks, each with hours, status, and the latest log. |
-| Mike | "goal done rough-in" | He can close an ask by title without waiting for a crew "terminamos". |
-| David | "Cuatro horas" | Hours save. No 🎯 tag. There is no work in the sentence to match. |
-| David | "Casi listo el rough-in eléctrico en Westside, una hora" | Progress tag, not ✅. "Casi" is not finished. |
-| Mike | "status" | The company today, including David on Westside. |
-| Mike | "quién falta" | Who still has no hours. |
-| Mike | "dile a David si el panel ya llegó" | Texts David. Separate from the goal tag. |
-| David, quote-reply, voice | "Sí, el panel ya llegó" | Swipe Mike's message, then hold the mic. Mike and the drawer both get the reply. |
-| Mike | "cierre" | End-of-day snapshot. Payroll stays with Office. |
-| Office, typed | `how many hours did David log today?` | A sentence from the tickets. Stays on the web. It does not text Mike. |
-
-A photo is optional, and it is a tap. If the clip needs a picture, send the photo with no caption, then the voice note above. The voice note is the update. The photo is evidence on the ticket.
+| Who | Input (Voice unless noted) | What Jentyx Does (Why It Matters) |
+| :--- | :--- | :--- |
+| **Mike** | *"At Westside, dig the north trench and fix the back gate"* | Splits 1 breath into **2 independent Site Asks** automatically. |
+| **David** | *"Casi listo el rough-in eléctrico en Westside, una hora"* | Logs `1h` as **In progress** (`🎯`), **not** `✅ Done` — never fooled by *"casi"* / *"almost done"*. |
+| **David** | *"Cuatro horas"* | Payroll hours still save cleanly (`4h`), with **no fake `🎯` tag** because there's no work context. |
+| **David** | *"Mis horas hoy"* | Instant personal total (`⏱️ You have logged X hours today.`) — never hijacked by open drafts. |
+| **David** | *"UNDO"* (text or voice) | Reverts the ticket **and** rolls the Site Ask back to its prior status cleanly. |
+| **Mike** | *"Mark rough-in done"* / *"Reopen rough-in"* | Office/Lead can override or reopen any ask by title in chat or 1 click on Crew Desk. |
+| **Office** (typed) | *"How many hours did David log today?"* | Natural Q&A answered directly from live tickets without texting the crew. |
