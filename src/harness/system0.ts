@@ -372,7 +372,7 @@ function isExplicitYes(text: string): boolean {
 
 function isExplicitNo(text: string): boolean {
     const folded = normalizeFold(text).replace(/[.!?]+$/g, '');
-    return /^(?:no|n|nope|cancel|reject|nevermind|never mind|skip|ignore|forget it|negativo|nel|no gracias|rechazar|ignorar|cancelar|olvidalo)$/.test(folded);
+    return /^(?:#?0|no|n|nope|none|nothing|do nothing|cancel|reject|nevermind|never mind|nvm|skip|ignore|forget it|negativo|nel|nada|ninguno|ninguna|no hacer nada|no gracias|rechazar|ignorar|cancelar|olvidalo)$/.test(folded);
 }
 
 function parseOrdinalIndex(text: string): number | null {
@@ -386,7 +386,15 @@ function parseOrdinalIndex(text: string): number | null {
     if (/^(?:#?3|3rd|third|the third(?: one)?|tercero|tercera|el tercero|la tercera|opcion 3|option 3)$/.test(folded)) {
         return 2;
     }
+    if (/^(?:#?4|4th|fourth|the fourth(?: one)?|cuarto|cuarta|el cuarto|la cuarta|opcion 4|option 4)$/.test(folded)) {
+        return 3;
+    }
     return null;
+}
+
+function isCreateNewTicketReply(text: string): boolean {
+    const folded = normalizeFold(text).replace(/[.!?]+$/g, '');
+    return /^(?:create\s+(?:a\s+)?new\s+ticket|new\s+ticket|start\s+(?:a\s+)?new\s+ticket|log\s+(?:as\s+)?(?:a\s+)?new\s+ticket|crear\s+(?:un\s+)?(?:ticket\s+nuevo|nuevo\s+ticket)|ticket\s+nuevo|nuevo\s+ticket)$/.test(folded);
 }
 
 export function parsePendingTurn(raw: JsonValue | undefined, defaultScope: Scope): PendingTurnPayload | null {
@@ -1159,7 +1167,7 @@ export function resolveDeterministicRoute(
                     command: 'confirm_no',
                     proposal: makeProposal(receipt, { kind: 'unresolved' }),
                     nextPendingTurn: null,
-                    promptText: lang === 'es' ? 'Entendido, cancelado.' : 'Okay, cancelled.',
+                    promptText: lang === 'es' ? 'Entendido, sin cambios.' : 'Okay, no changes made.',
                 });
             }
             const ordinal = parseOrdinalIndex(text);
@@ -1170,6 +1178,8 @@ export function resolveDeterministicRoute(
             if (ordinal != null && ordinal < activePending.candidates.length) {
                 selectedCandidate = activePending.candidates[ordinal];
                 selectedRecipientId = activePending.recipientChoices?.[ordinal]?.memberId ?? null;
+            } else if (isCreateNewTicketReply(text)) {
+                selectedCandidate = activePending.candidates.find(c => c.candidateKey === 'work_log:create_new');
             } else if (activePending.recipientChoices?.length) {
                 const matchingChoices = activePending.recipientChoices.filter(choice => {
                     const full = normalizeFold(choice.name);
@@ -1193,6 +1203,26 @@ export function resolveDeterministicRoute(
             }
 
             if (selectedCandidate) {
+                if (selectedCandidate.candidateKey === 'work_log:create_new') {
+                    const resumedHours = activePending.extractedHours ?? extractHoursFromText(activePending.originalText);
+                    return baseOutcome(receipt, {
+                        handled: true,
+                        status: 'matched',
+                        command: 'disambiguation_resolved',
+                        proposal: makeProposal(receipt, {
+                            kind: 'matched',
+                            candidateKey: selectedCandidate.candidateKey,
+                            source: 'rules',
+                        }),
+                        matchedCandidate: selectedCandidate,
+                        candidates: activePending.candidates,
+                        extractedHours: resumedHours,
+                        blocker: extractBlockerSignal(activePending.originalText),
+                        resumedFromClarification: true,
+                        relayedQuestion: activePending.originalText,
+                        nextPendingTurn: null,
+                    });
+                }
                 // Revalidate recipient supervision if this was a recipient disambiguation.
                 if (selectedRecipientId != null) {
                     const targetMember = roster.find(m => m.id === selectedRecipientId);

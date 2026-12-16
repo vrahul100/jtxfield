@@ -273,16 +273,37 @@ function buildClarificationOutcome(
     const nowMs = Date.parse(context.now ?? receipt.receivedAt);
     const hours = extractHoursFromText(receipt.text);
     const narrowed = candidates.slice(0, 3);
+    const isTicketDisambiguation =
+        narrowed.length > 0
+        && narrowed.every(c => c.target?.kind === 'ticket')
+        && promptKey !== 'clarify_recipient';
+
+    const allOptions: RouteCandidate[] = isTicketDisambiguation
+        ? [
+            ...narrowed,
+            {
+                nodeId: receipt.nodeId,
+                packId: receipt.packId,
+                scopeKind: narrowed[0].scopeKind,
+                scopeRef: narrowed[0].scopeRef,
+                candidateKey: 'work_log:create_new',
+                description: lang === 'es' ? 'Crear un ticket nuevo' : 'Create a new ticket',
+                workflow: narrowed[0].workflow,
+                target: { kind: 'scope', scopeKind: 'project', scopeRef: 'auto' },
+            },
+        ]
+        : narrowed;
+
     const candidateKeys = narrowed.map(c => c.candidateKey);
-    const optionsList = narrowed
+    const optionsList = allOptions
         .map((c, idx) => `${idx + 1}. ${c.description}`)
         .join('\n');
 
     const promptText = extra.promptText ?? (
-        narrowed.length > 0
+        allOptions.length > 0
             ? (lang === 'es'
-                ? `¿A cuál de estos corresponde tu mensaje?\n${optionsList}\nResponde con el número (ej. "1" o "el segundo").`
-                : `Which of these should I apply your update to?\n${optionsList}\nReply with the number (e.g. "1" or "the second one").`)
+                ? `¿A cuál de estos corresponde tu mensaje?\n${optionsList}\n0. No hacer nada / Cancelar\nResponde con el número (ej. "1", "${allOptions.length}" para ticket nuevo, o "0" para no hacer nada).`
+                : `Which of these should I apply your update to?\n${optionsList}\n0. Do nothing / Cancel\nReply with the number (e.g. "1", "${allOptions.length}" for a new ticket, or "0" to do nothing).`)
             : (lang === 'es'
                 ? '¿A qué proyecto o ticket corresponde tu mensaje?'
                 : 'Which project or ticket is this update for?')
@@ -291,8 +312,8 @@ function buildClarificationOutcome(
     const pending: PendingTurnPayload = {
         kind: 'disambiguation',
         promptKey,
-        candidateKeys,
-        candidates: narrowed,
+        candidateKeys: allOptions.map(c => c.candidateKey),
+        candidates: allOptions,
         originalText: receipt.text,
         originalMediaRefs: [...receipt.mediaRefs],
         extractedHours: hours,

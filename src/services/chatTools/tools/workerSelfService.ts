@@ -17,10 +17,10 @@ export function parseWorkerSelfServiceCommand(text: string): WorkerSelfServiceMa
     if (!raw) return null;
 
     // 1. Hours queries: "TOTAL", "TOTAL HOY", "my hours", "my hours this week", "mis horas", "how many hours did i log"
-    if (/^(?:total\s+hoy|my\s+hours(?:\s+today)?|hours\s+today|how\s+many\s+hours(?:\s+(?:did\s+i\s+log|do\s+i\s+have))?(?:\s+today)?|mis\s+horas(?:\s+hoy)?|cu[aá]ntas\s+horas\s+(?:llevo|tengo)(?:\s+hoy)?)[.!?]*$/i.test(raw)) {
+    if (/^(?:total\s+hoy|my\s+hours(?:\s+today)?|hours\s+today|how\s+many\s+hours(?:\s+(?:did\s+i\s+log|do\s+i\s+have))?(?:\s+today)?|m[ie]s\s+horas(?:\s+hoy)?|cu[aá]ntas\s+horas\s+(?:llevo|tengo)(?:\s+hoy)?)[.!?]*$/i.test(raw)) {
         return { kind: 'my_hours', period: 'today' };
     }
-    if (/^(?:total|my\s+hours\s+(?:this\s+week|for\s+the\s+week|weekly)|hours\s+this\s+week|how\s+many\s+hours\s+(?:did\s+i\s+log\s+)?this\s+week|mis\s+horas\s+(?:esta\s+semana|de\s+la\s+semana)|cu[aá]ntas\s+horas\s+(?:llevo|tengo)\s+esta\s+semana)[.!?]*$/i.test(raw)) {
+    if (/^(?:total|my\s+hours\s+(?:this\s+week|for\s+the\s+week|weekly)|hours\s+this\s+week|how\s+many\s+hours\s+(?:did\s+i\s+log\s+)?this\s+week|m[ie]s\s+horas\s+(?:esta\s+semana|de\s+la\s+semana)|cu[aá]ntas\s+horas\s+(?:llevo|tengo)\s+esta\s+semana)[.!?]*$/i.test(raw)) {
         return { kind: 'my_hours', period: 'week' };
     }
 
@@ -69,13 +69,14 @@ export const workerSelfServiceTool: ChatTool<WorkerSelfServiceMatch> = {
             const isToday = matched.period === 'today';
 
             const timeFilter = isToday
-                ? sql`created_at >= ${day.startUtc}::timestamptz AND created_at < ${day.endUtc}::timestamptz`
+                ? sql`created_at >= ${day.start} AND created_at < ${day.end}`
                 : sql`created_at >= date_trunc('week', CURRENT_DATE)`;
 
             const rows = await sql<{ total: string | number | null }[]>`
                 SELECT COALESCE(SUM(time), 0) AS total
                 FROM txns
                 WHERE user_id = ${actor.id}
+                  AND company_id = ${actor.company_id}
                   AND ${timeFilter}
             `;
             const hours = formatHours(Number(rows[0]?.total || 0));
@@ -113,8 +114,8 @@ export const workerSelfServiceTool: ChatTool<WorkerSelfServiceMatch> = {
                 LEFT JOIN projects p ON p.id = b.project_id
                 WHERE b.member_id = ${actor.id}
                   AND b.node_id = ${actor.company_id}
-                  AND b.created_at >= ${day.startUtc}::timestamptz
-                  AND b.created_at < ${day.endUtc}::timestamptz
+                  AND b.created_at >= ${day.start}
+                  AND b.created_at < ${day.end}
                 ORDER BY b.id DESC
                 LIMIT 10
             `;

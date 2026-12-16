@@ -492,6 +492,45 @@ describe('M6 Scoped Candidate Builder & Optional Jev System 1 Adapter', () => {
             source: 'rules',
         });
         expect(turn2.extractedHours).toBe(3.5);
+
+        // Turn 2 (alt): worker replies "0" or "do nothing" -> cleanly cancels without calling Jev!
+        expect(turn1.promptText).toContain('3. Create a new ticket');
+        expect(turn1.promptText).toContain('0. Do nothing / Cancel');
+        const turnCancel = await routeWithJev(
+            makeReceipt(ana.id, '0', { eventId: 'SM-trench-0' }),
+            {
+                actor: ana,
+                roster,
+                scopes,
+                openTickets,
+                session: makeSession(ana.id, { pendingTurn: turn1.nextPendingTurn }),
+                jevEnabled: true,
+            },
+            spyNeverCalled,
+        );
+        expect(spyNeverCalled.evaluate).not.toHaveBeenCalled();
+        expect(turnCancel.status).toBe('control');
+        expect(turnCancel.command).toBe('confirm_no');
+        expect(turnCancel.nextPendingTurn).toBeNull();
+
+        // Turn 2 (alt 2): worker replies "create a new ticket" -> resumes original message & 3.5h with zero data loss!
+        const turnNewTicket = await routeWithJev(
+            makeReceipt(ana.id, 'create a new ticket', { eventId: 'SM-trench-new' }),
+            {
+                actor: ana,
+                roster,
+                scopes,
+                openTickets,
+                session: makeSession(ana.id, { pendingTurn: turn1.nextPendingTurn }),
+                jevEnabled: true,
+            },
+            spyNeverCalled,
+        );
+        expect(spyNeverCalled.evaluate).not.toHaveBeenCalled();
+        expect(turnNewTicket.status).toBe('matched');
+        expect(turnNewTicket.matchedCandidate?.candidateKey).toBe('work_log:create_new');
+        expect(turnNewTicket.extractedHours).toBe(3.5);
+        expect(turnNewTicket.nextPendingTurn).toBeNull();
     });
 
     it('disambiguates two crew members named Carlos before Jev or forwarding, and revalidates supervisory scope', async () => {

@@ -2099,6 +2099,12 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
             const twiml1 = await sendWa(`2h finished fixing the back gate at ${alphaProject.name}, latches fine now`, 'SM_GOAL_GATE_1');
             expect(twiml1).toContain('Fix the back gate');
 
+            const myHoursReply = await sendWa('My hours', 'SM_MY_HOURS_1');
+            expect(myHoursReply).toContain('2 hours');
+
+            const myTicketsReply = await sendWa('My tickets', 'SM_MY_TICKETS_1');
+            expect(myTicketsReply).toContain('Your tickets today');
+
             // Verify gate goal flipped to completed and rolled up 2h
             const listAfter = await req('GET', `/api/site-goals?projectId=${project1Id}&includeCompleted=true`, { cookie: omCookie });
             expect(listAfter.status).toBe(200);

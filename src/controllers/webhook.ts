@@ -475,6 +475,7 @@ Your message has been saved. An admin will add you to your project soon!`;
   // Visual media (photos) skip text-only pre-routing, while standalone transcribed voice notes
   // flow through the exact same multimodal text/command pipeline as typed messages.
   let jevWorkLogVerified: boolean | undefined;
+  let effectiveCrewText = intentText;
   if (intentText && !hasVisualMedia && !replyToProviderId) {
     const preRoute = await evaluateSystem0AndJev({
       sql,
@@ -487,6 +488,9 @@ Your message has been saved. An admin will add you to your project soon!`;
       completeReceipt: Boolean(messageSid),
     });
     jevWorkLogVerified = preRoute.jevWorkLogVerified;
+    if (preRoute.resumedCrewText) {
+      effectiveCrewText = preRoute.resumedCrewText;
+    }
     if (preRoute.terminalReply) {
       return reply(preRoute.terminalReply);
     }
@@ -520,7 +524,7 @@ Your message has been saved. An admin will add you to your project soon!`;
 
   // Quoted replies take precedence. Unquoted replies fall through from the work logger.
   const crewTurn = await handleCrewWebhookTurn({
-    sql, member, text: intentText, imageUrls, audioUrls,
+    sql, member, text: effectiveCrewText, imageUrls, audioUrls,
     transcripts: voiceTranscript ? [voiceTranscript] : undefined,
     messageSid,
     accountId: source.accountId,
@@ -690,6 +694,7 @@ export interface System0AndJevResult {
   terminalReply: string | null;
   decidedBy?: 'system_0' | 'jev_system_1';
   jevWorkLogVerified?: boolean;
+  resumedCrewText?: string;
 }
 
 /**
@@ -824,6 +829,31 @@ export async function evaluateSystem0AndJev(input: {
     return { terminalReply: system0.reply, decidedBy: 'system_0' };
   }
 
+  if (system0.kind === 'continue' && system0.outcome.command === 'disambiguation_resolved') {
+    const pendingDisambig = session?.pendingTurn && typeof session.pendingTurn === 'object' && !Array.isArray(session.pendingTurn)
+      ? (session.pendingTurn as Record<string, unknown>)
+      : null;
+    const savedOriginalText = typeof pendingDisambig?.originalText === 'string' ? pendingDisambig.originalText.trim() : '';
+    if (session) {
+      try {
+        await storage.saveSession(
+          { ...session, revision: session.revision + 1, pendingTurn: null },
+          session.revision,
+        );
+      } catch (err) {
+        console.warn('[System0] Could not clear resolved disambiguation pendingTurn:', err);
+      }
+    }
+    const matched = system0.outcome.matchedCandidate;
+    if (matched?.candidateKey === 'work_log:create_new' && savedOriginalText) {
+      return { terminalReply: null, jevWorkLogVerified: true, resumedCrewText: savedOriginalText };
+    }
+    if (matched?.target?.kind === 'ticket' && savedOriginalText) {
+      const resumed = `#${matched.target.id} ${savedOriginalText}`.trim();
+      return { terminalReply: null, jevWorkLogVerified: true, resumedCrewText: resumed };
+    }
+  }
+
   let jevWorkLogVerified: boolean | undefined;
   const pendingObj = session?.pendingTurn && typeof session.pendingTurn === 'object' && !Array.isArray(session.pendingTurn)
     ? (session.pendingTurn as Record<string, unknown>)
@@ -839,7 +869,7 @@ export async function evaluateSystem0AndJev(input: {
   );
   const hasExplicitTicketRef = ticketIdFromText(intentText) !== null;
   const looksLikeTicketEdit =
-    /\b(?:change|update|correct|fix|edit|actually|make it|bump|instead|wrong|cambia|actualiza|corrige|en vez)\b/i.test(intentText)
+    /\b(?:change(?!\s+order)|update\s+(?:my\s+|the\s+)?(?:hours|ticket|time|log)|correct\s+(?:my\s+|the\s+)?(?:hours|ticket|time)|fix\s+(?:my\s+|the\s+)?(?:hours|ticket|time|log|typo|mistake)|edit\s+(?:my\s+|the\s+)?(?:hours|ticket|time|log)|actually\s+make\s+it|make\s+it\s+\d|bump\s+(?:it|hours|that)|instead|wrong\s+(?:hours|project|site|ticket)|cambia(?:r)?\s+(?:las\s+horas|el\s+ticket|a\s+\d)|actualiza(?:r)?\s+(?:las\s+horas|el\s+ticket)|corrige|en\s+vez)\b/i.test(intentText)
     || hasExplicitTicketRef;
   const isCleanNewWorkLog = extractHoursFromText(intentText) !== null && !hasOpenDrafts && !looksLikeTicketEdit;
 
@@ -862,12 +892,13 @@ export async function evaluateSystem0AndJev(input: {
         }
       }
 
+      const hasStatedHours = extractHoursFromText(intentText) !== null;
       const isForemanOnlyClarify =
         jevOutcome.promptKey === 'clarify_recipient' || jevOutcome.promptKey === 'clarify_compound_intent';
       const canClarify = jevOutcome.status === 'clarify'
         && Boolean(jevOutcome.promptText)
         && (jevOutcome.candidates.length !== 1)
-        && (isForemanOnlyClarify || hasOpenDrafts || looksLikeTicketEdit)
+        && (isForemanOnlyClarify || (hasOpenDrafts && hasStatedHours) || looksLikeTicketEdit)
         && (!isForemanMember(member) || isForemanOnlyClarify);
 
       const terminalReply =
@@ -927,6 +958,19 @@ export async function evaluateSystem0AndJev(input: {
         }
         return { terminalReply, decidedBy: 'jev_system_1', jevWorkLogVerified };
       }
+    }
+  }
+
+  // If the worker sent a brand-new interleaved message that did not select from (or refresh)
+  // an older disambiguation prompt, clear the stale pendingTurn so it doesn't hijack future turns.
+  if (!system0.outcome.handled && pendingObj?.kind === 'disambiguation' && session) {
+    try {
+      await storage.saveSession(
+        { ...session, revision: session.revision + 1, pendingTurn: null },
+        session.revision,
+      );
+    } catch (err) {
+      console.warn('[System0] Could not clear interleaved stale disambiguation:', err);
     }
   }
 
