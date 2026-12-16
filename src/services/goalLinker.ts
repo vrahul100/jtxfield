@@ -228,7 +228,14 @@ export function matchGoalsHeuristically(
         if (clauseTokens.length === 0) continue;
         const { signal, blockerQuote } = classifyClauseSignal(clause);
 
+        // Pick at most ONE best-matching goal per clause (active goals strictly beat already-completed goals)
+        // so a single work log never double- or triple-counts hours across overlapping asks.
+        let bestForClause: { match: CandidateGoalMatch; isActive: boolean } | null = null;
+
         for (const goal of goals) {
+            const isActive = goal.status !== 'completed';
+            if (!isActive && signal === 'blocked') continue;
+
             const gTokens = goalTokensMap.get(goal.id) ?? [];
             if (gTokens.length === 0) continue;
 
@@ -248,21 +255,37 @@ export function matchGoalsHeuristically(
             const safeSignal: SiteGoalSignal =
                 signal === 'completed' && confidence < 0.75 ? 'progress' : signal;
 
-            const existing = bestByGoal.get(goal.id);
+            const candidate: CandidateGoalMatch = {
+                goalId: goal.id,
+                goalTitle: goal.title,
+                signal: safeSignal,
+                confidence,
+                matchSource: 'heuristic',
+                blockerQuote,
+            };
+
+            if (
+                !bestForClause
+                || (isActive && !bestForClause.isActive)
+                || (isActive === bestForClause.isActive && (
+                    candidate.confidence > bestForClause.match.confidence
+                    || (candidate.confidence === bestForClause.match.confidence && candidate.goalId > bestForClause.match.goalId)
+                ))
+            ) {
+                bestForClause = { match: candidate, isActive };
+            }
+        }
+
+        if (bestForClause) {
+            const chosen = bestForClause.match;
+            const existing = bestByGoal.get(chosen.goalId);
             const signalRank = { completed: 3, blocked: 3, progress: 1 };
             if (
                 !existing
-                || signalRank[safeSignal] > signalRank[existing.signal]
-                || (signalRank[safeSignal] === signalRank[existing.signal] && confidence > existing.confidence)
+                || signalRank[chosen.signal] > signalRank[existing.signal]
+                || (signalRank[chosen.signal] === signalRank[existing.signal] && chosen.confidence > existing.confidence)
             ) {
-                bestByGoal.set(goal.id, {
-                    goalId: goal.id,
-                    goalTitle: goal.title,
-                    signal: safeSignal,
-                    confidence,
-                    matchSource: 'heuristic',
-                    blockerQuote,
-                });
+                bestByGoal.set(chosen.goalId, chosen);
             }
         }
     }
@@ -301,6 +324,7 @@ function createDefaultGroqGoalMatcher(options: LinkBucketOptions): GoalLinkerCom
             '1. Match ONLY if the crew update clearly worked on that ask (English or Spanish). If unrelated general site work, return {"matches":[]}.',
             '2. Use "completed" ONLY when the crew explicitly states that specific ask is finished/done/fixed/listo/terminado. If they say "almost done", "nearly", "casi", or just describe hours worked, use "progress".',
             '3. Use "blocked" ONLY when the crew reports an obstacle stopping work (missing materials, hit pipe, waiting on inspection) and copy a short blockerQuote.',
+            '4. Return at most ONE best goal per distinct work task (never duplicate the same hours across similar/overlapping asks). Prefer active (open/in_progress/blocked) asks over already-completed asks, and NEVER attach a "blocked" signal to a completed ask.',
         ].join('\n');
 
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -549,12 +573,33 @@ export async function linkBucketToSiteGoals(
 
     if (candidates.length === 0) return empty;
 
-    // Sort so completed / blocked take primary slot on `buckets.goal_id`
+    // Enforce anti-double-counting & active-goal priority deterministically (for both LLM and heuristic results):
+    // 1. Never attach a 'blocked' signal to an already-completed goal.
+    candidates = candidates.filter((c) => {
+        const g = goalById.get(c.goalId);
+        return !(g?.status === 'completed' && c.signal === 'blocked');
+    });
+    if (candidates.length === 0) return empty;
+
+    // 2. If any active goal matched, drop already-completed goals so active asks always win.
+    const hasActiveMatch = candidates.some((c) => goalById.get(c.goalId)?.status !== 'completed');
+    if (hasActiveMatch) {
+        candidates = candidates.filter((c) => goalById.get(c.goalId)?.status !== 'completed');
+    }
+
+    // 3. Sort so active + completed/blocked + highest confidence + newest goal win, and cap to distinct clause count
+    //    so a single-clause log never double/triple-counts hours across overlapping asks.
     candidates.sort((a, b) => {
+        const aActive = goalById.get(a.goalId)?.status !== 'completed' ? 1 : 0;
+        const bActive = goalById.get(b.goalId)?.status !== 'completed' ? 1 : 0;
+        if (bActive !== aActive) return bActive - aActive;
         const rank = { completed: 3, blocked: 3, progress: 1 };
         if (rank[b.signal] !== rank[a.signal]) return rank[b.signal] - rank[a.signal];
-        return b.confidence - a.confidence;
+        if (b.confidence !== a.confidence) return b.confidence - a.confidence;
+        return b.goalId - a.goalId;
     });
+    const maxDistinctGoals = Math.max(1, splitTicketClauses(evidenceText).length);
+    candidates = candidates.slice(0, maxDistinctGoals);
 
     // If re-evaluating an existing ticket (e.g. detail append), revert prior auto events from this bucket first so state stays clean & idempotent
     await revertGoalEventsForBucket(sql, params.nodeId, bucket.id);

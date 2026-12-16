@@ -112,4 +112,21 @@ describe('Fluid Goal Linking — Office Manager Glue', () => {
         });
         expect(decorated).toBe('Got it. 2h on ticket #43 · Westside Mall Expansion (✅ Fix the back gate). Reply UNDO to revert.');
     });
+
+    it('matches a single-clause update to at most ONE active goal and never attaches blocked tickets to already-completed goals', () => {
+        const goals = [
+            makeGoal(1, 'Finish rough-in electrical conduit & panel terminations', 'completed'),
+            makeGoal(2, 'Get the rough and electrical done', 'open'),
+            makeGoal(3, 'Finish the electrical rough-in', 'in_progress'),
+        ];
+
+        const blocked = matchGoalsHeuristically(
+            'Tres horas de roughing eléctrico esperando el panel en Hillsdale Mall Expansion',
+            'Hillsdale Mall Expansion',
+            goals,
+        );
+        expect(blocked).toHaveLength(1);
+        expect(blocked[0].goalId).not.toBe(1);
+        expect(blocked[0].signal).toBe('blocked');
+    });
 });
