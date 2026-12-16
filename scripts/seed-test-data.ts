@@ -447,7 +447,7 @@ async function seedDatabase() {
         const apexCrewRvId = await upsertMember({
             companyId: nodeId2,
             phoneNumber: '+15102198037',
-            fullName: 'rv',
+            fullName: 'Carlos Santiago',
             memberKind: 'worker',
             role: 'Electrician',
             languagePreference: 'en',

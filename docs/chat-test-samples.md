@@ -1,30 +1,45 @@
-# Video demonstration — crew day and foreman
+# Video demonstration — crew, Field Lead, and the dispatcher
 
-One take, about 4 minutes. Two pictures on screen the whole time:
+One take, about 6 minutes. Three pictures:
 
-- **Laptop:** the office app. Work logs on the left, **AI Dispatcher** open on the right. This is Mike, the foreman.
-- **Phone:** David's WhatsApp. This is the crew.
+- **Laptop:** Office is logged in. Work logs on the left, **AI Dispatcher** open on the right.
+- **Phone 1:** Mike, the Field Lead, on WhatsApp. He has no web login.
+- **Phone 2:** Carlos, crew, on WhatsApp. He has no web login.
 
-The story is one morning at **Westside**. Mike sets the work. David logs it with a photo, fixes a number, and answers Mike. Mike never opens a form.
+The dispatcher is one sidekick. Mike talks to it from the truck. Office talks to the same thread from the drawer. Messages Mike sends on WhatsApp show up in the drawer with a **WhatsApp** label. Messages Office sends in the drawer stay on the web. They are not copied to Mike's phone.
 
-Ticket numbers below (`#10`) are stand-ins. Read the number the app just printed.
+Carlos is not on Mike's personal crew. Crew is a company pool. He logs on any active site, and "on site today" comes from what he just sent.
+
+The job in this take is **Hillsdale Mall Expansion**. Ticket numbers below (`#10`) are stand-ins. Read the number the app just printed.
+
+---
+
+## The three hats
+
+| Hat | Who | Where they work | What this take shows |
+| --- | --- | --- | --- |
+| **Office** | The boss, logged into the web app | Dashboard and the AI Dispatcher drawer | Sees Carlos's photo land in Work logs. Asks the dispatcher a question from the desk. Does not text the crew. |
+| **Field Lead** | Mike (`member_kind = foreman`) | WhatsApp only | Sets today's goal, reads the whole company, and asks Carlos one question. He never sees rates or payroll. |
+| **Crew** | Carlos (`member_kind = worker`) | WhatsApp only | Sends a photo and hours, checks his own total, and answers Mike on the message Mike sent. |
+
+A site can name Mike as the digest lead. That only routes that site's digest. It does not hide other sites from him, and it does not put Carlos under him.
 
 ---
 
 ## Before you hit record
 
-Do this off camera. A missed setup shows up as a dead phone in the middle of the take.
+1. Sign in to the Office demo account. If **Review & Accept Updated Terms** appears, review the linked terms, select the agreement checkbox, and click **Accept & Continue**. The dispatcher header shows the company and **Mike**. If several Field Leads exist, pick Mike's thread in the drawer.
+2. Mike's phone is an active Field Lead. Carlos's phone is an active worker. Carlos is not assigned to Mike.
+3. **Hillsdale Mall Expansion** is an active site. For a clean first receipt, Carlos has one site in play. If the bot asks him to pick a project, reply with the number next to **Hillsdale Mall Expansion**.
+4. Carlos texts the bot once in the hour before you roll (`hi` is enough). Mike's question in scene 7 will not arrive unless Carlos has written in the last 24 hours.
+5. Carlos has no unanswered message from Mike today. One open relay per person per shift. A leftover rehearsal ping blocks scene 7.
+6. Shoot between 6:30 AM and 6:00 PM in the company timezone. During quiet hours, Mike's question waits until the next 6:30 AM.
+7. A jobsite photo is already in Carlos's camera roll. A panel, conduit, or open wall.
+8. Leave the dispatcher drawer open. It refreshes about every 10 seconds. The refresh icon is there if you do not want to wait.
 
-1. **Mike** is an active foreman. **David Builder** is an active worker assigned to Mike, on the job named **Westside**.
-2. David has one active job for this take. A second job inserts a project picker between the photo and the receipt. If he is on two jobs, his first reply in scene 2 is `1`, then you continue.
-3. David sends the bot any message in the hour before you roll (`hi` is enough). WhatsApp will not deliver Mike's question unless David has written in the last 24 hours.
-4. David has no unanswered message from Mike already today. The app sends one open relay per person per shift. A leftover ping from a rehearsal blocks scene 6.
-5. Shoot before 6:00 PM in the company's timezone. After that, Mike's question waits until 6:30 AM.
-6. Have a jobsite photo in the phone's camera roll. A panel, conduit, or open wall. The caption says electrical, so the picture should look like a job.
-7. Log in on the laptop as the office user who can open Mike's dispatcher. Confirm the drawer header says Mike's name.
-8. Rehearse once. The second time, David already has a recent job, so scene 2 will not ask which project. That is fine. Say it: "the next log stays on the same job."
+**If you have to start over:** answer any open ping to Carlos from his phone, then shoot scene 7 again. Do not send `busy`. That pauses his messages for 8 hours.
 
-**If you have to start over:** wait until David's last relay is answered, or use a fresh shift. Do not send `busy`. That pauses his messages for 8 hours.
+One phone can stand in for both WhatsApp threads if you switch chats between scenes. The laptop stays on Office the whole time.
 
 ---
 
@@ -32,53 +47,64 @@ Do this off camera. A missed setup shows up as a dead phone in the middle of the
 
 | Time | Who | What the viewer should see |
 | --- | --- | --- |
-| 0:00 | Mike | Dispatcher. He sets today's work. David's phone stays dark. |
-| 0:35 | David | Photo plus hours. Receipt on the phone. |
-| 1:05 | Office | Same ticket in Work logs, photo attached. |
-| 1:25 | David | A second log, no project question. |
-| 1:50 | David | He changes the hours, then undoes it. |
-| 2:20 | Mike | `status`, then David's hours in plain language. |
-| 2:50 | Mike → David | Mike asks one question. It lands on the phone. |
-| 3:20 | David → Mike | David quote-replies. The answer shows in the dispatcher. |
-| 3:50 | Mike | `wrap up`. End on the crew total. |
+| 0:00 | Mike, WhatsApp | He sets today's goal. Carlos's phone stays dark. |
+| 0:30 | Office, drawer | The same goal appears, labeled WhatsApp. Office did not type it. |
+| 0:50 | Carlos, WhatsApp | Photo plus hours. Receipt on his phone. |
+| 1:20 | Office, Work logs | That ticket, with the photo. |
+| 1:40 | Carlos, WhatsApp | He asks for his own total. |
+| 2:00 | Mike, WhatsApp | `status`. The company, including Carlos on Hillsdale Mall Expansion. |
+| 2:30 | Office, drawer | A question typed on the web. The reply stays on the web. |
+| 3:10 | Mike → Carlos | Mike asks if the rough-in is done. It lands on Carlos's phone. |
+| 3:40 | Carlos → both | Carlos quote-replies. Mike's phone and the office drawer both get it. |
+| 4:20 | Mike, WhatsApp | `wrap up`. The drawer shows the same close. |
 
 Speak the **Say** line while the message is on screen. Paste the **Type** line exactly.
 
 ---
 
-## Scene 1 — Mike sets the day (0:00)
+## Scene 1 — The Field Lead sets the goal (0:00)
 
-**On screen:** AI Dispatcher. David's phone is in frame and quiet.
+**On screen:** Mike's WhatsApp. Carlos's phone is quiet. The laptop drawer is open and still.
 
-**Say:** Mike runs the crew from a chat. He tells it what today is for. David is not texted.
+**Say:** Mike runs the day from WhatsApp. He tells the dispatcher what the company is doing today. Nobody on the crew is texted.
 
 **Mike types:**
 
 ```
-Today: finish electrical rough-in at Westside
+Today: finish electrical rough-in at Hillsdale Mall Expansion
 ```
 
-**App** (either of these is a good take):
+**App** (either reply is a good take):
 
 ```
-Tracking goal #3 through 2026-12-15. I'll check crew reports. To close it, reply "goal done 3".
+Tracking goal #3 through YYYY-MM-DD. I'll check crew reports. To close it, reply "goal done 3".
 ```
 
 or
 
 ```
-Saved draft goal #3 ("finish electrical rough-in at Westside"). Let me know the checkable milestone or assignee so I can start tracking it.
+Saved draft goal #3 ("finish electrical rough-in at Hillsdale Mall Expansion"). Let me know the checkable milestone or assignee so I can start tracking it.
 ```
 
-Hold on the reply for two seconds. Do not cut to the phone unless it is clearly silent.
+Hold on that reply. Carlos still has nothing new.
 
 ---
 
-## Scene 2 — David logs the work with a photo (0:35)
+## Scene 2 — Office sees it without being in the truck (0:30)
 
-**On screen:** David's WhatsApp.
+**On screen:** the AI Dispatcher drawer.
 
-**Say:** David is on the tools. He sends the picture and the hours in one message. He does not open an app.
+**Say:** That thread is already on the office desk. Same sidekick. Mike's message is marked WhatsApp.
+
+Wait for the refresh, or click the refresh icon. Point at the **WhatsApp** label under Mike's goal. Do not type yet.
+
+---
+
+## Scene 3 — Crew sends the update (0:50)
+
+**On screen:** Carlos's WhatsApp.
+
+**Say:** Carlos is on the tools. One photo, the hours in the caption. He can choose the site if the bot asks.
 
 Send one photo. Caption, exactly:
 
@@ -86,87 +112,49 @@ Send one photo. Caption, exactly:
 electrical work for 4 hours
 ```
 
+If he is on more than one site and has not logged one recently, the bot asks him to choose. He replies with the number next to **Hillsdale Mall Expansion**.
+
 **App:**
 
 ```
-Got it. 4h on ticket #10 · Westside. Reply UNDO to revert.
+Got it. 4h on ticket #10 · Hillsdale Mall Expansion. Reply UNDO to revert.
 ```
 
-If the picker appears instead, type `1` and use the receipt that follows. Keep that reply on screen.
+Then, still on his phone:
+
+**Say:** He can check his own day. He does not call the office.
+
+**Carlos types:**
+
+```
+My hours
+```
+
+**App:**
+
+```
+⏱️ You have logged 4 hours today.
+```
+
+The number matches whatever he has actually logged today.
 
 ---
 
-## Scene 3 — The office sees the same ticket (1:05)
+## Scene 4 — The proof is on the office screen (1:20)
 
 **On screen:** Work logs. Open ticket #10.
 
-**Say:** That message is a work log. The photo, the hours, and the job are already on it.
+**Say:** Office sees the hours and the photo. Mike never typed this in. He also never sees the rate. Payroll stays on this desk.
 
-Point at the photo and `4h`. Do not edit anything. Two seconds, then back to the phone.
-
----
-
-## Scene 4 — He keeps working on the same job (1:25)
-
-**On screen:** David's WhatsApp.
-
-**Say:** The next log stays on Westside. Nobody asks him which job again.
-
-**David types:**
-
-```
-2 hours panel labeling
-```
-
-**App:**
-
-```
-Got it. 2h on ticket #11 · Westside. Reply UNDO to revert.
-```
+Point at the photo and `4h`. Do not edit the ticket. Two seconds, then back to Mike's phone.
 
 ---
 
-## Scene 5 — He fixes a number (1:50)
+## Scene 5 — The Field Lead monitors the company (2:00)
 
-**On screen:** David's WhatsApp. Use the ticket from scene 4.
+**On screen:** Mike's WhatsApp.
 
-**Say:** He typed the wrong hours. He corrects his own ticket, then takes the correction back.
-
-**David types:**
-
-```
-#11 change to 2.5 hours
-```
-
-**App:**
-
-```
-Got it. 2.5h on ticket #11 · Westside. Reply UNDO to revert.
-```
-
-Within a few seconds:
-
-**David types:**
-
-```
-UNDO
-```
-
-**App:**
-
-```
-Undone. #11 restored to 2 hours.
-```
-
-`UNDO` only works for about 3 minutes, and only on the last change. Send it immediately.
-
----
-
-## Scene 6 — Mike looks at the crew (2:20)
-
-**On screen:** AI Dispatcher.
-
-**Say:** Mike asks who has logged. This reads the tickets. It does not text anyone.
+**Say:** Mike asks how the company is doing. He sees every active worker, not a private list.
 
 **Mike types:**
 
@@ -174,75 +162,87 @@ Undone. #11 restored to 2 hours.
 status
 ```
 
-**App**, shaped like this, with whoever actually logged today:
+**App**, shaped like this:
 
 ```
 Crew today (Tue):
-• David Builder — 6h · Westside
-6h logged. 0 still open.
+• Carlos Santiago — 4h · Hillsdale Mall Expansion
+4h logged. 0 still open.
 ```
 
-Then, so a viewer hears a normal question:
-
-**Mike types:**
-
-```
-how many hours did David log today?
-```
-
-**App:** a sentence with David's hours (the 4h electrical log plus the 2h panel log). Wait for it. This one goes through the dispatcher model and can take a few seconds.
+Carlos is on that list because he logged Hillsdale Mall Expansion today, not because he belongs to Mike.
 
 ---
 
-## Scene 7 — Mike asks David, David answers (2:50)
+## Scene 6 — Office asks the sidekick from the desk (2:30)
 
-**On screen:** dispatcher, then the phone, then the dispatcher again.
+**On screen:** the dispatcher drawer. Click into the composer. This send is **Web**, not WhatsApp.
 
-**Say:** When Mike needs the person, he says so in the same chat. The name comes right after "ask".
+**Say:** Office asks in English, from the chair. This does not text Mike and it does not text Carlos.
+
+**Office types:**
+
+```
+how many hours did Carlos log today?
+```
+
+**App:** a sentence with Carlos's hours. This one can take a few seconds.
+
+Point at the **Web** label under that exchange, then at the **WhatsApp** label still sitting on Mike's goal above it. One thread, two places.
+
+The chips under the composer (`Status`, `Who's missing hours?`, `Wrap up`) are the same commands. Leave them for a later take so this scene stays one question.
+
+---
+
+## Scene 7 — Mike asks Carlos, Carlos answers both sides (3:10)
+
+**On screen:** Mike's WhatsApp, then Carlos's phone, then both Mike's phone and the drawer.
+
+**Say:** When Mike needs the person, he says it in the same chat. The name is the word right after "ask".
 
 **Mike types:**
 
 ```
-ask David if the electrical rough-in is done
+ask Carlos if the electrical rough-in is done
 ```
 
 **App, to Mike:**
 
 ```
-Texted David Builder: "if the electrical rough-in is done". I'll pass you the reply.
+Texted Carlos Santiago: "if the electrical rough-in is done". I'll pass you the reply.
 ```
 
-Cut to the phone. David receives:
+Cut to Carlos. He receives:
 
 ```
-Hey David — Mike has a question on today's work: if the electrical rough-in is done
+Hey Carlos — Mike has a question on today's work: if the electrical rough-in is done
 ```
 
-**Say:** David answers on that message. A new text in the main thread is a different conversation.
+**Say:** He answers on that message. A new text in the main thread is a different conversation.
 
-Quote-reply Mike's question (swipe it, then reply). Type:
+Quote-reply Mike's question. Type:
 
 ```
 Yes, rough-in is done
 ```
 
-Cut back to the dispatcher.
-
 **App, to Mike:**
 
 ```
-David Builder replied to "if the electrical rough-in is done": "Yes, rough-in is done"
+Carlos Santiago replied to "if the electrical rough-in is done": "Yes, rough-in is done"
 ```
 
-If the dispatcher says it already texted David today, the rehearsal left a ping open. Stop, answer that ping from the phone, and shoot scene 7 again. Do not send a second `ask` in the same take.
+Cut to the drawer. Within about 10 seconds the same answer appears, badged **Worker Reply**. Office did not ask the question. They can read it.
+
+If Mike's phone says it already texted Carlos today, stop. Answer the open ping from Carlos's phone, then shoot this scene again.
 
 ---
 
-## Scene 8 — Close the day (3:50)
+## Scene 8 — Close the day from the field (4:20)
 
-**On screen:** AI Dispatcher.
+**On screen:** Mike's WhatsApp, then the drawer.
 
-**Say:** End of day is the same thread. Payroll is not locked from here.
+**Say:** Mike closes the day from the phone. Payroll is not locked. Office still owns that.
 
 **Mike types:**
 
@@ -250,9 +250,9 @@ If the dispatcher says it already texted David today, the rehearsal left a ping 
 wrap up
 ```
 
-**App:** the crew snapshot, then a line that this does not lock payroll and each person can still correct their own ticket until the day is sealed.
+**App:** the company snapshot, then a line that this does not lock payroll and each person can still correct their own ticket until the day is sealed.
 
-End the video on that reply.
+Refresh the drawer and end on that same reply, labeled WhatsApp.
 
 ---
 
@@ -260,44 +260,39 @@ End the video on that reply.
 
 | What you see | Why | What to do |
 | --- | --- | --- |
-| `I can't find "for" on the crew` | `ask for status from David` treats **for** as the name | `ask David if the electrical rough-in is done` |
-| `I can't find "rv" on the crew. I have: David Builder.` | The lookup is the person's name | `how many hours did David log today?` |
-| `I already texted David Builder today` | One open relay per person per shift | Answer the open one from the phone, then ask again |
-| Question never arrives on the phone | David has not written in 24 hours, or it is after 6:00 PM | Have David text `hi` first, and shoot inside work hours |
-| `Select the project for "Electrical work"` | David is on more than one job | Reply `1` and keep going |
-| Photo check warning on the phone | The picture looks nothing like electrical work | Use a jobsite photo. The hours still save either way |
+| `I can't find "for" on the crew` | `ask for status from Carlos` treats **for** as the name | `ask Carlos if the electrical rough-in is done` |
+| `I can't find "rv" on the crew` | The lookup is the person's name | `how many hours did Carlos log today?` |
+| `I already texted Carlos Santiago today` | One open relay per person per shift | Answer it from Carlos's phone, then ask again |
+| Question never arrives on Carlos's phone | He has not written in 24 hours, or it is after 6:00 PM | He texts `hi` first. Shoot inside work hours |
+| Office's web question appears on Mike's phone | It should not | Web sends stay in the drawer. Only Mike's own WhatsApp lines, and replies meant for him, show on his phone |
+| `Select the project for "Electrical work"` | More than one site, and no recent log | Carlos replies with the number next to **Hillsdale Mall Expansion** |
+| `Only an active foreman can run that command.` | Carlos sent a Field Lead command (`Today:`, `Add`, `status`) | Those stay on Mike's phone |
+| Photo check warning on Carlos's phone | The picture looks nothing like the caption | Use a jobsite photo. The hours still save |
 
 ---
 
 ## Optional second clip
 
-Shoot these as their own cuts. They are real product behavior, and they break the 4-minute story if you fold them in.
+Shoot these alone. They are real, and they collide with the one question in the main take.
 
-**Blocker, after scene 1's goal is still open.** Do not also ask David in this clip.
+**Blocker, while scene 1's goal is still open.** Do not also `ask Carlos` in this clip.
 
-**David:** `3 hours electrical at Westside, waiting on the panel`
+**Carlos:** `3 hours electrical at Hillsdale Mall Expansion, waiting on the panel`
 
-**Mike**, plain text, no "ask David": `The panel is in the trailer, bay 2`
+**Mike**, plain text, no name: `The panel is in the trailer, bay 2`
 
-**David's phone:** `Update from Mike (Westside — waiting on the panel): The panel is in the trailer, bay 2`
+**Carlos's phone:** `Update from Mike (Hillsdale Mall Expansion — waiting on the panel): The panel is in the trailer, bay 2`
 
-**Mike's own hours**, from his WhatsApp, not the dispatcher: `3 hours site walkthrough at Westside`  
-Receipt is the same as David's. The ticket is Mike's.
+The office drawer shows that answer as a worker-facing update on Mike's thread.
 
-**Voice note**, no typed text: "Spent four and a half hours installing outlets at Westside."  
-Receipt: `Got it. 4.5h on ticket #16 · Westside.`
+**Mike's own hours**, from his WhatsApp: `3 hours site walkthrough at Hillsdale Mall Expansion`  
+Same receipt as Carlos. The ticket is Mike's. It shows in Work logs under his name.
 
-**Spanish:** `4 horas y media instalando tablaroca en Westside`  
-Receipt: `Listo. 4.5h en el ticket #19 · Westside. Responde UNDO para revertir.`
+**Crew lookup:** `Show #10` on Carlos's phone. He sees his ticket. `My sites` lists the company's active sites. `Address for Hillsdale Mall Expansion` returns that site's address.
 
-**Payroll, so a viewer sees the limit:**
+**Spanish, on Carlos's phone:** `4 horas y media instalando tablaroca en Hillsdale Mall Expansion`  
+**App:** `Listo. 4.5h en el ticket #19 · Hillsdale Mall Expansion. Responde UNDO para revertir.`
 
-**Mike:** `change David's hours to 8`  
-**App:** `I won't change hours from this chat. That writes payroll. Have them text the correction, or edit the ticket in the office app.`
+**The line Office can do and Mike cannot, said out loud:** open a timesheet or the rate card on the laptop for one second. Mike's WhatsApp has no rate and no payroll export.
 
-**Quiet messages**, no reply, on purpose: `ok`, `thanks`, `👍`.
-
-**Not a work log:** `what time is lunch?`  
-**App:** `Got your message — no work ticket was created. To log work, include your hours, a photo, or a progress update (e.g., "4 hours drywall on Westside").`
-
-Other lines, if you want them in a longer cut, are in [chat-test-list.md](./chat-test-list.md).
+Other lines are in [chat-test-list.md](./chat-test-list.md).
