@@ -23,6 +23,7 @@ import {
     ShieldCheck,
     RotateCcw,
     ArrowUpRight,
+    Building2,
 } from 'lucide-react';
 import { AudioPlayerChip } from './AudioPlayerChip';
 import { ImageLightbox } from './ImageLightbox';
@@ -95,6 +96,10 @@ interface TicketDrawerProps {
     onUpdateHours?: (hours: number | null) => void;
     onOverrideLocation?: (status: 'confirmed' | 'off_site' | 'not_confirmed', note?: string) => Promise<void>;
     onRequestLocationCheck?: () => Promise<void>;
+    hasPrev?: boolean;
+    hasNext?: boolean;
+    onPrev?: () => void;
+    onNext?: () => void;
 }
 
 const formatTicketCode = (nodeName?: string, id?: number) => {
@@ -114,6 +119,10 @@ export function TicketDrawer({
     onUpdateHours,
     onOverrideLocation,
     onRequestLocationCheck,
+    hasPrev = false,
+    hasNext = false,
+    onPrev,
+    onNext,
 }: TicketDrawerProps) {
     const location = useLocation();
     const [activeTab, setActiveTab] = useState<'whatsapp' | 'data'>('whatsapp');
@@ -324,50 +333,50 @@ export function TicketDrawer({
 
     return (
         <>
-            {/* Drawer Container (Side Panel) */}
-            <div className="w-full lg:w-[46%] lg:min-w-[360px] lg:max-w-[580px] flex-shrink-0 flex flex-col h-full bg-white border border-primary-200 rounded-xl shadow-sm overflow-hidden transition-all animate-in slide-in-from-right duration-200 z-10">
+            {/* Drawer Container (Docked Right Pane) */}
+            <div className="w-full flex-1 min-h-0 flex flex-col h-full bg-white border-t-2 lg:border-t-0 lg:border-l-2 border-accent-400 overflow-hidden transition-all z-10">
                 
                 {/* 1. Drawer Header */}
-                <div className="px-4 py-3 bg-primary-50 border-b border-primary-200 flex-shrink-0 flex flex-col gap-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            <span className="font-mono font-black text-primary-950 text-lg tracking-tight">
+                <div className="px-4 py-3 bg-accent-50/85 border-b border-accent-200 flex-shrink-0 flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono font-extrabold text-primary-950 bg-accent-500 border border-accent-600/30 px-2.5 py-0.5 rounded-md text-sm tracking-tight">
                                 {formatTicketCode(bucket.node_name, bucket.id)}
                             </span>
-                            <span className={`px-2.5 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide border ${getStatusColor(bucket.status)}`}>
+                            <span className={`px-2.5 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide border whitespace-nowrap ${getStatusColor(bucket.status)}`}>
                                 {bucket.status?.replace(/_/g, ' ')}
                             </span>
-                            {bucket.is_flagged && (
-                                <span
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-extrabold bg-rose-100 text-rose-900 border border-rose-300"
-                                    title={bucket.flag_reason || 'Flagged for review'}
-                                >
-                                    <AlertTriangle className="w-3.5 h-3.5 text-rose-700" />
-                                    {bucket.flag_type === 'media_mismatch' ? 'Photo Mismatch' : 'Flagged'}
-                                </span>
-                            )}
-                            {bucket.potential_change && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-extrabold bg-accent-100 text-accent-950 border border-accent-300">
-                                    <AlertTriangle className="w-3.5 h-3.5 text-accent-800" />
-                                    Flagged CO
-                                </span>
-                            )}
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('data')}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer hover:opacity-85 transition-opacity ${locationDisplay.pillClass}`}
-                                title={`${locationDisplay.detail} — Click to view or override site check`}
-                            >
-                                <MapPin className="w-3 h-3" />
-                                {locationDisplay.badge}
-                            </button>
                         </div>
 
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1 flex-shrink-0">
+                            {(onPrev || onNext) && (
+                                <div className="inline-flex items-center rounded-md border border-accent-300/80 bg-white overflow-hidden mr-1">
+                                    <button
+                                        type="button"
+                                        onClick={onPrev}
+                                        disabled={!hasPrev}
+                                        className="p-1 text-slate-700 hover:bg-accent-100 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                                        title="Previous work log"
+                                        aria-label="Previous work log"
+                                    >
+                                        <ChevronLeft className="w-4 h-4" />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={onNext}
+                                        disabled={!hasNext}
+                                        className="p-1 border-l border-accent-200 text-slate-700 hover:bg-accent-100 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                                        title="Next work log"
+                                        aria-label="Next work log"
+                                    >
+                                        <ChevronRight className="w-4 h-4" />
+                                    </button>
+                                </div>
+                            )}
                             <Link
                                 to={`/tickets/${bucket.id}`}
                                 state={{ from: `${location.pathname}${location.search}` }}
-                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-primary-700 hover:bg-primary-100 transition-colors"
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-primary-700 hover:bg-primary-100 transition-colors whitespace-nowrap"
                                 title="Open full ticket detail page"
                             >
                                 Full view
@@ -385,8 +394,28 @@ export function TicketDrawer({
                         </div>
                     </div>
 
-                    {/* Quick Action Toolbar */}
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-primary-200 flex-wrap">
+                    {/* Worker · Site · Hours anchor row */}
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm min-w-0">
+                        <span className="inline-flex items-center gap-1.5 font-bold text-slate-900 min-w-0">
+                            <span className="w-6 h-6 rounded-full bg-primary-100 text-primary-900 text-xs font-bold inline-flex items-center justify-center flex-shrink-0">
+                                {bucket.member_name
+                                    ? bucket.member_name.split(' ').filter(Boolean).map(n => n[0]).join('').slice(0, 2).toUpperCase()
+                                    : 'U'}
+                            </span>
+                            <span className="truncate">{bucket.member_name || 'Unknown'}</span>
+                        </span>
+                        <span className="text-accent-400 select-none" aria-hidden="true">•</span>
+                        <span className="inline-flex items-center gap-1 font-semibold text-primary-900 min-w-0">
+                            <Building2 className="w-3.5 h-3.5 text-primary-600 flex-shrink-0" />
+                            <span className="truncate">{bucket.project_name || 'No Project'}</span>
+                        </span>
+                        <span className="ml-auto px-2 py-0.5 rounded-md text-xs font-extrabold whitespace-nowrap border bg-slate-900 text-white border-slate-900">
+                            {bucket.hours !== null ? `${bucket.hours} h` : 'No hrs'}
+                        </span>
+                    </div>
+
+                    {/* Quick Action Toolbar + Secondary Status Badges */}
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-accent-200/80 flex-wrap">
                         <div className="flex items-center gap-1.5 flex-wrap">
                             {showReviewActions && (
                                 <>
@@ -436,14 +465,40 @@ export function TicketDrawer({
                             </button>
                         </div>
 
-                        <span className="text-[11px] text-slate-600 font-semibold">
-                            {formatDate(bucket.created_at)}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                            {bucket.is_flagged && (
+                                <span
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-extrabold bg-rose-100 text-rose-900 border border-rose-300 whitespace-nowrap"
+                                    title={bucket.flag_reason || 'Flagged for review'}
+                                >
+                                    <AlertTriangle className="w-3 h-3 text-rose-700" />
+                                    {bucket.flag_type === 'media_mismatch' ? 'Photo Mismatch' : 'Flagged'}
+                                </span>
+                            )}
+                            {bucket.potential_change && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-extrabold bg-accent-100 text-accent-950 border border-accent-300 whitespace-nowrap">
+                                    <AlertTriangle className="w-3 h-3 text-accent-800" />
+                                    Flagged CO
+                                </span>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('data')}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer hover:opacity-85 transition-opacity whitespace-nowrap ${locationDisplay.pillClass}`}
+                                title={`${locationDisplay.detail} — Click to view or override site check`}
+                            >
+                                <MapPin className="w-3 h-3" />
+                                {locationDisplay.badge}
+                            </button>
+                            <span className="text-[11px] text-slate-600 font-semibold whitespace-nowrap">
+                                {formatDate(bucket.created_at)}
+                            </span>
+                        </div>
                     </div>
                 </div>
 
                 {/* 2. Drawer Tab Switcher */}
-                <div className="flex border-b border-primary-200 bg-primary-100 px-4 pt-1.5 flex-shrink-0">
+                <div className="flex border-b border-accent-200/80 bg-accent-50/45 px-4 pt-1.5 flex-shrink-0">
                     <button
                         type="button"
                         onClick={() => setActiveTab('whatsapp')}

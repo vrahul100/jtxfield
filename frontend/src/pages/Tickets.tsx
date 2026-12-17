@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { PageHeader } from '../components/PageHeader';
@@ -17,7 +17,8 @@ import {
     CheckSquare,
     Image as ImageIcon,
     Mic,
-    Building2
+    Building2,
+    ChevronRight
 } from 'lucide-react';
 
 interface Project {
@@ -44,6 +45,14 @@ interface ProjectsResponse {
 
 interface PacketResponse {
     packet: { id: number };
+}
+
+interface SeamTriangle {
+    clipTop: number;
+    clipHeight: number;
+    offsetY: number;
+    width: number;
+    height: number;
 }
 
 const SEARCH_DEBOUNCE_MS = 280;
@@ -103,6 +112,11 @@ export function Tickets() {
     const [packetTitle, setPacketTitle] = useState('');
     const [selectedBucketId, setSelectedBucketId] = useState<number | null>(null);
     const listAbortRef = useRef<AbortController | null>(null);
+    const splitContainerRef = useRef<HTMLDivElement | null>(null);
+    const listScrollRef = useRef<HTMLDivElement | null>(null);
+    const rightPaneRef = useRef<HTMLDivElement | null>(null);
+    const selectedCardRef = useRef<HTMLElement | null>(null);
+    const [seamTriangle, setSeamTriangle] = useState<SeamTriangle | null>(null);
 
     useEffect(() => {
         setSearchInput(urlSearch);
@@ -487,6 +501,62 @@ export function Tickets() {
     };
 
     const selectedBucket = buckets.find(b => b.id === selectedBucketId) || null;
+    const selectedIndex = selectedBucket ? buckets.findIndex(b => b.id === selectedBucket.id) : -1;
+    const hasPrevBucket = selectedIndex > 0;
+    const hasNextBucket = selectedIndex >= 0 && selectedIndex < buckets.length - 1;
+
+    const updateSeamArrow = useCallback(() => {
+        if (!selectedBucketId) {
+            setSeamTriangle(null);
+            return;
+        }
+        const container = splitContainerRef.current;
+        const scrollEl = listScrollRef.current;
+        const rightPane = rightPaneRef.current;
+        const cardEl = selectedCardRef.current;
+        if (!container || !scrollEl || !rightPane || !cardEl) {
+            setSeamTriangle(null);
+            return;
+        }
+        const containerRect = container.getBoundingClientRect();
+        const scrollRect = scrollEl.getBoundingClientRect();
+        const rightPaneRect = rightPane.getBoundingClientRect();
+        const cardRect = cardEl.getBoundingClientRect();
+        const gapWidth = Math.round(rightPaneRect.left - cardRect.right);
+        if (gapWidth < 6) {
+            setSeamTriangle(null);
+            return;
+        }
+        if (cardRect.bottom <= scrollRect.top || cardRect.top >= scrollRect.bottom) {
+            setSeamTriangle(null);
+            return;
+        }
+        setSeamTriangle({
+            clipTop: Math.round(scrollRect.top - containerRect.top),
+            clipHeight: Math.round(scrollRect.height),
+            offsetY: Math.round(cardRect.top - scrollRect.top),
+            width: gapWidth + 2,
+            height: Math.round(cardRect.height),
+        });
+    }, [selectedBucketId]);
+
+    useLayoutEffect(() => {
+        updateSeamArrow();
+        const raf = window.requestAnimationFrame(updateSeamArrow);
+        window.addEventListener('resize', updateSeamArrow);
+        const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateSeamArrow) : null;
+        if (observer) {
+            if (splitContainerRef.current) observer.observe(splitContainerRef.current);
+            if (listScrollRef.current) observer.observe(listScrollRef.current);
+            if (rightPaneRef.current) observer.observe(rightPaneRef.current);
+            if (selectedCardRef.current) observer.observe(selectedCardRef.current);
+        }
+        return () => {
+            window.cancelAnimationFrame(raf);
+            window.removeEventListener('resize', updateSeamArrow);
+            observer?.disconnect();
+        };
+    }, [buckets, selectedBucketId, updateSeamArrow]);
 
     if (loading) {
         return (
@@ -664,16 +734,39 @@ export function Tickets() {
                 </div>
 
                 {loadError && <p role="alert" className="mb-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900">{loadError}</p>}
-                <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-3 items-stretch overflow-hidden">
+                <div
+                    ref={splitContainerRef}
+                    className="flex-1 min-h-0 flex flex-col lg:flex-row items-stretch overflow-hidden rounded-xl border border-primary-200 bg-white shadow-sm"
+                >
                     
                     {/* Left Pane: Dynamic Responsive Card List (zero horizontal scroll) */}
-                    <div className="flex-1 min-w-0 min-h-0 flex flex-col card overflow-hidden border-primary-200 bg-slate-50/60">
-                        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 sm:p-3">
+                    <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-slate-50/80 overflow-hidden">
+                        <div className="flex-shrink-0 px-3.5 py-2 border-b border-slate-200 bg-white flex items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold text-slate-600">
+                                {total} {total === 1 ? 'work log' : 'work logs'}
+                            </span>
+                            {selectedBucket ? (
+                                <span className="inline-flex items-center gap-1.5 font-semibold text-accent-900">
+                                    <span className="w-2 h-2 rounded-full bg-accent-500" />
+                                    Viewing {formatTicketCode(selectedBucket.node_name, selectedBucket.id)} →
+                                </span>
+                            ) : (
+                                <span className="text-slate-500 font-medium">
+                                    Click a work log to inspect details
+                                </span>
+                            )}
+                        </div>
+
+                        <div
+                            ref={listScrollRef}
+                            onScroll={updateSeamArrow}
+                            className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 sm:p-3 ${selectedBucket ? 'lg:pr-6' : ''}`}
+                        >
                             {buckets.length > 0 ? (
                                 <div
                                     className={
                                         selectedBucket
-                                            ? 'grid grid-cols-1 gap-2.5'
+                                            ? 'flex flex-col gap-2.5'
                                             : 'grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr))]'
                                     }
                                 >
@@ -697,6 +790,7 @@ export function Tickets() {
                                         return (
                                             <article
                                                 key={bucket.id}
+                                                ref={isSelected ? (el) => { selectedCardRef.current = el; } : undefined}
                                                 role="button"
                                                 tabIndex={0}
                                                 aria-pressed={isSelected}
@@ -709,7 +803,7 @@ export function Tickets() {
                                                 }}
                                                 className={`group rounded-xl border p-3.5 sm:p-4 transition-all cursor-pointer flex flex-col justify-between gap-2.5 min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
                                                     isSelected
-                                                        ? 'bg-accent-50/95 border-accent-400 ring-2 ring-accent-300/70 shadow-sm'
+                                                        ? 'bg-accent-50 border-2 border-accent-400 border-l-4 border-l-accent-500 shadow-sm lg:rounded-r-none lg:border-r-0'
                                                         : bucket.is_flagged
                                                         ? 'bg-white border-rose-200 border-l-4 border-l-rose-500 hover:border-rose-300 hover:shadow-sm'
                                                         : 'bg-white border-slate-200/90 hover:border-primary-300 hover:shadow-sm'
@@ -740,7 +834,13 @@ export function Tickets() {
                                                             </div>
                                                         )}
 
-                                                        <span className="font-mono text-xs sm:text-sm font-extrabold text-primary-950 bg-primary-100/80 border border-primary-200 px-2 py-0.5 rounded-md flex-shrink-0">
+                                                        <span
+                                                            className={`font-mono text-xs sm:text-sm font-extrabold border px-2 py-0.5 rounded-md flex-shrink-0 ${
+                                                                isSelected
+                                                                    ? 'bg-accent-500 text-primary-950 border-accent-600/30'
+                                                                    : 'bg-primary-100/80 text-primary-950 border-primary-200'
+                                                            }`}
+                                                        >
                                                             {ticketCode}
                                                         </span>
 
@@ -767,6 +867,10 @@ export function Tickets() {
                                                         <span className={`px-2.5 py-0.5 rounded-md text-xs font-bold uppercase tracking-wide border whitespace-nowrap ${getStatusColors(bucket.status)}`}>
                                                             {bucket.status.replace(/_/g, ' ')}
                                                         </span>
+
+                                                        {!isSelected && (
+                                                            <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-primary-600 group-hover:translate-x-0.5 transition-all flex-shrink-0" aria-hidden="true" />
+                                                        )}
                                                     </div>
                                                 </div>
 
@@ -919,20 +1023,61 @@ export function Tickets() {
                         )}
                     </div>
 
-                    {/* Right Pane: Option A Slide-Over Drawer */}
+                    {/* Right Pane: Docked Detail Panel with Full-Height Triangular Seam Pointer */}
                     {selectedBucket && (
-                        <TicketDrawer
-                            bucket={selectedBucket}
-                            isOpen={true}
-                            onClose={() => setSelectedBucketId(null)}
-                            onEdit={() => handleEdit(selectedBucket)}
-                            onSubmit={() => handleSubmit(selectedBucket.id)}
-                            onReject={() => handleReject(selectedBucket.id)}
-                            onToggleChange={() => handleTogglePotentialChange(selectedBucket.id, selectedBucket.potential_change)}
-                            onUpdateHours={(hours) => handleUpdateHours(selectedBucket.id, hours)}
-                            onOverrideLocation={(status, note) => handleOverrideLocation(selectedBucket.id, status, note)}
-                            onRequestLocationCheck={() => handleRequestLocationCheck(selectedBucket.id)}
-                        />
+                        <div
+                            ref={rightPaneRef}
+                            className="relative w-full lg:w-[48%] lg:min-w-[380px] lg:max-w-[600px] flex-shrink-0 flex flex-col min-h-0 lg:h-full"
+                        >
+                            {seamTriangle && (
+                                <div
+                                    aria-hidden="true"
+                                    style={{
+                                        top: `${seamTriangle.clipTop}px`,
+                                        height: `${seamTriangle.clipHeight}px`,
+                                        left: `${-(seamTriangle.width - 1)}px`,
+                                        width: `${seamTriangle.width}px`,
+                                    }}
+                                    className="hidden lg:block absolute z-30 pointer-events-none overflow-hidden"
+                                >
+                                    <svg
+                                        width={seamTriangle.width}
+                                        height={seamTriangle.height}
+                                        viewBox={`0 0 ${seamTriangle.width} ${seamTriangle.height}`}
+                                        style={{ top: `${seamTriangle.offsetY}px` }}
+                                        className="absolute left-0 block overflow-visible"
+                                    >
+                                        <polygon
+                                            points={`0,1 ${seamTriangle.width - 1},${seamTriangle.height / 2} 0,${seamTriangle.height - 1}`}
+                                            fill="#FFF5EB"
+                                        />
+                                        <polyline
+                                            points={`0,1 ${seamTriangle.width - 1},${seamTriangle.height / 2} 0,${seamTriangle.height - 1}`}
+                                            fill="none"
+                                            stroke="#FFAE54"
+                                            strokeWidth="2"
+                                            strokeLinejoin="round"
+                                        />
+                                    </svg>
+                                </div>
+                            )}
+                            <TicketDrawer
+                                bucket={selectedBucket}
+                                isOpen={true}
+                                onClose={() => setSelectedBucketId(null)}
+                                onEdit={() => handleEdit(selectedBucket)}
+                                onSubmit={() => handleSubmit(selectedBucket.id)}
+                                onReject={() => handleReject(selectedBucket.id)}
+                                onToggleChange={() => handleTogglePotentialChange(selectedBucket.id, selectedBucket.potential_change)}
+                                onUpdateHours={(hours) => handleUpdateHours(selectedBucket.id, hours)}
+                                onOverrideLocation={(status, note) => handleOverrideLocation(selectedBucket.id, status, note)}
+                                onRequestLocationCheck={() => handleRequestLocationCheck(selectedBucket.id)}
+                                hasPrev={hasPrevBucket}
+                                hasNext={hasNextBucket}
+                                onPrev={hasPrevBucket ? () => setSelectedBucketId(buckets[selectedIndex - 1].id) : undefined}
+                                onNext={hasNextBucket ? () => setSelectedBucketId(buckets[selectedIndex + 1].id) : undefined}
+                            />
+                        </div>
                     )}
                 </div>
             </div>
