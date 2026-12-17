@@ -80,7 +80,7 @@ export async function recordUserTermsAcceptance(
     params: {
         userId: number;
         nodeId: number | null;
-        channel: 'web_login' | 'web_gate';
+        channel: 'web_login' | 'web_gate' | 'web_signup' | 'web_invite';
         ipAddress?: string | null;
         userAgent?: string | null;
         termsVersion?: string;

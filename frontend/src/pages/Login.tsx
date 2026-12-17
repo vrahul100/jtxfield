@@ -88,7 +88,14 @@ export function Login() {
                     </button>
                 </form>
 
-                <p className="mt-6 text-center text-xs text-slate-500 leading-relaxed">
+                <p className="mt-5 text-center text-sm text-slate-600">
+                    New to Jentyx?{' '}
+                    <Link to="/signup" className="font-semibold text-primary-700 hover:text-primary-900 underline underline-offset-2">
+                        Create a company account
+                    </Link>
+                </p>
+
+                <p className="mt-4 text-center text-xs text-slate-500 leading-relaxed">
                     By signing in, you agree to our{' '}
                     <Link to="/legal/terms" className="text-xs font-medium text-primary-700 hover:text-primary-900 underline underline-offset-2">
                         Terms of Service

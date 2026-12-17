@@ -12,7 +12,14 @@ import path from 'path'
 import { handleTwilioWebhook } from './controllers/webhook.js'
 import { handleTwilioStatus } from './controllers/twilioStatus.js'
 import { TWILIO_STATUS_PATH } from './harness/channels.js'
-import { login, logout, checkSession, acceptTerms } from './controllers/auth.js'
+import { login, logout, checkSession, acceptTerms, signup } from './controllers/auth.js'
+import {
+    createOfficeInvite,
+    listOfficeInvites,
+    revokeOfficeInvite,
+    getOfficeInviteInfo,
+    acceptOfficeInvite,
+} from './controllers/invites.js'
 import { getCurrentLegalMetadata } from './controllers/legal.js'
 import { getWorklog, getWorklogById, approveBucket, updateBucket, rejectBucket } from './controllers/worklog.js'
 import { getMembers, approveMember, inviteMember, updateMember, deleteMember, resendConfirmation } from './controllers/members.js'
@@ -53,9 +60,10 @@ export const createApp = (sql: Sql) => {
     // Global Request Logger
     app.use('*', async (c, next) => {
         const start = Date.now();
-        console.log(`[Request] Incoming: ${c.req.method} ${c.req.url}`);
+        const requestPath = c.req.path.replace(/(\/invites?\/)[^/]+/, '$1[redacted]');
+        console.log(`[Request] Incoming: ${c.req.method} ${requestPath}`);
         await next();
-        console.log(`[Request] Completed: ${c.req.method} ${c.req.url} in ${Date.now() - start}ms`);
+        console.log(`[Request] Completed: ${c.req.method} ${requestPath} in ${Date.now() - start}ms`);
     })
 
     // Health Check (No DB)
@@ -85,10 +93,18 @@ export const createApp = (sql: Sql) => {
     app.get('/api/legal/current', (c) => getCurrentLegalMetadata(c))
 
     // 2. AUTH API (public + authenticated terms acceptance)
+    app.post('/api/auth/signup', (c) => signup(c, sql))
     app.post('/api/auth/login', (c) => login(c, sql))
     app.post('/api/auth/logout', (c) => logout(c, sql))
     app.get('/api/auth/session', (c) => checkSession(c, sql))
     app.post('/api/auth/accept-terms', requireAuth(sql), (c) => acceptTerms(c, sql))
+
+    // 2b. OFFICE MANAGER INVITES (admin-managed creation/revocation + public token inspection/accept)
+    app.get('/api/invites', requireOM(sql), (c) => listOfficeInvites(c, sql))
+    app.post('/api/invites', requireOM(sql), (c) => createOfficeInvite(c, sql))
+    app.delete('/api/invites/:id', requireOM(sql), (c) => revokeOfficeInvite(c, sql))
+    app.get('/api/invites/:token', (c) => getOfficeInviteInfo(c, sql))
+    app.post('/api/invites/:token/accept', (c) => acceptOfficeInvite(c, sql))
 
     app.get('/api/worklog', requireOM(sql), (c) => getWorklog(c, sql))
     app.get('/api/worklog/:id', requireOM(sql), (c) => getWorklogById(c, sql))
@@ -207,6 +223,9 @@ export const createApp = (sql: Sql) => {
         app.get('/logo.jpg', serveStatic({ root: './frontend/public' }));
         app.get('/jlogo.png', serveStatic({ root: './frontend/public' }));
         app.get('/login', serveSpaIndex);
+        app.get('/signup', serveSpaIndex);
+        app.get('/crew', serveSpaIndex);
+        app.get('/invite/:token', serveSpaIndex);
         app.get('/loc/:token', serveSpaIndex);
         app.get('/legal', serveSpaIndex);
         app.get('/legal/:doc', serveSpaIndex);

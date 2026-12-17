@@ -1,3 +1,4 @@
+import { OfficeInvite } from '../components/OfficeInvite';
 import { useState, useEffect } from 'react';
 import { Check, Clock, Plus, RefreshCw, Shield } from 'lucide-react';
 import { Layout } from '../components/Layout';
@@ -182,6 +183,7 @@ export function Users() {
                         </>
                     }
                 />
+                <OfficeInvite nodes={nodes} />
 
                 {/* User Form */}
                 {showForm && (

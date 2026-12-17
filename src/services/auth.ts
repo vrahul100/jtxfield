@@ -16,7 +16,7 @@ export interface User {
     updatedAt: Date;
 }
 
-function mapDbUser(dbUser: any): User {
+export function mapDbUser(dbUser: any): User {
     return {
         id: dbUser.id,
         email: dbUser.email,
@@ -62,11 +62,12 @@ export async function createUser(
     }
 ): Promise<User> {
     const passwordHash = await hashPassword(data.password);
+    const normalizedEmail = data.email.trim().toLowerCase();
 
     const [dbUser] = await sql`
         INSERT INTO users (email, password_hash, role, node_id, full_name, is_active)
         VALUES (
-            ${data.email},
+            ${normalizedEmail},
             ${passwordHash},
             ${data.role},
             ${data.nodeId || null},
@@ -87,9 +88,10 @@ export async function authenticateUser(
     email: string,
     password: string
 ): Promise<User | null> {
+    const normalizedEmail = email.trim().toLowerCase();
     const users = await sql`
         SELECT * FROM users 
-        WHERE email = ${email} AND is_active = true
+        WHERE LOWER(email) = ${normalizedEmail} AND is_active = true
     `;
 
     if (users.length === 0) {

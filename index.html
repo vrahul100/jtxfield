@@ -41,10 +41,14 @@ p{margin:0}
 .intro strong{color:var(--ink);font-weight:700}
 .intro p+p{margin-top:.65em}
 .intro .benefit{display:block}
-.cta{width:fit-content;margin-top:clamp(20px,4svh,38px);padding:18px 25px;background:var(--ink);color:white;font-size:18px;gap:26px}
-.cta:hover{background:#204969}
-.example{position:relative;isolation:isolate;overflow:hidden;border-radius:24px;background-color:#e5f0ff;background-image:linear-gradient(#acc6e747 1px,transparent 1px),linear-gradient(90deg,#acc6e747 1px,transparent 1px);background-size:32px 32px;min-height:clamp(390px,61svh,570px);display:grid;place-content:center;justify-items:center;padding:24px 0;grid-template-columns:100%}
-.scene{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+.hero-actions{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 clamp(16px,2vw,28px)}
+.cta{width:fit-content;margin-top:clamp(20px,4svh,38px);padding:18px 25px;background:linear-gradient(175deg,#ffb451,#ff8a1f 48%,#ff7610);color:#082447;font-size:18px;gap:20px;box-shadow:inset 0 1px 1px #fff9,inset 0 -2px 0 #cd510080,0 5px 14px #ff6b0033}
+.cta:hover{filter:brightness(1.06);box-shadow:inset 0 1px 1px #fff9,0 6px 18px #ff6b0052}
+.cta:active{box-shadow:inset 0 2px 4px #a6400040}
+.demo-link{font-size:15px;font-weight:600;padding:10px 0;text-decoration:underline;text-underline-offset:4px}
+.demo-link:hover{color:#a34200}
+.example{position:relative;isolation:isolate;overflow:hidden;border-radius:24px;background:linear-gradient(160deg,#eff6ff,#dceaf9);box-shadow:inset 0 0 0 1px #d9e6f4;min-height:clamp(390px,61svh,570px);display:grid;place-content:center;justify-items:center;padding:24px 0;grid-template-columns:100%}
+.scene{position:absolute;bottom:0;left:0;width:100%;height:auto;max-height:18%;z-index:-1}
 .message,.ticket{box-shadow:0 12px 26px #183d5517,0 2px 4px #183d550d}
 .message{background:#d4fac5;padding:16px 21px;border-radius:15px 2px 15px 15px;width:70%;margin-left:11%;color:#183c33;font-size:clamp(16px,1.35vw,20px);line-height:1.35}
 .meta{font-size:11px;gap:7px;margin-bottom:6px;color:#29644e}
@@ -56,11 +60,19 @@ h2{font-size:clamp(21px,1.9vw,29px);margin:14px 0 5px;letter-spacing:-.045em}
 .ticket p{color:var(--muted);line-height:1.4}
 .summary{margin-top:17px;padding-top:15px;border-top:1px dashed #bbc9d2;font-weight:bold;gap:10px}
 .hours{font-size:22px;letter-spacing:-.04em}
-/* Stack the samples in shared rows so changing text never shifts the page. */
-.message{grid-area:1/1}
-.arrow{grid-area:2/1}
-.ticket{grid-area:3/1}
-.example [aria-hidden="true"]:is(.message,.ticket){visibility:hidden}
+/* All three conversations reserve the same space, including unrevealed replies. */
+.exchange{grid-area:1/1;width:100%;display:grid;align-content:center;justify-items:center}
+.exchange[aria-hidden="true"]{visibility:hidden}
+.thread{width:82%;gap:12px;font-size:clamp(16px,1.3vw,19px);line-height:1.32}
+.bubble{max-width:92%;padding:12px 17px;border-radius:14px;box-shadow:0 3px 9px #002e650c,0 1px 2px #002e6514}
+.outgoing{justify-self:end;color:#183c33;background:#d4fac5;border-top-right-radius:2px}
+.dispatch{justify-self:start;background:white;border-top-left-radius:2px}
+.dispatch .meta{color:var(--ink)}
+.thread .meta{margin-bottom:4px;letter-spacing:1px}
+.receipt{display:flex;align-items:center;gap:12px;justify-self:stretch;padding:15px 18px;border-radius:14px;background:var(--ink);color:white;box-shadow:0 5px 12px #002e6519}
+.receipt svg{flex:none;background:#c7f7d9;color:#076441;border-radius:50%;padding:4px;width:26px;height:26px}
+.receipt small{display:block;font-size:.85em;color:#dbeaff}
+.receipt .hours{margin-left:auto;white-space:nowrap}
 .controls{display:flex;align-items:center;gap:2px;padding:4px;margin-top:18px;border-radius:24px;background:white;box-shadow:0 3px 12px #002e651a}
 .controls[hidden]{display:none}
 .controls button{cursor:pointer;border:0;background:none;color:var(--ink);font:600 13px Roboto,system-ui,sans-serif;padding:0 14px;height:34px;border-radius:20px}
@@ -70,8 +82,11 @@ h2{font-size:clamp(21px,1.9vw,29px);margin:14px 0 5px;letter-spacing:-.045em}
 .playback[data-playing="true"] .play,.playback[data-playing="false"] .pause{display:none}
 @keyframes arrive{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:translateY(0)}}
 @media(prefers-reduced-motion:no-preference){
-  .message[aria-hidden="false"]{animation:arrive .35s ease-out both}
-  .ticket[aria-hidden="false"]{animation:arrive .4s .5s ease-out both}
+  .exchange[aria-hidden="false"] > :not(.arrow){animation:arrive .4s ease-out both}
+  .exchange[aria-hidden="false"] .ticket{animation-delay:.5s}
+  .thread[aria-hidden="false"] .dispatch{animation-delay:1.4s}
+  .thread[aria-hidden="false"] .carlos{animation-delay:3.1s}
+  .thread[aria-hidden="false"] .receipt{animation-delay:4.7s}
 }
 footer{padding:clamp(14px,3svh,30px) 0;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
 nav{gap:25px}
@@ -121,6 +136,24 @@ header,footer{padding:5px 0}main{gap:8px;padding:4px 0}.intro p+p{margin-top:.35
   .controls button{height:26px}
   .example{padding:8px 0}
 }
+@media(max-width:1000px),(max-height:660px){
+  .thread{width:88%;gap:9px;font-size:15px}
+  .bubble,.receipt{padding:10px 13px}
+  .thread .meta{font-size:10px;margin-bottom:3px}
+  .receipt{gap:9px}
+}
+@media(max-width:800px) and (orientation:portrait),(orientation:landscape) and (max-height:570px){
+  .thread{gap:7px;font-size:14px}
+  .bubble,.receipt{padding:8px 12px;border-radius:10px}
+  .thread .meta{font-size:9px;margin-bottom:2px}
+  .receipt svg{width:22px;height:22px}
+}
+@media(orientation:portrait) and (max-height:750px),(orientation:landscape) and (max-height:480px){
+  .thread{width:90%;gap:5px;font-size:13px;line-height:1.22}
+  .bubble,.receipt{padding:6px 10px}
+  .thread .meta{letter-spacing:.6px;margin-bottom:1px}
+  .receipt .hours{font-size:17px}
+}
 </style>
 </head>
 <body>
@@ -137,56 +170,79 @@ header,footer{padding:5px 0}main{gap:8px;padding:4px 0}.intro p+p{margin-top:.35
       <p><strong>Set goals</strong> and <strong>track progress</strong> across sites. Ask who’s <strong>missing hours</strong>. Let Jentyx <strong>follow&nbsp;up</strong> with each worker.</p>
       <p>Your crew replies on <strong>WhatsApp.</strong> <strong class="benefit">No new apps. No forms.</strong></p>
     </div>
-    <a class="cta" href="mailto:hello@jentyx.com?subject=Jentyx%20demo%20request">Book a demo <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg></a>
+    <div class="hero-actions">
+      <a class="cta" href="/signup">Sign up <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg></a>
+      <a class="demo-link" href="mailto:hello@jentyx.com?subject=Jentyx%20demo%20request">Book a demo</a>
+    </div>
   </section>
   <section class="example" aria-label="AI Dispatcher examples" aria-roledescription="carousel">
-    <svg class="scene" viewBox="0 0 560 520" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-      <defs>
-        <pattern id="frame" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M0 0h32v32H0zM0 32 32 0" fill="none" stroke="#80a8d6" stroke-width="2"/></pattern>
-        <pattern id="windows" width="24" height="30" patternUnits="userSpaceOnUse"><path fill="#aac8eb" d="M4 5h15v19H4z"/></pattern>
-      </defs>
-      <circle cx="456" cy="111" r="61" fill="#ffae64"/>
-      <g stroke="#80a8d6" stroke-width="2" fill="none">
-        <path d="M64 480V32h32v448M64 96 80 12 96 96M4 64 80 12 310 64M304 81v83l6 12 6-12V81"/>
-        <path fill="url(#frame)" d="M64 32h32v448H64zM0 64h352v17H0z"/>
-        <path fill="#9bbbe0" d="M0 81h41v24H0zM96 82h29v22H96z"/>
+    <!-- Keep the jobsite illustration below the conversation. -->
+    <svg class="scene" viewBox="0 0 560 90" preserveAspectRatio="none" aria-hidden="true">
+      <circle cx="488" cy="56" r="29" fill="#ffb466"/>
+      <path fill="#bfd3ea" d="M0 62h27V47h21v16h36V52h18v-9h22v17h17v12h266V57h25V39h17v11h18v13h33V39h60v51H0z"/>
+      <g fill="none" stroke="#7396ba" stroke-width="3">
+        <path d="M458 76V45h100M500 74V19h60M524 75V19M548 75V19M450 44h110M450 63h110M494 19h66"/>
+        <path d="m501 20 23 24 24-24m-90 25 21 18 21-18m23 0 25 18" stroke-width="1.6"/>
       </g>
-      <path fill="#bed6f1" d="M0 520V361h73v70h90v-43h107v39h60v-98h88v68h62v-90h80v213z"/>
-      <path fill="url(#windows)" d="M0 361h73v159H0zM480 307h80v213h-80z"/>
-      <path fill="url(#frame)" d="M416 520V256h144v264zM0 520V416h192v104z"/>
-      <path stroke="#7b9fcb" stroke-width="7" d="M407 256h153m-153 64h153m-153 64h153m-153 64h153M0 416h204M0 480h204"/>
+      <path fill="#89a9ca" d="M0 72h140l30 9h230l30-9h130v18H0z"/>
+      <g stroke="#42688f" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="24" y="62" width="62" height="13" rx="6.5" stroke-width="2" fill="#42688f"/>
+        <path d="M31 68h48" stroke="#a7c2de" stroke-width="5"/>
+        <path d="M36 62v-7h30v7" fill="#42688f"/>
+        <path d="M20 56V42h23V24h18l9 18v14z" fill="#ff9b43" stroke-width="2.5"/>
+        <path d="M48 29h10l6 13H48z" fill="#eaf3fe" stroke-width="2"/>
+        <path d="M27 47h10m-10 4h10" stroke-width="2"/>
+        <path d="m67 49 16-32 28 11 10 31" fill="none" stroke-width="10"/>
+        <path d="m67 49 16-32 28 11 10 31" stroke="#ff9b43" fill="none" stroke-width="5"/>
+        <path d="m121 55-17 14h20l6-9z" fill="#42688f"/>
+        <path d="m70 30 11-18 27 10" fill="none" stroke-width="2"/>
+      </g>
     </svg>
-    <div class="message" aria-hidden="false">
-      <div class="meta"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 11a9 9 0 0 1-13 8l-6 2 2-6A9 9 0 1 1 21 11Z"/><path d="M7 10h10M7 14h6"/></svg>You · WhatsApp</div>
-      Today’s goal at Westside: Frame 10 walls by 4 PM.
+    <div class="exchange" aria-hidden="false">
+      <div class="message">
+        <div class="meta"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 11a9 9 0 0 1-13 8l-6 2 2-6A9 9 0 1 1 21 11Z"/><path d="M7 10h10M7 14h6"/></svg>You · WhatsApp</div>
+        Today’s goal at Westside: Frame 10 walls by 4 PM.
+      </div>
+      <div class="arrow" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></div>
+      <article class="ticket">
+        <div class="ticket-top">AI Dispatcher <span class="status">Westside</span></div>
+        <h2>Goal set for 4 PM.</h2>
+        <p>I’ll track the crew’s framing updates.</p>
+        <div class="summary">Today’s target <span class="hours">10 walls</span></div>
+      </article>
     </div>
-    <div class="message" aria-hidden="true">
-      <div class="meta"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 11a9 9 0 0 1-13 8l-6 2 2-6A9 9 0 1 1 21 11Z"/><path d="M7 10h10M7 14h6"/></svg>You · WhatsApp</div>
-      How are Westside and Oak Street doing?
+    <div class="exchange" aria-hidden="true">
+      <div class="message">
+        <div class="meta"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 11a9 9 0 0 1-13 8l-6 2 2-6A9 9 0 1 1 21 11Z"/><path d="M7 10h10M7 14h6"/></svg>You · WhatsApp</div>
+        How are Westside and Oak Street doing?
+      </div>
+      <div class="arrow" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></div>
+      <article class="ticket">
+        <div class="ticket-top">AI Dispatcher <span class="status">2 sites</span></div>
+        <h2>Westside: 8 walls up.</h2>
+        <p>Oak Street is waiting on lumber.</p>
+        <div class="summary">Westside <span class="hours">2 walls left</span></div>
+      </article>
     </div>
-    <div class="message" aria-hidden="true">
-      <div class="meta"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 11a9 9 0 0 1-13 8l-6 2 2-6A9 9 0 1 1 21 11Z"/><path d="M7 10h10M7 14h6"/></svg>You · WhatsApp</div>
-      Ask Carlos for his missing hours at Westside.
+    <div class="exchange thread" aria-hidden="true">
+      <div class="bubble outgoing">
+        <div class="meta">You · WhatsApp</div>
+        Ask Carlos for his missing hours.
+      </div>
+      <div class="bubble dispatch">
+        <div class="meta">Jentyx · AI Dispatcher</div>
+        Carlos, how many hours today?
+      </div>
+      <div class="bubble outgoing carlos">
+        <div class="meta">Carlos · WhatsApp</div>
+        8 hours framing at Westside.
+      </div>
+      <div class="receipt">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg>
+        <div><strong>Jentyx updated the log</strong><small>Carlos · Westside</small></div>
+        <strong class="hours">8 hrs</strong>
+      </div>
     </div>
-    <div class="arrow" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></div>
-    <article class="ticket" aria-hidden="false">
-      <div class="ticket-top">AI Dispatcher <span class="status">Westside</span></div>
-      <h2>Goal set for 4 PM.</h2>
-      <p>I’ll track the crew’s framing updates.</p>
-      <div class="summary">Today’s target <span class="hours">10 walls</span></div>
-    </article>
-    <article class="ticket" aria-hidden="true">
-      <div class="ticket-top">AI Dispatcher <span class="status">2 sites</span></div>
-      <h2>Westside: 8 walls up.</h2>
-      <p>Oak Street is waiting on lumber.</p>
-      <div class="summary">Westside <span class="hours">2 walls left</span></div>
-    </article>
-    <article class="ticket" aria-hidden="true">
-      <div class="ticket-top">AI Dispatcher <span class="status">Westside</span></div>
-      <h2>I messaged Carlos.</h2>
-      <p>I asked for his framing hours today.</p>
-      <div class="summary">WhatsApp <span class="hours">Awaiting reply</span></div>
-    </article>
     <div class="controls" role="group" aria-label="Example controls" hidden>
       <button aria-pressed="true">Goals</button>
       <button aria-pressed="false">Progress</button>
@@ -206,8 +262,7 @@ header,footer{padding:5px 0}main{gap:8px;padding:4px 0}.intro p+p{margin-top:.35
 const demo = document.querySelector('.example');
 const controls = demo.querySelector('.controls');
 const choices = controls.querySelectorAll('[aria-pressed]');
-const messages = demo.querySelectorAll('.message');
-const replies = demo.querySelectorAll('.ticket');
+const exchanges = demo.querySelectorAll('.exchange');
 const playback = controls.querySelector('.playback');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let active = 0;
@@ -217,7 +272,8 @@ let timer;
 function schedule() {
   clearTimeout(timer);
   if (playing && !document.hidden) {
-    timer = setTimeout(() => show((active + 1) % choices.length), 6500);
+    const duration = exchanges[active].classList.contains('thread') ? 9500 : 6500;
+    timer = setTimeout(() => show((active + 1) % choices.length), duration);
   }
 }
 
@@ -225,8 +281,7 @@ function show(index) {
   active = index;
   choices.forEach((choice, i) => {
     choice.setAttribute('aria-pressed', i === active);
-    messages[i].setAttribute('aria-hidden', i !== active);
-    replies[i].setAttribute('aria-hidden', i !== active);
+    exchanges[i].setAttribute('aria-hidden', i !== active);
   });
   schedule();
 }

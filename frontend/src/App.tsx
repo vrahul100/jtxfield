@@ -5,6 +5,8 @@ import { DispatcherChatProvider } from './hooks/useDispatcherChat';
 import { ToastProvider } from './lib/toast';
 import { ConfirmProvider } from './lib/confirm';
 import { Login } from './pages/Login';
+import { Signup } from './pages/Signup';
+import { AcceptInvite } from './pages/AcceptInvite';
 import { CrewDesk } from './pages/CrewDesk';
 import { Tickets } from './pages/Tickets';
 import { Members } from './pages/Members';
@@ -70,6 +72,8 @@ function App() {
                 <DispatcherChatProvider>
                 <Routes>
                     <Route path="/login" element={<Login />} />
+                    <Route path="/signup" element={<Signup />} />
+                    <Route path="/invite/:token" element={<AcceptInvite />} />
                     <Route path="/loc/:token" element={<LocationCheck />} />
                     <Route path="/legal" element={<Navigate to="/legal/terms" replace />} />
                     <Route path="/legal/:doc" element={<LegalPage />} />

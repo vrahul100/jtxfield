@@ -17,6 +17,26 @@ interface AuthContextType {
     user: User | null;
     loading: boolean;
     login: (email: string, password: string) => Promise<void>;
+    signup: (payload: {
+        companyName: string;
+        fullName: string;
+        email: string;
+        password: string;
+        acceptTerms: boolean;
+        termsVersion?: string;
+        privacyVersion?: string;
+    }) => Promise<User>;
+    acceptInvite: (
+        token: string,
+        payload: {
+            fullName: string;
+            email?: string;
+            password: string;
+            acceptTerms: boolean;
+            termsVersion?: string;
+            privacyVersion?: string;
+        }
+    ) => Promise<User>;
     logout: () => Promise<void>;
     checkSession: () => Promise<void>;
     acceptTerms: (termsVersion?: string, privacyVersion?: string) => Promise<void>;
@@ -52,6 +72,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(data.user);
     };
 
+    const signup = async (payload: {
+        companyName: string;
+        fullName: string;
+        email: string;
+        password: string;
+        acceptTerms: boolean;
+        termsVersion?: string;
+        privacyVersion?: string;
+    }) => {
+        const data = await api<{ user: User }>('/api/auth/signup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        setUser(data.user);
+        return data.user;
+    };
+
+    const acceptInvite = async (
+        token: string,
+        payload: {
+            fullName: string;
+            email?: string;
+            password: string;
+            acceptTerms: boolean;
+            termsVersion?: string;
+            privacyVersion?: string;
+        }
+    ) => {
+        const data = await api<{ user: User }>(`/api/invites/${encodeURIComponent(token)}/accept`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        setUser(data.user);
+        return data.user;
+    };
+
     const logout = async () => {
         await api('/api/auth/logout', { method: 'POST' });
         setUser(null);
@@ -73,7 +131,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }, []);
 
     return (
-        <AuthContext.Provider value={{ user, loading, login, logout, checkSession, acceptTerms }}>
+        <AuthContext.Provider value={{ user, loading, login, signup, acceptInvite, logout, checkSession, acceptTerms }}>
             {children}
         </AuthContext.Provider>
     );

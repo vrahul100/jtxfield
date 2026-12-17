@@ -1,3 +1,4 @@
+import { OfficeInvite } from '../components/OfficeInvite';
 import { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
@@ -314,6 +315,7 @@ export function Members() {
                         </>
                     }
                 />
+                {user?.role === 'OM' && <OfficeInvite />}
 
                 {/* Add/Edit Member Form */}
                 {(showAddForm || editingMember) && (
