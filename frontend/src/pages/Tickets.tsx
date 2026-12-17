@@ -14,7 +14,10 @@ import {
     Search,
     RotateCw,
     PlusCircle,
-    CheckSquare
+    CheckSquare,
+    Image as ImageIcon,
+    Mic,
+    Building2
 } from 'lucide-react';
 
 interface Project {
@@ -50,6 +53,16 @@ const formatTicketCode = (nodeName?: string, id?: number) => {
     const prefix = (nodeName ? nodeName.substring(0, 3).toUpperCase() : 'ACE');
     return `${prefix}-${10000 + id}`;
 };
+
+function countMediaItems(raw: string | null | undefined): number {
+    if (!raw) return 0;
+    try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.filter(Boolean).length : 0;
+    } catch {
+        return 0;
+    }
+}
 
 function isAbortError(error: unknown): boolean {
     return error instanceof Error && error.name === 'AbortError';
@@ -545,28 +558,28 @@ export function Tickets() {
                 />
 
                 {/* Search and filters */}
-                <div className="bg-white rounded-xl p-2 px-3 mb-2 flex-shrink-0 shadow-sm border border-primary-200">
-                    <div className="flex w-full flex-col gap-2 xl:flex-row xl:items-center">
+                <div className="bg-white rounded-xl p-2.5 px-3 mb-1 flex-shrink-0 shadow-sm border border-primary-200 overflow-hidden">
+                    <div className="flex w-full flex-wrap items-center gap-2">
                         {/* Search field */}
-                        <div className="relative flex-1 min-w-0">
-                            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-primary-700 pointer-events-none" />
+                        <div className="relative flex-1 min-w-[220px]">
+                            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-primary-700 pointer-events-none" />
                             <input
                                 type="text"
                                 aria-label="Search work logs"
                                 placeholder="Search worker, project, notes..."
                                 value={searchInput}
                                 onChange={(e) => setSearchInput(e.target.value)}
-                                className="h-11 w-full rounded-md border border-primary-200 bg-primary-50 pl-8 pr-2.5 text-sm outline-none focus:border-primary-500 focus:bg-white focus:ring-1 focus:ring-primary-500 xl:h-8"
+                                className="h-10 w-full rounded-md border border-primary-200 bg-primary-50 pl-9 pr-3 text-sm outline-none focus:border-primary-500 focus:bg-white focus:ring-1 focus:ring-primary-500"
                             />
                         </div>
 
-                        <div className="grid shrink-0 grid-cols-2 gap-1.5 sm:grid-cols-6">
+                        <div className="grid w-full sm:w-auto flex-1 sm:flex-initial grid-cols-2 sm:grid-cols-3 2xl:grid-cols-6 gap-2 min-w-0">
                             {/* Status Filter */}
                             <select
                                 aria-label="Work log status"
                                 value={statusFilter}
                                 onChange={(e) => updateListParam('status', e.target.value, 'all')}
-                                className="input-field min-w-0 px-2 text-xs"
+                                className="input-field min-w-0 px-2.5 text-sm h-10 py-1.5"
                             >
                                 <option value="all">All Statuses</option>
                                 <option value="flagged">Needs Review</option>
@@ -584,7 +597,7 @@ export function Tickets() {
                                 aria-label="Site"
                                 value={projectFilter}
                                 onChange={(e) => updateListParam('project', e.target.value, 'all')}
-                                className="input-field min-w-0 max-w-48 truncate px-2 text-xs"
+                                className="input-field min-w-0 truncate px-2.5 text-sm h-10 py-1.5"
                             >
                                 <option value="all">All Projects</option>
                                 {projects.map(p => (
@@ -597,7 +610,7 @@ export function Tickets() {
                                 aria-label="Sort work logs"
                                 value={sortCombined}
                                 onChange={(e) => updateListParam('sort', e.target.value, 'created_at:desc')}
-                                className="input-field min-w-0 px-2 text-xs"
+                                className="input-field min-w-0 px-2.5 text-sm h-10 py-1.5"
                             >
                                 <option value="created_at:desc">Sort: Newest First</option>
                                 <option value="created_at:asc">Sort: Oldest First</option>
@@ -610,7 +623,7 @@ export function Tickets() {
                                 aria-label="Extra work flag"
                                 value={changeFilter}
                                 onChange={(e) => updateListParam('change', e.target.value, 'all')}
-                                className="input-field min-w-0 px-2 text-xs"
+                                className="input-field min-w-0 px-2.5 text-sm h-10 py-1.5"
                             >
                                 <option value="all">All Flags</option>
                                 <option value="true">Possible extra work</option>
@@ -622,7 +635,7 @@ export function Tickets() {
                                 aria-label="Site check status"
                                 value={locationFilter}
                                 onChange={(e) => updateListParam('location', e.target.value, 'all')}
-                                className="input-field min-w-0 px-2 text-xs"
+                                className="input-field min-w-0 px-2.5 text-sm h-10 py-1.5"
                             >
                                 <option value="all">All Site Checks</option>
                                 <option value="confirmed">Site Confirmed</option>
@@ -635,7 +648,7 @@ export function Tickets() {
                                 aria-label="Site ask"
                                 value={goalFilter}
                                 onChange={(e) => updateListParam('goalId', e.target.value, 'all')}
-                                className="input-field min-w-0 max-w-44 truncate px-2 text-xs"
+                                className="input-field min-w-0 truncate px-2.5 text-sm h-10 py-1.5"
                             >
                                 <option value="all">All Site Asks</option>
                                 <option value="linked">Linked to Ask</option>
@@ -651,120 +664,180 @@ export function Tickets() {
                 </div>
 
                 {loadError && <p role="alert" className="mb-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900">{loadError}</p>}
-                <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2.5 items-stretch overflow-hidden">
+                <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-3 items-stretch overflow-hidden">
                     
-                    {/* Left Pane: Compact Table */}
-                    <div className="flex-1 min-h-0 flex flex-col card overflow-hidden border-primary-200">
-                        <div className="flex-1 min-h-0 overflow-auto">
-                            <table className="w-full text-left border-collapse min-w-[620px]">
-                                <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10">
-                                    <tr>
-                                        {selectionMode && <th className="px-3 py-3 w-9 text-center"></th>}
-                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500 w-20">ID</th>
-                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500 w-32">Worker</th>
-                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500 w-28">Date</th>
-                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500 w-40">Project</th>
-                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Summary / Raw Task</th>
-                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500 w-20 text-center">Hours</th>
-                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500 w-14 text-center">Flag</th>
-                                        <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500 w-28 text-center">Status</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-200 bg-white">
+                    {/* Left Pane: Dynamic Responsive Card List (zero horizontal scroll) */}
+                    <div className="flex-1 min-w-0 min-h-0 flex flex-col card overflow-hidden border-primary-200 bg-slate-50/60">
+                        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 sm:p-3">
+                            {buckets.length > 0 ? (
+                                <div
+                                    className={
+                                        selectedBucket
+                                            ? 'grid grid-cols-1 gap-2.5'
+                                            : 'grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr))]'
+                                    }
+                                >
                                     {buckets.map((bucket) => {
                                         const isSelected = selectedBucketId === bucket.id;
+                                        const isChecked = selectedTickets.includes(bucket.id);
                                         const dateStr = formatDate(bucket.created_at);
+                                        const ticketCode = formatTicketCode(bucket.node_name, bucket.id);
+                                        const initials = bucket.member_name
+                                            ? bucket.member_name.split(' ').filter(Boolean).map(n => n[0]).join('').slice(0, 2).toUpperCase()
+                                            : 'U';
+                                        const imageCount = countMediaItems(bucket.image_urls);
+                                        const audioCount = countMediaItems(bucket.audio_urls);
+                                        const goalBadgeColors =
+                                            bucket.goal_signal === 'completed'
+                                                ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                                : bucket.goal_signal === 'blocked'
+                                                ? 'bg-amber-50 text-amber-950 border-amber-300'
+                                                : 'bg-primary-50 text-primary-900 border-primary-200';
 
                                         return (
-                                            <tr
+                                            <article
                                                 key={bucket.id}
+                                                role="button"
+                                                tabIndex={0}
+                                                aria-pressed={isSelected}
                                                 onClick={() => setSelectedBucketId(bucket.id)}
-                                                className={`cursor-pointer transition-colors ${
-                                                    isSelected ? 'bg-accent-100/90 hover:bg-accent-100' : 'hover:bg-slate-50/80'
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter' || e.key === ' ') {
+                                                        e.preventDefault();
+                                                        setSelectedBucketId(bucket.id);
+                                                    }
+                                                }}
+                                                className={`group rounded-xl border p-3.5 sm:p-4 transition-all cursor-pointer flex flex-col justify-between gap-2.5 min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
+                                                    isSelected
+                                                        ? 'bg-accent-50/95 border-accent-400 ring-2 ring-accent-300/70 shadow-sm'
+                                                        : bucket.is_flagged
+                                                        ? 'bg-white border-rose-200 border-l-4 border-l-rose-500 hover:border-rose-300 hover:shadow-sm'
+                                                        : 'bg-white border-slate-200/90 hover:border-primary-300 hover:shadow-sm'
                                                 }`}
                                             >
-                                                {selectionMode && (
-                                                    <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={selectedTickets.includes(bucket.id)}
-                                                            onChange={() => setSelectedTickets(prev => 
-                                                                prev.includes(bucket.id) 
-                                                                    ? prev.filter(id => id !== bucket.id) 
-                                                                    : [...prev, bucket.id]
-                                                            )}
-                                                            className="w-4 h-4 text-primary-600 rounded border-slate-300 focus:ring-primary-500 cursor-pointer"
-                                                        />
-                                                    </td>
-                                                )}
-                                                <td className="p-3 font-mono text-sm font-bold text-primary-900 whitespace-nowrap">
-                                                    {formatTicketCode(bucket.node_name, bucket.id)}
-                                                </td>
-                                                <td className="p-3 text-slate-900 whitespace-nowrap">
-                                                    <div className="flex items-center gap-2">
-                                                        <span className="bg-primary-100 rounded-full w-7 h-7 flex items-center justify-center text-xs font-bold text-primary-900 flex-shrink-0">
-                                                            {bucket.member_name ? 
-                                                                bucket.member_name.split(' ').map(n => n[0]).join('').toUpperCase() :
-                                                                'U'
-                                                            }
+                                                {/* Top Row: Ticket ID + Worker + Hours + Status */}
+                                                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                                                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                                                        {selectionMode && (
+                                                            <div
+                                                                onClick={(e) => e.stopPropagation()}
+                                                                onKeyDown={(e) => e.stopPropagation()}
+                                                                className="flex items-center flex-shrink-0"
+                                                            >
+                                                                <input
+                                                                    type="checkbox"
+                                                                    aria-label={`Select ${ticketCode}`}
+                                                                    checked={isChecked}
+                                                                    onChange={() =>
+                                                                        setSelectedTickets(prev =>
+                                                                            prev.includes(bucket.id)
+                                                                                ? prev.filter(id => id !== bucket.id)
+                                                                                : [...prev, bucket.id]
+                                                                        )
+                                                                    }
+                                                                    className="w-4 h-4 text-primary-600 rounded border-slate-300 focus:ring-primary-500 cursor-pointer"
+                                                                />
+                                                            </div>
+                                                        )}
+
+                                                        <span className="font-mono text-xs sm:text-sm font-extrabold text-primary-950 bg-primary-100/80 border border-primary-200 px-2 py-0.5 rounded-md flex-shrink-0">
+                                                            {ticketCode}
                                                         </span>
-                                                        <span className="truncate max-w-[130px] text-base font-semibold text-slate-900">
+
+                                                        <span className="bg-primary-100 rounded-full w-7 h-7 flex items-center justify-center text-xs font-bold text-primary-900 flex-shrink-0">
+                                                            {initials}
+                                                        </span>
+
+                                                        <span className="truncate text-base font-bold text-slate-900 min-w-0">
                                                             {bucket.member_name || 'Unknown'}
                                                         </span>
                                                     </div>
-                                                </td>
-                                                <td className="p-3 text-slate-600 whitespace-nowrap text-sm font-medium">
-                                                    {dateStr}
-                                                </td>
-                                                <td className="p-3 text-slate-800 text-base font-semibold max-w-[190px]">
-                                                    <div className="truncate">{bucket.project_name || 'No Project'}</div>
-                                                    {bucket.location_status === 'confirmed' && bucket.location_source === 'direct' && (
-                                                        <span className="inline-block mt-1 px-2 py-0.5 text-xs font-bold rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                                            📍 Site confirmed
-                                                        </span>
-                                                    )}
-                                                    {bucket.location_status === 'confirmed' && bucket.location_source === 'inherited' && (
-                                                        <span className="inline-block mt-1 px-2 py-0.5 text-xs font-bold rounded bg-primary-50 text-primary-800 border border-primary-200">
-                                                            📍 Prior check
-                                                        </span>
-                                                    )}
-                                                    {bucket.location_status === 'confirmed' && bucket.location_source === 'manual_override' && (
+
+                                                    <div className="flex items-center gap-1.5 flex-shrink-0 ml-auto">
                                                         <span
-                                                            className="inline-block mt-1 px-2 py-0.5 text-xs font-bold rounded bg-primary-100 text-primary-900 border border-primary-300"
-                                                            title={bucket.location_override_note || 'Manually verified by manager'}
+                                                            className={`px-2.5 py-0.5 rounded-md text-sm font-extrabold whitespace-nowrap border ${
+                                                                bucket.hours !== null
+                                                                    ? 'bg-slate-900 text-white border-slate-900'
+                                                                    : 'bg-amber-50 text-amber-900 border-amber-300'
+                                                            }`}
                                                         >
-                                                            ✓ Manager verified
+                                                            {bucket.hours !== null ? `${bucket.hours} h` : 'No hrs'}
                                                         </span>
-                                                    )}
-                                                    {bucket.location_status === 'off_site' && (
-                                                        <span className="inline-block mt-1 px-2 py-0.5 text-xs font-bold rounded bg-amber-50 text-amber-900 border border-amber-200">
-                                                            📍 Off-site
+
+                                                        <span className={`px-2.5 py-0.5 rounded-md text-xs font-bold uppercase tracking-wide border whitespace-nowrap ${getStatusColors(bucket.status)}`}>
+                                                            {bucket.status.replace(/_/g, ' ')}
                                                         </span>
-                                                    )}
-                                                    {(!bucket.location_status || bucket.location_status === 'not_confirmed') && (
-                                                        <span className="inline-block mt-1 px-2 py-0.5 text-xs font-semibold rounded bg-slate-100 text-slate-600 border border-slate-200">
-                                                            📍 Not confirmed
+                                                    </div>
+                                                </div>
+
+                                                {/* Middle Row: Work Summary / Raw Task */}
+                                                <div className="min-w-0">
+                                                    <p
+                                                        className="text-base font-semibold text-slate-900 leading-snug line-clamp-2 break-words"
+                                                        title={bucket.summary || bucket.raw_text || ''}
+                                                    >
+                                                        {bucket.summary || bucket.raw_text || 'No work description provided'}
+                                                    </p>
+                                                </div>
+
+                                                {/* Bottom Row: Site + Timestamp + Goal / GPS / Flags / Media Badges */}
+                                                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 min-w-0">
+                                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-sm">
+                                                        <span className="inline-flex items-center gap-1 font-bold text-primary-900 min-w-0 max-w-full">
+                                                            <Building2 className="w-3.5 h-3.5 text-primary-600 flex-shrink-0" />
+                                                            <span className="truncate">{bucket.project_name || 'No Project'}</span>
                                                         </span>
-                                                    )}
-                                                </td>
-                                                <td className="p-3 text-slate-900 text-base font-medium leading-snug max-w-[360px]">
-                                                    <span className="line-clamp-2" title={bucket.summary || bucket.raw_text || ''}>
-                                                        {bucket.summary || bucket.raw_text || '-'}
-                                                    </span>
-                                                    {bucket.goal_title && (
-                                                        <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 text-xs font-semibold rounded bg-primary-50 text-primary-800 border border-primary-200 max-w-full truncate">
-                                                            {bucket.goal_signal === 'completed' ? '✅' : bucket.goal_signal === 'blocked' ? '⚠️' : '🎯'} {bucket.goal_title}
+                                                        <span className="text-slate-300 select-none" aria-hidden="true">•</span>
+                                                        <span className="text-slate-500 font-medium whitespace-nowrap">
+                                                            {dateStr}
                                                         </span>
-                                                    )}
-                                                </td>
-                                                <td className="p-3 font-extrabold text-slate-950 text-base text-center whitespace-nowrap">
-                                                    {bucket.hours !== null ? `${bucket.hours} h` : '-'}
-                                                </td>
-                                                <td className="p-3 text-center">
-                                                    <div className="inline-flex flex-col items-center gap-1">
+                                                    </div>
+
+                                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+                                                        {bucket.goal_title && (
+                                                            <span
+                                                                className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded-md border max-w-full truncate ${goalBadgeColors}`}
+                                                                title={bucket.goal_title}
+                                                            >
+                                                                <span className="flex-shrink-0">
+                                                                    {bucket.goal_signal === 'completed' ? '✅' : bucket.goal_signal === 'blocked' ? '⚠️' : '🎯'}
+                                                                </span>
+                                                                <span className="truncate max-w-[230px]">{bucket.goal_title}</span>
+                                                            </span>
+                                                        )}
+
+                                                        {bucket.location_status === 'confirmed' && bucket.location_source === 'direct' && (
+                                                            <span className="inline-flex items-center px-2 py-0.5 text-xs font-bold rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+                                                                📍 Site confirmed
+                                                            </span>
+                                                        )}
+                                                        {bucket.location_status === 'confirmed' && bucket.location_source === 'inherited' && (
+                                                            <span className="inline-flex items-center px-2 py-0.5 text-xs font-bold rounded-md bg-primary-50 text-primary-800 border border-primary-200 whitespace-nowrap">
+                                                                📍 Prior check
+                                                            </span>
+                                                        )}
+                                                        {bucket.location_status === 'confirmed' && bucket.location_source === 'manual_override' && (
+                                                            <span
+                                                                className="inline-flex items-center px-2 py-0.5 text-xs font-bold rounded-md bg-primary-100 text-primary-900 border border-primary-300 whitespace-nowrap"
+                                                                title={bucket.location_override_note || 'Manually verified by manager'}
+                                                            >
+                                                                ✓ Manager verified
+                                                            </span>
+                                                        )}
+                                                        {bucket.location_status === 'off_site' && (
+                                                            <span className="inline-flex items-center px-2 py-0.5 text-xs font-bold rounded-md bg-amber-50 text-amber-900 border border-amber-200 whitespace-nowrap">
+                                                                📍 Off-site
+                                                            </span>
+                                                        )}
+                                                        {(!bucket.location_status || bucket.location_status === 'not_confirmed') && (
+                                                            <span className="inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded-md bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap">
+                                                                📍 Not confirmed
+                                                            </span>
+                                                        )}
+
                                                         {bucket.is_flagged && (
                                                             <span
-                                                                className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-rose-100 text-rose-900 text-[11px] font-bold border border-rose-300 whitespace-nowrap"
+                                                                className="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-rose-100 text-rose-900 text-xs font-bold border border-rose-300 whitespace-nowrap"
                                                                 title={bucket.flag_reason || 'Photo/text mismatch flagged for review'}
                                                             >
                                                                 ⚠️ {bucket.flag_type === 'media_mismatch' ? 'Photo' : 'Flag'}
@@ -772,45 +845,51 @@ export function Tickets() {
                                                         )}
                                                         {bucket.potential_change && (
                                                             <span
-                                                                className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-accent-100 text-accent-950 text-xs font-bold border border-accent-300"
+                                                                className="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-accent-100 text-accent-950 text-xs font-bold border border-accent-300 whitespace-nowrap"
                                                                 title="Flagged Potential Change"
                                                             >
                                                                 ⚠️ CO
                                                             </span>
                                                         )}
-                                                        {!bucket.is_flagged && !bucket.potential_change && (
+
+                                                        {imageCount > 0 && (
                                                             <span
-                                                                className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-extrabold"
-                                                                title="Verified"
+                                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200 whitespace-nowrap"
+                                                                title={`${imageCount} photo${imageCount === 1 ? '' : 's'} attached`}
                                                             >
-                                                                ✓
+                                                                <ImageIcon className="w-3 h-3 text-slate-500" />
+                                                                {imageCount}
+                                                            </span>
+                                                        )}
+                                                        {audioCount > 0 && (
+                                                            <span
+                                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200 whitespace-nowrap"
+                                                                title={`${audioCount} voice note${audioCount === 1 ? '' : 's'} attached`}
+                                                            >
+                                                                <Mic className="w-3 h-3 text-slate-500" />
+                                                                {audioCount}
                                                             </span>
                                                         )}
                                                     </div>
-                                                </td>
-                                                <td className="p-3 text-center whitespace-nowrap">
-                                                    <span className={`px-2.5 py-1 rounded-md text-xs font-bold uppercase tracking-wide border shadow-sm ${getStatusColors(bucket.status)}`}>
-                                                        {bucket.status.replace(/_/g, ' ')}
-                                                    </span>
-                                                </td>
-                                            </tr>
+                                                </div>
+                                            </article>
                                         );
                                     })}
-                                </tbody>
-                            </table>
+                                </div>
+                            ) : (
+                                !loadError && (
+                                    <div className="p-10 text-center text-slate-500 bg-white rounded-xl border border-slate-200">
+                                        <p className="text-base font-semibold text-slate-700">No work entries found.</p>
+                                        <p className="text-sm text-slate-500 mt-1">Try adjusting your filters or search query.</p>
+                                    </div>
+                                )
+                            )}
                         </div>
 
-                        {buckets.length === 0 && !loadError && (
-                            <div className="p-8 text-center text-slate-500">
-                                <p className="text-sm font-medium">No work entries found.</p>
-                                <p className="text-xs text-slate-400 mt-1">Try adjusting your filters or search query.</p>
-                            </div>
-                        )}
-
-                        {/* Compact Pagination Bar */}
+                        {/* Pagination Bar */}
                         {totalPages > 1 && (
-                            <div className="flex-shrink-0 border-t border-slate-200 bg-slate-50/80 px-3 py-2 flex justify-between items-center z-10 text-xs">
-                                <span className="text-slate-500 text-[11px]">
+                            <div className="flex-shrink-0 border-t border-slate-200 bg-white px-3.5 py-2.5 flex flex-wrap justify-between items-center gap-2 z-10 text-sm">
+                                <span className="text-slate-600 font-medium">
                                     Showing {buckets.length} of {total} entries
                                 </span>
                                 <div className="flex items-center gap-1.5">
@@ -820,10 +899,10 @@ export function Tickets() {
                                         disabled={page === 1}
                                         className="btn-secondary btn-sm"
                                     >
-                                        <SquareChevronLeft className="w-3.5 h-3.5" />
+                                        <SquareChevronLeft className="w-4 h-4" />
                                         Prev
                                     </button>
-                                    <span className="px-2 py-1 text-xs font-semibold text-slate-700">
+                                    <span className="px-2 py-1 text-sm font-bold text-slate-700">
                                         {page} / {totalPages}
                                     </span>
                                     <button
@@ -833,7 +912,7 @@ export function Tickets() {
                                         className="btn-secondary btn-sm"
                                     >
                                         Next
-                                        <SquareChevronRight className="w-3.5 h-3.5" />
+                                        <SquareChevronRight className="w-4 h-4" />
                                     </button>
                                 </div>
                             </div>

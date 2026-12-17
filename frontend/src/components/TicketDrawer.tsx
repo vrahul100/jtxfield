@@ -325,12 +325,12 @@ export function TicketDrawer({
     return (
         <>
             {/* Drawer Container (Side Panel) */}
-            <div className="w-full lg:w-[540px] xl:w-[600px] flex-shrink-0 flex flex-col h-full bg-white border border-primary-200 rounded-xl shadow-sm overflow-hidden transition-all animate-in slide-in-from-right duration-200 z-10">
+            <div className="w-full lg:w-[46%] lg:min-w-[360px] lg:max-w-[580px] flex-shrink-0 flex flex-col h-full bg-white border border-primary-200 rounded-xl shadow-sm overflow-hidden transition-all animate-in slide-in-from-right duration-200 z-10">
                 
                 {/* 1. Drawer Header */}
                 <div className="px-4 py-3 bg-primary-50 border-b border-primary-200 flex-shrink-0 flex flex-col gap-2">
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                             <span className="font-mono font-black text-primary-950 text-lg tracking-tight">
                                 {formatTicketCode(bucket.node_name, bucket.id)}
                             </span>
