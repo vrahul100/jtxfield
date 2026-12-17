@@ -3,6 +3,7 @@
         { "path": "/api/internal/harness/tick", "schedule": "*/5 * * * *" }
     ],
     "rewrites": [
+        { "source": "/", "destination": "/landing.html" },
         {
             "source": "/api/(.*)",
             "destination": "/api/index"
@@ -13,7 +14,7 @@
         },
         {
             "source": "/(.*)",
-            "destination": "/frontend/index.html"
+            "destination": "/index.html"
         }
     ],
     "headers": [

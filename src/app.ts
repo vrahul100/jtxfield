@@ -203,6 +203,10 @@ export const createApp = (sql: Sql) => {
             return c.html(fs.readFileSync(indexPath, 'utf-8'));
         };
         app.use('/assets/*', serveStatic({ root: './frontend/dist' }));
+        app.get('/', (c) => c.html(fs.readFileSync(path.resolve('index.html'), 'utf-8')));
+        app.get('/logo.jpg', serveStatic({ root: './frontend/public' }));
+        app.get('/jlogo.png', serveStatic({ root: './frontend/public' }));
+        app.get('/login', serveSpaIndex);
         app.get('/loc/:token', serveSpaIndex);
         app.get('/legal', serveSpaIndex);
         app.get('/legal/:doc', serveSpaIndex);

@@ -30,9 +30,9 @@ export function Login() {
             <div className="card max-w-md w-full border-t-4 border-t-accent-500 p-8 my-auto">
                 {/* Logo */}
                 <div className="flex justify-center mb-8">
-                    <div className="brand-logo w-48">
+                    <a href="/" className="brand-logo w-48" aria-label="Jentyx home">
                         <img src="/logo.jpg" alt="Jentyx" />
-                    </div>
+                    </a>
                 </div>
 
                 <h2 className="text-2xl font-bold text-center text-primary-950 mb-2">

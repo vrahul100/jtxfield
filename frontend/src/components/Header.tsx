@@ -33,7 +33,7 @@ export function Header({ onToggleMenu, menuOpen, onToggleChat, chatOpen, showBil
     const handleLogout = async () => {
         try {
             await logout();
-            window.location.href = '/login';
+            window.location.href = '/';
         } catch (error) {
             console.error('Logout failed:', error);
         }
@@ -57,9 +57,7 @@ export function Header({ onToggleMenu, menuOpen, onToggleChat, chatOpen, showBil
                     <div className="brand-logo w-[88px] sm:w-[116px]">
                         <img src="/logo.jpg" alt="Jentyx" />
                     </div>
-                    <div className="hidden sm:flex items-baseline gap-1.5">
-                        <h1 className="text-xl font-bold text-primary-950 tracking-tight">Jentyx</h1>
-                        <span className="text-xl font-medium text-primary-700">Work</span>
+                    <div className="hidden sm:flex items-baseline gap-1.5"> 
                     </div>
                     {user && (
                         <span
