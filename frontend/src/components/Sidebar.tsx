@@ -73,7 +73,7 @@ export function Sidebar({ open, onClose }: SidebarProps) {
                                 {group.links.map(({ to, label, icon: Icon }) => (
                                     <li key={to}>
                                         <NavLink to={to} onClick={onClose}
-                                            className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white
+                                            className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-lg px-3 py-2.5 text-base font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white
                                                 ${isActive ? 'bg-accent-500 text-primary-950 shadow-sm hover:bg-accent-400' : 'text-white hover:bg-white/10'}`}>
                                             <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
                                             {label}

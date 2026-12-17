@@ -81,6 +81,8 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
     const [draft, setDraft] = useState('');
     const bottomRef = useRef<HTMLDivElement | null>(null);
     const loadedKeyRef = useRef<string | null>(null);
+    const inFlightRef = useRef(false);
+    const lastLoadedAtRef = useRef(0);
 
     // Clear all conversation state when the signed-in user or company changes.
     useEffect(() => {
@@ -101,6 +103,8 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
         silent = false,
     ) => {
         if (!user) return;
+        if (silent && inFlightRef.current) return;
+        inFlightRef.current = true;
         if (!silent) setLoading(true);
         try {
             const params = new URLSearchParams();
@@ -120,6 +124,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                 : targetMemberId;
 
             loadedKeyRef.current = `${user.id}:${resolvedCompanyId ?? ''}:${resolvedMemberId ?? ''}`;
+            lastLoadedAtRef.current = Date.now();
 
             setCompany(data.company);
             setCompanies(data.companies);
@@ -136,6 +141,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
             if (signal?.aborted) return;
             if (!silent) toast.error(err instanceof Error ? err.message : 'Failed to load AI Dispatcher chat');
         } finally {
+            inFlightRef.current = false;
             if (!signal?.aborted && !silent) setLoading(false);
         }
     }, [user, selectedCompanyId, selectedMemberId, toast]);
@@ -161,15 +167,24 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
         return () => window.removeEventListener('jentyx:foremen-updated', handleForemenUpdated);
     }, [open, user, selectedCompanyId, selectedMemberId, loadMessages]);
 
-    // Gently refresh open drawer every 10s so incoming WhatsApp worker replies appear live.
+    // Gently refresh open drawer every 30s only while focused, plus a throttled refresh on window focus.
     useEffect(() => {
         if (!open || !user || sending) return;
         const id = window.setInterval(() => {
-            if (document.visibilityState === 'visible') {
+            if (document.visibilityState === 'visible' && document.hasFocus()) {
                 void loadMessages(selectedCompanyId, selectedMemberId, undefined, true);
             }
-        }, 10_000);
-        return () => window.clearInterval(id);
+        }, 30_000);
+        const onFocus = () => {
+            if (Date.now() - lastLoadedAtRef.current >= 5_000) {
+                void loadMessages(selectedCompanyId, selectedMemberId, undefined, true);
+            }
+        };
+        window.addEventListener('focus', onFocus);
+        return () => {
+            window.clearInterval(id);
+            window.removeEventListener('focus', onFocus);
+        };
     }, [open, user, sending, selectedCompanyId, selectedMemberId, loadMessages]);
 
     useEffect(() => {
@@ -246,14 +261,14 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
     return (
         <aside
             aria-label="AI Dispatcher chat"
-            className="fixed right-0 top-14 bottom-0 z-30 w-full sm:w-96 bg-white border-l border-primary-200 shadow-xl shadow-primary-950/10 flex flex-col print:hidden"
+            className="fixed right-0 top-14 bottom-0 z-30 w-full sm:w-[27rem] bg-white border-l border-primary-200 shadow-xl shadow-primary-950/10 flex flex-col print:hidden"
         >
             {/* Header */}
-            <div className="px-4 py-3 border-b border-primary-700 bg-primary-600 flex items-center justify-between gap-2">
+            <div className="px-4 py-3.5 border-b border-primary-700 bg-primary-600 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                        <Bot className="w-4 h-4 text-white flex-shrink-0" />
-                        <h2 className="text-sm font-bold text-white truncate">AI Dispatcher</h2> 
+                        <Bot className="w-5 h-5 text-white flex-shrink-0" />
+                        <h2 className="text-base font-bold text-white truncate">AI Dispatcher</h2>
                     </div>
                     {user?.role === 'SU' && companies.length > 1 ? (
                         <select
@@ -266,7 +281,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                                 setSelectedMemberId(null);
                                 setSelectedCompanyId(nextId);
                             }}
-                            className="mt-1 mr-1.5 text-xs text-primary-950 bg-white border border-primary-200 rounded px-1.5 py-0.5 max-w-full"
+                            className="mt-1.5 mr-1.5 text-sm text-primary-950 bg-white border border-primary-200 rounded px-2 py-1 max-w-full"
                         >
                             {companies.map(c => (
                                 <option key={c.id} value={c.id}>
@@ -275,7 +290,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                             ))}
                         </select>
                     ) : company ? (
-                        <p className="text-[11px] font-medium text-primary-100 mt-0.5 truncate">
+                        <p className="text-xs font-medium text-primary-100 mt-0.5 truncate">
                             {company.name}{foreman && foremen.length <= 1 ? ` · ${foreman.name}` : ''}
                         </p>
                     ) : null}
@@ -287,7 +302,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                                 setMessages([]);
                                 setSelectedMemberId(Number(e.target.value));
                             }}
-                            className="mt-1 text-xs text-primary-950 bg-white border border-primary-200 rounded px-1.5 py-0.5 max-w-full"
+                            className="mt-1.5 text-sm text-primary-950 bg-white border border-primary-200 rounded px-2 py-1 max-w-full"
                         >
                             {foremen.map(f => (
                                 <option key={f.id} value={f.id}>
@@ -296,7 +311,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                             ))}
                         </select>
                     ) : !company && foreman ? (
-                        <p className="text-[11px] text-primary-100 mt-0.5 truncate">
+                        <p className="text-xs text-primary-100 mt-0.5 truncate">
                             Thread for {foreman.name} (synced with WhatsApp)
                         </p>
                     ) : null}
@@ -326,16 +341,16 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
             </div>
 
             {/* Message Feed */}
-            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 bg-white">
+            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 bg-slate-50/40">
                 {loading && messages.length === 0 ? (
-                    <div className="h-full flex items-center justify-center text-xs text-slate-500 gap-2">
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                    <div className="h-full flex items-center justify-center text-sm text-slate-600 gap-2">
+                        <Loader2 className="w-5 h-5 animate-spin" />
                         <span>Loading conversation…</span>
                     </div>
                 ) : !foreman ? (
-                    <div className="rounded-lg border border-primary-200 bg-white p-4 text-xs text-slate-600 space-y-2">
-                        <div className="flex items-center gap-2 font-semibold text-slate-800">
-                            <MessageSquare className="w-4 h-4 text-primary-600" />
+                    <div className="rounded-lg border border-primary-200 bg-white p-4 text-sm text-slate-700 space-y-2">
+                        <div className="flex items-center gap-2 font-bold text-slate-900">
+                            <MessageSquare className="w-5 h-5 text-primary-600" />
                             <span>No active foreman configured</span>
                         </div>
                         <p>
@@ -343,9 +358,9 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                         </p>
                     </div>
                 ) : messages.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-primary-300 bg-white p-4 text-xs text-slate-600 space-y-2">
-                        <p className="font-semibold text-slate-800">Ready when you are</p>
-                        <p className="text-xs italic leading-relaxed">
+                    <div className="rounded-lg border border-dashed border-primary-300 bg-white p-4 text-sm text-slate-700 space-y-2">
+                        <p className="font-bold text-slate-900">Ready when you are</p>
+                        <p className="text-sm leading-relaxed">
                             Ask for crew status, set project goals, reply to blockers, or ask a worker a question. Web chat stays in-app (no Twilio); only outbound crew pings go over WhatsApp/SMS.
                         </p>
                     </div>
@@ -359,24 +374,24 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                                 className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                             >
                                 <div
-                                    className={`max-w-[85%] rounded-xl px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap shadow-sm ${
+                                    className={`max-w-[88%] rounded-2xl px-4 py-2.5 text-base leading-relaxed whitespace-pre-wrap shadow-sm ${
                                         isUser
                                             ? 'bg-primary-600 text-white rounded-br-sm'
                                             : 'bg-white text-primary-950 border border-primary-200 rounded-bl-sm'
                                     }`}
                                 >
                                     {badge && (
-                                        <span className={`inline-block mb-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${badge.className}`}>
+                                        <span className={`inline-block mb-1.5 px-2 py-0.5 rounded text-xs font-bold ${badge.className}`}>
                                             {badge.label}
                                         </span>
                                     )}
                                     <div>{msg.text}</div>
                                 </div>
-                                <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-600 px-1">
+                                <div className="mt-1 flex items-center gap-1.5 text-xs font-medium text-slate-600 px-1">
                                     <span>{msg.surface === 'whatsapp' ? 'WhatsApp' : msg.surface === 'system' ? 'Dispatcher' : 'Web'}</span>
                                     {msg.timestamp && <span>· {formatTime(msg.timestamp)}</span>}
                                     {user?.role === 'SU' && typeof msg.costUsd === 'number' && (
-                                        <span className="font-mono text-[10px] rounded bg-amber-100 text-amber-900 px-1 py-0.5">
+                                        <span className="font-mono text-xs rounded bg-amber-100 text-amber-900 px-1.5 py-0.5">
                                             ${msg.costUsd < 0.01 ? msg.costUsd.toFixed(4) : msg.costUsd.toFixed(3)}
                                         </span>
                                     )}
@@ -389,16 +404,16 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
             </div>
 
             {/* Quick Prompts + Composer */}
-            <div className="border-t border-primary-50 bg-white p-3 space-y-2">
+            <div className="border-t border-primary-100 bg-white p-3.5 space-y-2.5">
                 {foreman && (
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2">
                         {QUICK_PROMPTS.map(prompt => (
                             <button
                                 key={prompt}
                                 type="button"
                                 disabled={sending}
                                 onClick={() => void sendMessage(prompt)}
-                                className="px-2.5 py-1 text-[11px] font-semibold text-accent-950 bg-accent-50 hover:bg-accent-100 border border-accent-200 rounded-full transition-colors disabled:opacity-50"
+                                className="px-3 py-1.5 text-sm font-semibold text-accent-950 bg-accent-50 hover:bg-accent-100 border border-accent-200 rounded-full transition-colors disabled:opacity-50"
                             >
                                 {prompt}
                             </button>
@@ -413,18 +428,18 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                         onChange={e => setDraft(e.target.value)}
                         onKeyDown={handleKeyDown}
                         disabled={!foreman || sending}
-                        placeholder={foreman ? 'Message AI Dispatcher (e.g. "Status", "Ask Jim if trench is done")…' : 'Assign a foreman first…'}
-                        className="min-w-0 flex-1 resize-none rounded-lg border border-primary-200 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-500 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 disabled:bg-slate-100"
+                        placeholder={foreman ? 'Message AI Dispatcher (e.g. "Status", "Ask Carlos if rough-in is done")…' : 'Assign a foreman first…'}
+                        className="min-w-0 flex-1 resize-none rounded-xl border border-primary-200 px-3.5 py-2.5 text-base text-slate-900 placeholder:text-slate-500 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-slate-100"
                     />
                     <button
                         type="button"
                         onClick={() => void sendMessage()}
                         disabled={!foreman || sending || !draft.trim()}
-                        className="btn-accent h-9 px-3"
+                        className="btn-accent h-11 px-3.5"
                         title="Send message"
                         aria-label="Send message"
                     >
-                        {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                        {sending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
                     </button>
                 </div>
             </div>

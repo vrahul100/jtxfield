@@ -1,5 +1,5 @@
 /* Import Google Font */
-@import url('https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -14,12 +14,18 @@
   }
 
   html {
-    font-family: 'Public Sans', system-ui, -apple-system, sans-serif;
-    font-size: 100%;
+    font-family: 'Roboto', system-ui, -apple-system, sans-serif;
+    font-size: 106.25%; /* 17px mobile base for field readability */
+  }
+
+  @media (min-width: 640px) {
+    html {
+      font-size: 109.375%; /* 17.5px tablet/desktop base — scales all rem utilities proportionally */
+    }
   }
 
   body {
-    @apply bg-primary-50 text-slate-900 text-sm antialiased;
+    @apply bg-primary-50 text-slate-900 text-base antialiased;
   }
 
   /* Thin sleek scrollbars */
@@ -96,24 +102,24 @@
 
   /* Button Sizes */
   .btn-xs {
-    @apply px-2 py-1 text-xs gap-1;
+    @apply px-2.5 py-1 text-xs font-semibold gap-1;
   }
 
   .btn-sm {
-    @apply px-3 py-1.5 text-xs font-semibold gap-1.5;
+    @apply px-3.5 py-1.5 text-sm font-semibold gap-1.5;
   }
 
   .btn-md {
-    @apply px-4 py-2 text-sm font-medium gap-2;
+    @apply px-4 py-2 text-base font-medium gap-2;
   }
 
   .btn-lg {
-    @apply px-5 py-2.5 text-base font-medium gap-2;
+    @apply px-5 py-2.5 text-lg font-medium gap-2;
   }
 
   /* Inputs */
   .input-field {
-    @apply w-full px-3.5 py-2 border border-primary-200 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-600 outline-none transition-all text-sm bg-white;
+    @apply w-full px-3.5 py-2 border border-primary-200 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-600 outline-none transition-all text-base bg-white;
   }
 
   /* Badges & Chips */

@@ -39,17 +39,17 @@ export function PageHeader({
                     <div className="flex items-center gap-2.5 flex-wrap">
                         {Icon && (
                             <Icon
-                                className="w-6 h-6 text-primary-600 shrink-0"
+                                className="w-7 h-7 text-primary-600 shrink-0"
                                 aria-hidden="true"
                             />
                         )}
-                        <h1 className="text-2xl font-bold tracking-tight text-primary-950 leading-tight">
+                        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-primary-950 leading-tight">
                             {title}
                         </h1>
                         {badge}
                     </div>
                     {subtitle && (
-                        <p className="text-sm text-slate-600 mt-1">
+                        <p className="text-base text-slate-600 mt-1">
                             {subtitle}
                         </p>
                     )}

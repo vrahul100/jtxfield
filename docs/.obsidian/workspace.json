@@ -55,7 +55,7 @@
             "state": {
               "type": "search",
               "state": {
-                "query": "",
+                "query": "David",
                 "matchingCase": false,
                 "explainSearch": false,
                 "collapseAll": false,
@@ -188,8 +188,15 @@
       "bases:Create new base": false
     }
   },
-  "active": "e31108774e72d443",
+  "active": "84ae3bca081f68b6",
   "lastOpenFiles": [
+    "chat-test-list.md",
+    "insomnia/README.md",
+    "frontend_ux_tracker.md",
+    "ga_readiness_tracker.md",
+    "coordinator_harness_manual_test.md",
+    "cost_tracking_design.md",
+    "chat-test-samples-spanglish.md",
     "harness_mental_model.md"
   ]
 }

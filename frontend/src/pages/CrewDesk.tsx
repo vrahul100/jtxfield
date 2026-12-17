@@ -166,20 +166,20 @@ function WorkLogRow({ log, formatter, from }: { log: WorkLog; formatter: Intl.Da
         <li>
             <Link to={`/tickets/${log.id}`} state={{ from }} className="group flex items-center gap-3 px-4 py-4 hover:bg-slate-50/80 sm:px-5 transition-colors">
                 <div className="min-w-0 flex-1">
-                    <span className="font-semibold text-slate-900">{log.worker || 'Crew member'}</span>
-                    {log.summary && <p className="mt-1 line-clamp-2 text-sm text-slate-700">{log.summary}</p>}
-                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+                    <span className="text-base font-bold text-slate-900">{log.worker || 'Crew member'}</span>
+                    {log.summary && <p className="mt-1 line-clamp-2 text-base text-slate-700">{log.summary}</p>}
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-slate-600">
                         <span>{log.source === 'sms' ? 'SMS' : 'WhatsApp'}</span>
                         {log.createdAt && <time dateTime={log.createdAt}>{formatter.format(new Date(log.createdAt))}</time>}
-                        {log.hours !== null && <span>{Number(log.hours)} h</span>}
-                        {log.hasPhotos && <span className="inline-flex items-center gap-1"><Camera className="h-3.5 w-3.5" aria-hidden="true" /> Photos</span>}
-                        {log.hasVoice && <span className="inline-flex items-center gap-1"><Mic className="h-3.5 w-3.5" aria-hidden="true" /> Voice</span>}
+                        {log.hours !== null && <span className="font-semibold text-slate-900">{Number(log.hours)} h</span>}
+                        {log.hasPhotos && <span className="inline-flex items-center gap-1"><Camera className="h-4 w-4" aria-hidden="true" /> Photos</span>}
+                        {log.hasVoice && <span className="inline-flex items-center gap-1"><Mic className="h-4 w-4" aria-hidden="true" /> Voice</span>}
                         {log.status === 'draft_hours_pending' && <span className="font-semibold text-amber-800">Hours needed</span>}
                         {needsReview && <span className="font-semibold text-amber-800">Needs review</span>}
                         {log.extraWork && <span className="font-semibold text-slate-700">Possible extra work</span>}
                         {log.goalTitle && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-primary-50 px-2 py-0.5 text-[11px] font-semibold text-primary-800 border border-primary-200">
-                                <Target className="h-3 w-3" aria-hidden="true" /> {log.goalTitle}
+                            <span className="inline-flex items-center gap-1 rounded-full bg-primary-50 px-2.5 py-0.5 text-xs font-semibold text-primary-800 border border-primary-200">
+                                <Target className="h-3.5 w-3.5" aria-hidden="true" /> {log.goalTitle}
                             </span>
                         )}
                     </div>
@@ -257,18 +257,18 @@ function SiteAsksPanel({
 
     return (
         <section className="card overflow-hidden" aria-labelledby="site-asks-heading">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-3 sm:px-5 border-b border-primary-100">
-                <div className="flex items-center gap-2">
-                    <Target className="h-5 w-5 text-primary-600" aria-hidden="true" />
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-3.5 sm:px-5 border-b border-primary-100">
+                <div className="flex items-center gap-2.5">
+                    <Target className="h-6 w-6 text-primary-600" aria-hidden="true" />
                     <div>
-                        <h2 id="site-asks-heading" className="text-lg font-bold text-primary-950">Active site asks</h2>
-                        <p className="text-xs text-slate-500">Boss &amp; Office asks — crew updates tie in automatically.</p>
+                        <h2 id="site-asks-heading" className="text-xl font-bold text-primary-950">Active site asks</h2>
+                        <p className="text-sm text-slate-600">Boss &amp; Office asks — crew updates tie in automatically.</p>
                     </div>
                 </div>
                 {totalUnlinkedCount > 0 && (
                     <Link
                         to={`/tickets?${[workspaceQuery, 'goalId=unlinked'].filter(Boolean).join('&')}`}
-                        className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200 border border-slate-200"
+                        className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-sm font-semibold text-slate-800 hover:bg-slate-200 border border-slate-200"
                     >
                         +{totalUnlinkedHours.toFixed(1).replace(/\.0$/, '')}h general / unplanned ({totalUnlinkedCount})
                     </Link>
@@ -276,12 +276,12 @@ function SiteAsksPanel({
             </div>
 
             {projects.length > 0 && (
-                <form onSubmit={handleAddAsk} className="flex flex-col sm:flex-row gap-2 p-4 sm:px-5 bg-primary-50/50 border-b border-primary-100">
+                <form onSubmit={handleAddAsk} className="flex flex-col sm:flex-row gap-2.5 p-4 sm:px-5 bg-primary-50/50 border-b border-primary-100">
                     <select
                         aria-label="Site for new ask"
                         value={projectId}
                         onChange={(e) => setProjectId(e.target.value)}
-                        className="input-field sm:w-44 text-sm"
+                        className="input-field sm:w-52 text-base"
                     >
                         {projects.map((p) => (
                             <option key={p.id} value={p.id}>{p.name}</option>
@@ -292,18 +292,18 @@ function SiteAsksPanel({
                         value={askTitle}
                         onChange={(e) => setAskTitle(e.target.value)}
                         placeholder="What needs to get done? (e.g. Dig north trench and fix back gate)"
-                        className="input-field flex-1 text-sm"
+                        className="input-field flex-1 text-base"
                         disabled={saving}
                     />
-                    <button type="submit" disabled={saving || !askTitle.trim()} className="btn-primary btn-sm shrink-0">
-                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <button type="submit" disabled={saving || !askTitle.trim()} className="btn-primary btn-md shrink-0">
+                        <Plus className="h-4 w-4" aria-hidden="true" />
                         {saving ? 'Adding...' : 'Add ask'}
                     </button>
                 </form>
             )}
 
             {errorMsg && (
-                <p role="alert" className="px-4 py-2 text-xs font-semibold text-rose-700 bg-rose-50 border-b border-rose-100 sm:px-5">
+                <p role="alert" className="px-4 py-2 text-sm font-semibold text-rose-700 bg-rose-50 border-b border-rose-100 sm:px-5">
                     {errorMsg}
                 </p>
             )}
@@ -313,73 +313,73 @@ function SiteAsksPanel({
                     {goals.map((g) => {
                         const ticketsUrl = `/tickets?${[workspaceQuery, `goalId=${g.id}`].filter(Boolean).join('&')}`;
                         return (
-                            <li key={g.id} className="px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-start justify-between gap-3 hover:bg-slate-50/60">
-                                <div className="min-w-0 flex-1 space-y-1">
+                            <li key={g.id} className="px-4 py-4 sm:px-5 flex flex-col sm:flex-row sm:items-start justify-between gap-3 hover:bg-slate-50/60">
+                                <div className="min-w-0 flex-1 space-y-1.5">
                                     <div className="flex flex-wrap items-center gap-2">
                                         {g.status === 'completed' ? (
-                                            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                                            <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" aria-hidden="true" />
                                         ) : g.status === 'blocked' ? (
-                                            <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" aria-hidden="true" />
+                                            <AlertTriangle className="h-5 w-5 text-rose-600 shrink-0" aria-hidden="true" />
                                         ) : (
-                                            <CircleDot className={`h-4 w-4 shrink-0 ${g.status === 'in_progress' ? 'text-primary-600' : 'text-slate-400'}`} aria-hidden="true" />
+                                            <CircleDot className={`h-5 w-5 shrink-0 ${g.status === 'in_progress' ? 'text-primary-600' : 'text-slate-400'}`} aria-hidden="true" />
                                         )}
-                                        <span className={`text-sm font-semibold ${g.status === 'completed' ? 'text-slate-500 line-through' : 'text-slate-900'}`}>
+                                        <span className={`text-base font-bold ${g.status === 'completed' ? 'text-slate-500 line-through' : 'text-slate-900'}`}>
                                             {g.title}
                                         </span>
-                                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 border border-slate-200">
+                                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700 border border-slate-200">
                                             {g.project_name}
                                         </span>
                                     </div>
-                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 pl-6">
-                                        <Link to={ticketsUrl} className="font-semibold text-primary-700 hover:underline">
+                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-700 pl-7">
+                                        <Link to={ticketsUrl} className="font-bold text-primary-700 hover:underline">
                                             {g.total_hours.toFixed(1).replace(/\.0$/, '')}h · {g.ticket_count} {g.ticket_count === 1 ? 'log' : 'logs'}
                                         </Link>
                                         {g.photo_count > 0 && (
                                             <span className="inline-flex items-center gap-1">
-                                                <Camera className="h-3 w-3" aria-hidden="true" /> {g.photo_count}
+                                                <Camera className="h-4 w-4" aria-hidden="true" /> {g.photo_count}
                                             </span>
                                         )}
                                         {g.status === 'blocked' && g.blocker_note && (
-                                            <span className="text-rose-700 font-medium">Blocked: &ldquo;{g.blocker_note}&rdquo;</span>
+                                            <span className="text-rose-700 font-semibold">Blocked: &ldquo;{g.blocker_note}&rdquo;</span>
                                         )}
                                         {g.status !== 'blocked' && g.latest_summary && (
-                                            <span className="truncate max-w-md text-slate-500">
+                                            <span className="truncate max-w-lg text-slate-600">
                                                 {g.latest_worker_name ? `${g.latest_worker_name}: ` : ''}{g.latest_summary}
                                             </span>
                                         )}
                                     </div>
                                 </div>
-                                <div className="flex items-center gap-1.5 shrink-0 pl-6 sm:pl-0">
+                                <div className="flex items-center gap-1.5 shrink-0 pl-7 sm:pl-0">
                                     {g.status !== 'completed' ? (
                                         <button
                                             type="button"
                                             disabled={updatingId === g.id}
                                             onClick={() => handleStatusChange(g.id, 'completed')}
-                                            className="btn-secondary btn-xs text-emerald-700 border-emerald-200 hover:bg-emerald-50"
+                                            className="btn-secondary btn-sm text-emerald-800 border-emerald-200 hover:bg-emerald-50"
                                             title="Mark ask done"
                                         >
-                                            <Check className="h-3.5 w-3.5" aria-hidden="true" /> Done
+                                            <Check className="h-4 w-4" aria-hidden="true" /> Done
                                         </button>
                                     ) : (
                                         <button
                                             type="button"
                                             disabled={updatingId === g.id}
                                             onClick={() => handleStatusChange(g.id, 'open')}
-                                            className="btn-secondary btn-xs"
+                                            className="btn-secondary btn-sm"
                                             title="Reopen ask"
                                         >
-                                            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Reopen
+                                            <RotateCcw className="h-4 w-4" aria-hidden="true" /> Reopen
                                         </button>
                                     )}
                                     <button
                                         type="button"
                                         disabled={updatingId === g.id}
                                         onClick={() => handleStatusChange(g.id, 'cancelled')}
-                                        className="btn-ghost px-2 py-1 text-slate-400 hover:text-rose-700"
+                                        className="btn-ghost px-2 py-1.5 text-slate-400 hover:text-rose-700"
                                         title="Dismiss ask"
                                         aria-label={`Dismiss ${g.title}`}
                                     >
-                                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                        <X className="h-4 w-4" aria-hidden="true" />
                                     </button>
                                 </div>
                             </li>
@@ -387,7 +387,7 @@ function SiteAsksPanel({
                     })}
                 </ul>
             ) : (
-                <p className="p-4 sm:px-5 text-sm text-slate-500">
+                <p className="p-4 sm:px-5 text-base text-slate-600">
                     No active site asks yet. Add one above or text e.g. &ldquo;At Westside, fix back gate&rdquo; in WhatsApp or AI Dispatcher.
                 </p>
             )}
@@ -493,23 +493,23 @@ export function CrewDesk() {
                         <div className="min-w-0 space-y-5">
                             <section className="card space-y-4 border-t-4 border-t-accent-500 p-4 sm:p-5" aria-labelledby="invite-worker">
                                 <div>
-                                    <h2 id="invite-worker" className="text-lg font-bold text-primary-950">Invite a worker</h2>
-                                    <p className="mt-1 text-sm text-slate-600">They reply in WhatsApp and can start sending hours, photos, or voice notes.</p>
+                                    <h2 id="invite-worker" className="text-xl font-bold text-primary-950">Invite a worker</h2>
+                                    <p className="mt-1 text-base text-slate-600">They reply in WhatsApp and can start sending hours, photos, or voice notes.</p>
                                 </div>
                                 <InviteWorker key={workspace.id} workspaceId={workspace.id} onSaved={reload} />
                             </section>
                             <section className="card p-4 sm:p-5" aria-labelledby="crew-activity">
                                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                                    <h2 id="crew-activity" className="text-lg font-bold text-primary-950">Crew activity</h2>
+                                    <h2 id="crew-activity" className="text-xl font-bold text-primary-950">Crew activity</h2>
                                     <div className="flex items-center gap-3">
-                                        <Link to="/projects" className="text-sm font-semibold text-primary-700 hover:underline">Sites</Link>
-                                        <Link to={workspaceQuery ? `/members?${workspaceQuery}` : '/members'} className="text-sm font-semibold text-primary-700 hover:underline">Crew directory</Link>
+                                        <Link to="/projects" className="text-base font-semibold text-primary-700 hover:underline">Sites</Link>
+                                        <Link to={workspaceQuery ? `/members?${workspaceQuery}` : '/members'} className="text-base font-semibold text-primary-700 hover:underline">Crew directory</Link>
                                     </div>
                                 </div>
-                                <dl className="mt-3 divide-y divide-slate-100 text-sm text-slate-700">
-                                    <div className="flex justify-between gap-3 py-2"><dt>Messaged in the last {current.activityWindowDays} days</dt><dd className="font-bold tabular-nums text-emerald-800">{activity.recentlyMessaged}</dd></div>
-                                    <div className="flex justify-between gap-3 py-2"><dt>Quiet for {current.activityWindowDays}+ days</dt><dd className="font-bold tabular-nums">{activity.quiet}</dd></div>
-                                    <div className="flex justify-between gap-3 py-2"><dt>Confirmed, no messages yet</dt><dd className="font-bold tabular-nums">{activity.neverMessaged}</dd></div>
+                                <dl className="mt-3 divide-y divide-slate-100 text-base text-slate-700">
+                                    <div className="flex justify-between gap-3 py-2.5"><dt>Messaged in the last {current.activityWindowDays} days</dt><dd className="font-bold tabular-nums text-emerald-800">{activity.recentlyMessaged}</dd></div>
+                                    <div className="flex justify-between gap-3 py-2.5"><dt>Quiet for {current.activityWindowDays}+ days</dt><dd className="font-bold tabular-nums">{activity.quiet}</dd></div>
+                                    <div className="flex justify-between gap-3 py-2.5"><dt>Confirmed, no messages yet</dt><dd className="font-bold tabular-nums">{activity.neverMessaged}</dd></div>
                                 </dl>
                             </section>
                         </div>
@@ -522,26 +522,26 @@ export function CrewDesk() {
                                 onChanged={reload}
                             />
                             <section className="card overflow-hidden" aria-labelledby="crew-attention">
-                                <h2 id="crew-attention" className="px-4 pt-4 text-lg font-bold text-primary-950 sm:px-5 sm:pt-5">Needs attention</h2>
+                                <h2 id="crew-attention" className="px-4 pt-4 text-xl font-bold text-primary-950 sm:px-5 sm:pt-5">Needs attention</h2>
                                 <div className="mt-2 divide-y divide-primary-100">
-                                    <Link to={`/members?${pendingQuery}`} className="flex min-h-12 items-center gap-3 px-4 py-3 hover:bg-primary-50 sm:px-5">
+                                    <Link to={`/members?${pendingQuery}`} className="flex min-h-12 items-center gap-3 px-4 py-3.5 hover:bg-primary-50 sm:px-5">
                                         <UserPlus className="h-5 w-5 text-primary-600" aria-hidden="true" />
-                                        <span className="flex-1 text-sm font-semibold text-slate-800">Invitations awaiting a reply</span>
-                                        <span className="inline-flex min-w-7 justify-center rounded-full bg-accent-100 px-2 py-0.5 text-sm font-bold tabular-nums text-accent-950">{activity.pendingInvites}</span>
-                                        <ChevronRight className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                                        <span className="flex-1 text-base font-semibold text-slate-800">Invitations awaiting a reply</span>
+                                        <span className="inline-flex min-w-8 justify-center rounded-full bg-accent-100 px-2.5 py-0.5 text-base font-bold tabular-nums text-accent-950">{activity.pendingInvites}</span>
+                                        <ChevronRight className="h-5 w-5 text-slate-400" aria-hidden="true" />
                                     </Link>
-                                    <Link to={`/tickets?${reviewQuery}`} className="flex min-h-12 items-center gap-3 px-4 py-3 hover:bg-primary-50 sm:px-5">
+                                    <Link to={`/tickets?${reviewQuery}`} className="flex min-h-12 items-center gap-3 px-4 py-3.5 hover:bg-primary-50 sm:px-5">
                                         <ClipboardCheck className="h-5 w-5 text-primary-600" aria-hidden="true" />
-                                        <span className="flex-1 text-sm font-semibold text-slate-800">Work logs to review</span>
-                                        <span className="inline-flex min-w-7 justify-center rounded-full bg-accent-100 px-2 py-0.5 text-sm font-bold tabular-nums text-accent-950">{activity.needsReview}</span>
-                                        <ChevronRight className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                                        <span className="flex-1 text-base font-semibold text-slate-800">Work logs to review</span>
+                                        <span className="inline-flex min-w-8 justify-center rounded-full bg-accent-100 px-2.5 py-0.5 text-base font-bold tabular-nums text-accent-950">{activity.needsReview}</span>
+                                        <ChevronRight className="h-5 w-5 text-slate-400" aria-hidden="true" />
                                     </Link>
                                 </div>
                             </section>
                             <section className="card overflow-hidden" aria-labelledby="recent-work">
                                 <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pb-3 pt-4 sm:px-5">
-                                    <h2 id="recent-work" className="text-lg font-bold text-primary-950">Recent work from the crew</h2>
-                                    <Link to={workspaceQuery ? `/tickets?${workspaceQuery}` : '/tickets'} className="text-sm font-semibold text-primary-700 hover:underline">All work logs</Link>
+                                    <h2 id="recent-work" className="text-xl font-bold text-primary-950">Recent work from the crew</h2>
+                                    <Link to={workspaceQuery ? `/tickets?${workspaceQuery}` : '/tickets'} className="text-base font-semibold text-primary-700 hover:underline">All work logs</Link>
                                 </div>
                                 {activity.recentLogs.length ? (
                                     <ul className="divide-y divide-primary-100 border-t border-primary-100">

@@ -697,67 +697,67 @@ export function Tickets() {
                                                         />
                                                     </td>
                                                 )}
-                                                <td className="p-3 font-mono text-xs font-bold text-primary-900 whitespace-nowrap">
+                                                <td className="p-3 font-mono text-sm font-bold text-primary-900 whitespace-nowrap">
                                                     {formatTicketCode(bucket.node_name, bucket.id)}
                                                 </td>
                                                 <td className="p-3 text-slate-900 whitespace-nowrap">
                                                     <div className="flex items-center gap-2">
-                                                        <span className="bg-primary-100 rounded-full w-6 h-6 flex items-center justify-center text-[11px] font-bold text-primary-900 flex-shrink-0">
+                                                        <span className="bg-primary-100 rounded-full w-7 h-7 flex items-center justify-center text-xs font-bold text-primary-900 flex-shrink-0">
                                                             {bucket.member_name ? 
                                                                 bucket.member_name.split(' ').map(n => n[0]).join('').toUpperCase() :
                                                                 'U'
                                                             }
                                                         </span>
-                                                        <span className="truncate max-w-[110px] text-sm font-semibold text-slate-900">
+                                                        <span className="truncate max-w-[130px] text-base font-semibold text-slate-900">
                                                             {bucket.member_name || 'Unknown'}
                                                         </span>
                                                     </div>
                                                 </td>
-                                                <td className="p-3 text-slate-600 whitespace-nowrap text-xs font-medium">
+                                                <td className="p-3 text-slate-600 whitespace-nowrap text-sm font-medium">
                                                     {dateStr}
                                                 </td>
-                                                <td className="p-3 text-slate-800 text-sm font-semibold max-w-[175px]">
+                                                <td className="p-3 text-slate-800 text-base font-semibold max-w-[190px]">
                                                     <div className="truncate">{bucket.project_name || 'No Project'}</div>
                                                     {bucket.location_status === 'confirmed' && bucket.location_source === 'direct' && (
-                                                        <span className="inline-block mt-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                                        <span className="inline-block mt-1 px-2 py-0.5 text-xs font-bold rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
                                                             📍 Site confirmed
                                                         </span>
                                                     )}
                                                     {bucket.location_status === 'confirmed' && bucket.location_source === 'inherited' && (
-                                                        <span className="inline-block mt-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded bg-primary-50 text-primary-800 border border-primary-200">
+                                                        <span className="inline-block mt-1 px-2 py-0.5 text-xs font-bold rounded bg-primary-50 text-primary-800 border border-primary-200">
                                                             📍 Prior check
                                                         </span>
                                                     )}
                                                     {bucket.location_status === 'confirmed' && bucket.location_source === 'manual_override' && (
                                                         <span
-                                                            className="inline-block mt-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded bg-primary-100 text-primary-900 border border-primary-300"
+                                                            className="inline-block mt-1 px-2 py-0.5 text-xs font-bold rounded bg-primary-100 text-primary-900 border border-primary-300"
                                                             title={bucket.location_override_note || 'Manually verified by manager'}
                                                         >
                                                             ✓ Manager verified
                                                         </span>
                                                     )}
                                                     {bucket.location_status === 'off_site' && (
-                                                        <span className="inline-block mt-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-50 text-amber-900 border border-amber-200">
+                                                        <span className="inline-block mt-1 px-2 py-0.5 text-xs font-bold rounded bg-amber-50 text-amber-900 border border-amber-200">
                                                             📍 Off-site
                                                         </span>
                                                     )}
                                                     {(!bucket.location_status || bucket.location_status === 'not_confirmed') && (
-                                                        <span className="inline-block mt-0.5 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-slate-100 text-slate-600 border border-slate-200">
+                                                        <span className="inline-block mt-1 px-2 py-0.5 text-xs font-semibold rounded bg-slate-100 text-slate-600 border border-slate-200">
                                                             📍 Not confirmed
                                                         </span>
                                                     )}
                                                 </td>
-                                                <td className="p-3 text-slate-900 text-sm font-medium leading-snug max-w-[340px]">
+                                                <td className="p-3 text-slate-900 text-base font-medium leading-snug max-w-[360px]">
                                                     <span className="line-clamp-2" title={bucket.summary || bucket.raw_text || ''}>
                                                         {bucket.summary || bucket.raw_text || '-'}
                                                     </span>
                                                     {bucket.goal_title && (
-                                                        <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-primary-50 text-primary-800 border border-primary-200 max-w-full truncate">
+                                                        <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 text-xs font-semibold rounded bg-primary-50 text-primary-800 border border-primary-200 max-w-full truncate">
                                                             {bucket.goal_signal === 'completed' ? '✅' : bucket.goal_signal === 'blocked' ? '⚠️' : '🎯'} {bucket.goal_title}
                                                         </span>
                                                     )}
                                                 </td>
-                                                <td className="p-3 font-extrabold text-slate-950 text-sm text-center whitespace-nowrap">
+                                                <td className="p-3 font-extrabold text-slate-950 text-base text-center whitespace-nowrap">
                                                     {bucket.hours !== null ? `${bucket.hours} h` : '-'}
                                                 </td>
                                                 <td className="p-3 text-center">
