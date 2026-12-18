@@ -1,3 +1,5 @@
+import { planInstructions, planTools } from './tellPlan.js';
+import { executePlan } from './tellExecutor.js';
 import { createHarnessDispatcher } from '../../harness/channels.js';
 import { runConciergeDecision } from '../../harness/concierge.js';
 import { dispatchDueIntents } from '../../harness/delivery.js';
@@ -43,6 +45,8 @@ export interface ForemanTurnInput {
     hasMedia: boolean;
     messageSid?: string | null;
     accountId?: string;
+    surface?: 'web_chat' | 'sms' | 'whatsapp';
+    receivedAt?: Date;
     now?: Date;
     /** Required for ask/fan-out: all outreach goes enqueue → policy → dispatcher. */
     harnessStorage: HarnessStorage;
@@ -51,7 +55,7 @@ export interface ForemanTurnInput {
     qaOptions?: ForemanQAOptions;
 }
 
-export type ForemanTurnResult = { handled: false } | { handled: true; reply: string };
+export type ForemanTurnResult = { handled: false } | { handled: true; reply: string; committed?: boolean };
 
 interface MemberRow {
     id: number;
@@ -182,6 +186,18 @@ export async function handleForemanTurn(input: ForemanTurnInput): Promise<Forema
 }
 
 async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<ForemanTurnResult> {
+    if (!input.hasMedia) {
+        const plan = planInstructions(input.text);
+        if (plan && input.harnessStorage instanceof PostgresHarnessStorage) {
+            return { handled: true, committed: true, reply: await executePlan(input, plan) };
+        }
+    }
+    let batchStarted = false;
+    const executeBatch: ForemanActionHandlers['executeBatch'] =
+        !input.hasMedia && input.harnessStorage instanceof PostgresHarnessStorage ? calls => {
+            batchStarted = true;
+            return executePlan(input, planTools(input.text, calls));
+        } : undefined;
     const command = !input.hasMedia && parseGoalCommand(input.text);
     if (command) {
         try {
@@ -211,6 +227,7 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
             return { handled: false };
         }
         const actions: ForemanActionHandlers = {
+            executeBatch,
             askWorker: async (workerName, question) => {
                 const { crew, timeZone } = await loadCrewDay(input.sql, input.foreman, now);
                 return askWorker(input, { kind: 'ask_worker', workerName, question }, crew, timeZone, now, lang);
@@ -313,7 +330,7 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
             options: input.qaOptions,
         });
         if (qa.handled) {
-            return { handled: true, reply: qa.reply };
+            return { handled: true, reply: qa.reply, ...(batchStarted ? { committed: true } : {}) };
         }
         return { handled: false };
     }
@@ -383,6 +400,7 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
                 recentTurns: effectiveTurns,
                 historyLimit,
                 actions: {
+                    executeBatch,
                     askWorker: (workerName, question) =>
                         askWorker(input, { kind: 'ask_worker', workerName, question }, crew, timeZone, now, lang),
                     collectProjectStatus: (projectName, question) =>
@@ -406,7 +424,7 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
                 options: input.qaOptions,
             });
             if (qa.handled) {
-                return { handled: true, reply: qa.reply };
+                return { handled: true, reply: qa.reply, ...(batchStarted ? { committed: true } : {}) };
             }
         }
         return {
@@ -414,6 +432,7 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
             reply: await askWorker(input, intent, crew, timeZone, now, lang),
         };
     } catch (error) {
+        if (batchStarted) throw error;
         console.error('[Foreman] crew turn failed:', error);
         return {
             handled: true,
@@ -531,7 +550,7 @@ async function findBlockingOpenRelays(
     return active.filter(row => !row.question || ticketIdFromText(row.question) === null);
 }
 
-async function dispatchWorkerRelay(
+export async function enqueueWorkerRelay(
     input: ForemanTurnInput,
     worker: CrewMemberDay,
     question: string,
@@ -540,16 +559,17 @@ async function dispatchWorkerRelay(
     now: Date,
     kind: 'relay_one' | 'fan_out',
     project?: string,
-): Promise<'sent' | 'held' | 'queued' | 'skipped' | 'failed'> {
+    groupId?: string,
+): Promise<OutboundIntent | null> {
     const scope = relayScope(input.foreman.company_id, input.foreman.id);
     const releaseAt = isQuietHours(timeZone, now) ? nextQuietHoursRelease(timeZone, now) : now;
-    const expiresAt = new Date(now.getTime() + 8 * 60 * 60 * 1000).toISOString();
+    const expiresAt = new Date(releaseAt.getTime() + 8 * 60 * 60 * 1000).toISOString();
     const storage = new PostgresHarnessStorage(input.sql);
-    const intent = await storage.withTransaction(async (transaction, tx) => {
+    return storage.withTransaction(async (transaction, tx) => {
         // Serialize competing asks to the same worker before checking the open relay cap.
         const [member] = await tx`
             SELECT id FROM members WHERE id = ${worker.id} AND company_id = ${scope.nodeId}
-                AND status = 'active' FOR UPDATE
+                AND status = 'active' AND member_kind IS DISTINCT FROM 'foreman' FOR UPDATE
         `;
         if (!member || (await findBlockingOpenRelays(tx, scope.nodeId, worker.id, question, now, transaction)).length > 0) return null;
 
@@ -559,11 +579,11 @@ async function dispatchWorkerRelay(
         `;
         const effectKey = `job:${ids.jobId}:delivery:${ids.deliveryId}`;
         const source: SourceRef = input.messageSid
-            ? { provider: 'twilio', accountId: input.accountId ?? `node-${scope.nodeId}`, eventId: input.messageSid }
+            ? { provider: input.surface === 'web_chat' ? 'web_chat' : 'twilio', accountId: input.accountId ?? `node-${scope.nodeId}`, eventId: input.messageSid }
             : { provider: 'harness', accountId: `node-${scope.nodeId}`, eventId: effectKey };
         const job: CoordinationJob = {
             ...scope, id: ids.jobId, workflow: { template: 'relay', revision: 1 },
-            idempotencyKey: JSON.stringify([source.provider, source.accountId, source.eventId, worker.id]),
+            idempotencyKey: JSON.stringify([source.provider, source.accountId, source.eventId, worker.id, ...(groupId ? [input.foreman.id, groupId] : [])]),
             goal: null, status: 'OPEN', expiresAt, slaAt: null,
             relay: { kind, question, ...(project ? { project } : {}) },
         };
@@ -579,9 +599,11 @@ async function dispatchWorkerRelay(
         await transaction.enqueue(outbound);
         return outbound;
     });
-    if (!intent) return 'skipped';
-    if (releaseAt > now) return 'held';
+}
 
+export async function sendQueuedRelay(input: ForemanTurnInput, timeZone: string, effectKey: string) {
+    const scope = relayScope(input.foreman.company_id, input.foreman.id);
+    const storage = new PostgresHarnessStorage(input.sql);
     const clock = input.now ? () => input.now! : () => new Date();
     const adapters = createDefaultChannelAdapters();
     const resolveParticipant = (tenant: Tenant, memberId: number) =>
@@ -599,11 +621,30 @@ async function dispatchWorkerRelay(
             countOpenRelaysToday: async () => 0,
         }),
         onOutcome: (queued, result) => syncDeliveryAfterOutcome(storage, [scope], queued, result),
-    }, { limit: 1, effectKey: intent.effectKey });
-    if (outcome?.status === 'accepted') return 'sent';
+    }, { limit: 1, effectKey: effectKey });
+    if (!outcome) return null;
+    if (outcome.status === 'claim_lost' || outcome.status === 'reconciliation_required') return 'unconfirmed';
+    if (outcome.status === 'accepted') return 'sent';
     if (outcome?.status === 'skipped') return 'skipped';
     if (outcome?.status === 'rejected') return 'failed';
     return 'queued';
+}
+
+async function dispatchWorkerRelay(
+    input: ForemanTurnInput,
+    worker: CrewMemberDay,
+    question: string,
+    body: string,
+    timeZone: string,
+    now: Date,
+    kind: 'relay_one' | 'fan_out',
+    project?: string,
+): Promise<'sent' | 'held' | 'queued' | 'skipped' | 'failed'> {
+    const intent = await enqueueWorkerRelay(input, worker, question, body, timeZone, now, kind, project);
+    if (!intent) return 'skipped';
+    if (Date.parse(intent.releaseAt) > now.getTime()) return 'held';
+    const result = await sendQueuedRelay(input, timeZone, intent.effectKey);
+    return result === 'unconfirmed' || !result ? 'queued' : result;
 }
 
 async function collectProjectStatus(

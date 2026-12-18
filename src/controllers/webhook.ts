@@ -1,3 +1,5 @@
+import { planInstructions } from '../services/foremanAgent/tellPlan.js';
+import { executePlan } from '../services/foremanAgent/tellExecutor.js';
 import { handleCrewWebhookTurn, isSilentFillerMessage } from '../harness/crew.js'
 import { getOpenRouterJevClientFromEnv } from '../harness/jevOpenRouter.js'
 import { PostgresHarnessStorage } from '../harness/postgres.js'
@@ -300,6 +302,7 @@ Your message has been saved. An admin will add you to your project soon!`;
     return reply(message);
   }
 
+  let resumePlan = false;
   // Provider retries keep the first receipt time, so they do not reawaken a dormant worker.
   if (messageSid) {
     const stored = await storage.recordReceipt({
@@ -308,6 +311,8 @@ Your message has been saved. An admin will add you to your project soon!`;
       mediaRefs: command ? [] : [...imageUrls, ...audioUrls],
       ...(replyToProviderId ? { replyToProviderId } : {}),
     });
+    if (stored.receipt.actorId !== member.id) return c.text('Receipt actor mismatch', 409);
+    resumePlan = 'tellTrack' in stored.receipt;
     if (stored.state === 'processed') {
       return c.text(
         stored.acknowledgement ? `<Response><Message>${escapeXml(stored.acknowledgement)}</Message></Response>` : '<Response></Response>',
@@ -408,6 +413,13 @@ Your message has been saved. An admin will add you to your project soon!`;
       applyCrewOnboarding(tx, member, command, card));
     if (!processed) throw new Error('Missing inbound receipt for crew onboarding');
     return reply(processed.acknowledgement ?? '');
+  }
+
+  if (resumePlan && isForemanMember(member)) {
+    return reply(await executePlan({
+      sql, foreman: member, text: '', hasMedia: false, messageSid, accountId: source.accountId,
+      surface: normalized.source, receivedAt: new Date(turnAt), harnessStorage: storage,
+    }, null));
   }
 
   // 6a. Transcribe a standalone voice note up front so its content can be interpreted
@@ -516,17 +528,20 @@ Your message has been saved. An admin will add you to your project soon!`;
   // 7. CREW-LEAD AGENT. The foreman's own labor (a photo, "4 hours drywall", "#11 ...")
   //    falls through to the canonical crew handler below. Standalone voice notes are
   //    transcribed above and handled identically to typed foreman commands.
-  if (isForemanMember(member)) {
+  if (isForemanMember(member) && !replyToProviderId) {
     const foremanTurn = await handleForemanTurn({
       sql,
       foreman: member,
       messageSid,
       accountId: source.accountId,
       text: intentText,
+      receivedAt: new Date(turnAt),
+      surface: normalized.source,
       hasMedia: hasVisualMedia,
       harnessStorage: storage,
     });
     if (foremanTurn.handled) {
+      if (foremanTurn.committed) return reply(foremanTurn.reply);
       await recordTurnCommitment(storage, {
         ...tenant, version: 1, source, actorId: member.id,
         decidedBy: 'pack_handler', command: 'foreman', status: 'handled', reply: foremanTurn.reply,
@@ -817,6 +832,24 @@ export async function evaluateSystem0AndJev(input: {
   const routingContext = { actor, language: actor.language, roster, openTickets, scopes, session };
   const system0 = gateSystem0(routingReceipt, routingContext);
 
+  // A whole-note ticket or recipient guard can see several independent
+  // targets. Only deal with those conflicts locally when each span is safe.
+  const plan = isForemanMember(member) ? planInstructions(intentText) : null;
+  if (plan && system0.kind === 'terminal' && (system0.outcome.command === 'multiple_tickets_clarify'
+      || system0.outcome.refusal?.reasonCode === 'FORBIDDEN_PAYROLL_WRITE'
+      || system0.outcome.proposal?.decision.kind === 'clarify' &&
+         system0.outcome.proposal.decision.promptKey === 'clarify_recipient')) {
+    const safe = plan.actions.every(action => {
+      if (action.kind === 'refuse' || action.kind === 'clarify') return true;
+      const check = gateSystem0({ ...routingReceipt, text: action.span }, routingContext);
+      if (check.kind !== 'terminal') return true;
+      const decision = check.outcome.proposal?.decision;
+      // groupMessages requires exactly one recipient even when the site is clear.
+      return decision?.kind === 'clarify' && decision.promptKey === 'clarify_recipient';
+    });
+    if (safe) return { terminalReply: null };
+  }
+
   if (system0.kind === 'terminal') {
     if (system0.outcome.nextPendingTurn === null && session) {
       try {
@@ -915,9 +948,13 @@ export async function evaluateSystem0AndJev(input: {
         }
       }
 
+      const decision = jevOutcome.proposal?.decision;
+      const promptKey = decision?.kind === 'clarify' ? decision.promptKey : null;
       const isForemanOnlyClarify =
-        jevOutcome.promptKey === 'clarify_recipient' || jevOutcome.promptKey === 'clarify_compound_intent';
+        promptKey === 'clarify_recipient' || promptKey === 'clarify_compound_intent';
       const canClarify = jevOutcome.status === 'clarify'
+        && !(promptKey === 'clarify_compound_intent' && isForemanMember(member)
+          && plan?.actions.some(a => a.kind === 'direct' || a.kind === 'broadcast'))
         && Boolean(jevOutcome.promptText)
         && (jevOutcome.candidates.length !== 1)
         && (isForemanOnlyClarify || (openPendingHoursCount >= 2 && isBareHoursReply) || looksLikeTicketEdit)

@@ -120,7 +120,7 @@ export interface TurnCommitment extends Tenant {
     version: 1;
     source: SourceRef;
     actorId: number;
-    decidedBy: 'system_0' | 'pack_handler' | 'reconciler' | 'tick';
+    decidedBy: 'system_0' | 'jev_system_1' | 'pack_handler' | 'reconciler' | 'tick';
     command?: string | null;
     status?: string | null;
     reply?: string | null;

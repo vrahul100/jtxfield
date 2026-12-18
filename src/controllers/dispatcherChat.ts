@@ -1,3 +1,4 @@
+import { executePlan } from '../services/foremanAgent/tellExecutor.js';
 import { randomUUID } from 'node:crypto';
 import type { Context } from 'hono';
 import type { Sql } from 'postgres';
@@ -247,6 +248,7 @@ export async function getDispatcherMessages(c: Context, sql: Sql) {
             FROM inbound_receipts
             WHERE node_id = ${foreman.company_id}
               AND pack_id = 'construction'
+              AND NOT (provider = 'harness' AND account_id LIKE 'tell-labor-%')
               AND (payload->>'actorId')::int = ${foreman.id}
             ORDER BY (payload->>'receivedAt') DESC NULLS LAST, event_id DESC
             LIMIT ${limit}
@@ -384,6 +386,9 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
         mediaRefs: [],
     });
 
+    if (stored.receipt.actorId !== foreman.id || stored.receipt.text !== rawText) {
+        return c.json({ error: 'Message ID already used for another turn.' }, 409);
+    }
     if (stored.state === 'processed') {
         return c.json({
             ok: true,
@@ -435,6 +440,13 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
         interactionId: eventId,
         surface: 'web_chat',
     }, async () => {
+    if ('tellTrack' in stored.receipt) {
+        const reply = await executePlan({
+            sql, foreman, text: rawText, hasMedia: false, messageSid: eventId, accountId: source.accountId,
+            receivedAt: new Date(turnAt), surface: 'web_chat', harnessStorage: storage,
+        }, null);
+        return c.json(await withSuCost({ ok: true, id: eventId, reply, decidedBy: 'pack_handler', foreman: toForemanSummary(foreman) }));
+    }
     await recordConversationTurn(sql, {
         nodeId: foreman.company_id,
         memberId: foreman.id,
@@ -493,8 +505,14 @@ export async function postDispatcherChat(c: Context, sql: Sql) {
         accountId: source.accountId,
         text: intentText,
         hasMedia: false,
+        receivedAt: new Date(turnAt),
+        surface: 'web_chat',
         harnessStorage: storage,
     });
+    if (foremanTurn.handled && foremanTurn.committed) {
+        return c.json(await withSuCost({ ok: true, id: eventId, reply: foremanTurn.reply,
+            decidedBy: 'pack_handler', foreman: toForemanSummary(foreman) }));
+    }
     if (foremanTurn.handled) {
         await recordTurnCommitment(storage, {
             ...tenant,

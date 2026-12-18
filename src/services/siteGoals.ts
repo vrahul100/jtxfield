@@ -49,8 +49,8 @@ export interface UnlinkedSiteWorkSummary {
     }>;
 }
 
-const ACTION_VERB_HEAD_RE =
-    /^(?:get|finish|complete|wrap\s+up|fix|repair|dig|trench|pull|wire|run|hang|install|mount|frame|pour|patch|paint|clean|clear|sweep|haul|remove|replace|check|inspect|test|hook\s+up|set\s+up|move|build|grade|level|backfill|demo|demolish|seal|caulk|tile|grout|termina(?:r)?|acaba(?:r)?|arregla(?:r)?|repara(?:r)?|excava(?:r)?|instala(?:r)?|limpia(?:r)?|revisa(?:r)?|pinta(?:r)?|monta(?:r)?|coloca(?:r)?|saca(?:r)?|quita(?:r)?|hace(?:r)?|haz)\b/i;
+export const ACTION_VERB_HEAD_RE =
+    /^(?:get|finish|complete|wrap\s+up|fix|repair|dig|trench|pull|wire|run|hang|install|mount|frame|pour|patch|paint|clean|clear|sweep|haul|remove|replace|check|inspect|test|hook\s+up|set\s+up|move|build|grade|level|backfill|demo|demolish|seal|caulk|tile|grout|termin(?:ar?|e)|arregle|repare|instale|limpie|acaba(?:r)?|arregla(?:r)?|repara(?:r)?|excava(?:r)?|instala(?:r)?|limpia(?:r)?|revisa(?:r)?|pinta(?:r)?|monta(?:r)?|coloca(?:r)?|saca(?:r)?|quita(?:r)?|hace(?:r)?|haz)\b/i;
 
 function capitalizeFirst(value: string): string {
     const trimmed = value.trim();

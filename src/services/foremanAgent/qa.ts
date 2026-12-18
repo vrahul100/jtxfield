@@ -15,6 +15,7 @@ export interface ForemanMemoryTurn {
 }
 
 export interface ForemanActionHandlers {
+    executeBatch?: (calls: ForemanQAToolCall[]) => Promise<string>;
     askWorker: (workerName: string, question: string) => Promise<string>;
     collectProjectStatus: (projectName: string, question: string) => Promise<string>;
     createGoal: (weekly: boolean, objective: string) => Promise<string>;
@@ -114,7 +115,8 @@ export function isEligibleForForemanQA(text: string, hasMedia: boolean): boolean
         }
     }
 
-    if (hasHours && !looksLikeQuestion(trimmed)) return false;
+    if (hasHours && !looksLikeQuestion(trimmed)
+        && !/\b(?:tell|ask|dile|message|notify|let the team know)\b/i.test(trimmed)) return false;
 
     return true;
 }
@@ -265,7 +267,7 @@ export const FOREMAN_QA_TOOLS: ChatCompletionTool[] = [
         type: 'function',
         function: {
             name: 'handoff_to_work_log',
-            description: 'Call this ONLY if the foreman is reporting their own field work to log (e.g., "finished framing at Westside", "installed panels"), NOT asking a question or dispatching crew.',
+            description: 'Hand off the foreman’s own reported work only. Include alongside other requested actions when the report is separate.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -289,7 +291,7 @@ function buildSystemPrompt(foremanName: string, lang: 'en' | 'es', todayLabel: s
         '1. Use the provided read tools to look up real crew, hours, tickets, projects, and goals. NEVER invent names, hours, projects, or statuses.',
         '2. Use recent conversation context to resolve follow-ups (e.g., "what about Westside?" or "ask him if framing is done").',
         '3. If the foreman wants to message, instruct, or check with a worker (including addressing them by name like "rv add more details to #12"), notify a project crew or the entire team (project_name="all"), or set a goal, call the policy-gated action tool (relay_to_worker, relay_to_project_crew, or create_goal). If unsure whether the first word is a crew member, call list_crew first.',
-        '4. If the foreman is reporting their own work to log (not asking a question or dispatching crew), call handoff_to_work_log immediately.',
+        '4. Return every requested action together in spoken order. Copy recipient names and instruction text from the request. Include handoff_to_work_log only for their own explicit labor, after dispatches.',
         '5. You CANNOT edit payroll or change anyone’s hours directly. If asked to change someone’s hours directly, refuse and say the worker must text the correction or edit it in the office app — however, relaying a request for the worker to update their own ticket is allowed via relay_to_worker.',
         '6. Keep replies short, scannable, and accurate (use simple "•" bullets for lists).',
         '7. NEVER mention internal function or tool names (such as handoff_to_work_log, list_crew, relay_to_worker) in replies. If asked what you can do, explain capabilities in plain language (crew status, goals, relaying messages, adding/moving crew, creating/updating sites, translating, and logging work).',
@@ -645,19 +647,25 @@ export async function runForemanQA(input: {
                 break;
             }
 
-            if (response.toolCalls.some((tc) => tc.name === 'handoff_to_work_log')) {
-                return { handled: false, reason: 'work_log_handoff' };
-            }
-
-            // Policy-gated action handoff: execute deterministically and return its exact authoritative reply.
-            for (const tc of response.toolCalls) {
-                if (tc.name === 'relay_to_worker' || tc.name === 'relay_to_project_crew' || tc.name === 'create_goal') {
-                    toolsUsed.push(tc.name);
-                    const actionReply = await tryExecutePolicyGatedAction(tc, input.actions);
-                    if (actionReply !== null) {
-                        return { handled: true, reply: actionReply, toolsUsed };
-                    }
+            const actions = response.toolCalls.filter(tc => [
+                'relay_to_worker', 'relay_to_project_crew', 'create_goal', 'update_goal_status', 'handoff_to_work_log',
+            ].includes(tc.name));
+            if (actions.length) {
+                toolsUsed.push(...actions.map(tc => tc.name));
+                if (actions.length === 1 && actions[0].name === 'handoff_to_work_log') {
+                    return { handled: false, reason: 'work_log_handoff' };
                 }
+                // Stop the completion loop before any mutation. An execution error
+                // must propagate to the controller, never fall through to payroll.
+                if (input.actions?.executeBatch) {
+                    return input.actions.executeBatch(actions).then(reply => ({ handled: true as const, reply, toolsUsed }));
+                }
+                const replies: string[] = [];
+                for (const tc of actions.slice(0, 8)) {
+                    const result = await tryExecutePolicyGatedAction(tc, input.actions).catch(() => null);
+                    replies.push(result ?? (lang === 'es' ? 'Instrucción no ejecutada.' : 'Instruction not run.'));
+                }
+                return { handled: true, reply: replies.join('\n'), toolsUsed };
             }
 
             messages.push({

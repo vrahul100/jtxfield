@@ -192,11 +192,13 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
         bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, [open, messages.length]);
 
+    const retry = useRef<{ key: string; id: string } | null>(null);
     const sendMessage = async (textToSend?: string) => {
         const text = (textToSend ?? draft).trim();
         if (!text || sending || !foreman) return;
 
-        const clientMessageId = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const key = JSON.stringify([foreman.nodeId, foreman.id, text]);
+        const clientMessageId = retry.current?.key === key ? retry.current.id : `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const nowIso = new Date().toISOString();
         const optimisticId = `optimistic:${clientMessageId}`;
 
@@ -224,6 +226,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                 }),
             });
 
+            retry.current = null;
             setMessages(prev => {
                 const next = prev.map(m =>
                     m.id === optimisticId ? { ...m, id: `web_chat:${res.id}:in` } : m,
@@ -241,6 +244,7 @@ export function DispatcherChatBar({ open, onClose }: DispatcherChatBarProps) {
                 return next;
             });
         } catch (err) {
+            retry.current = { key, id: clientMessageId };
             setMessages(prev => prev.filter(m => m.id !== optimisticId));
             if (textToSend === undefined) setDraft(text);
             toast.error(err instanceof Error ? err.message : 'Failed to send message');
