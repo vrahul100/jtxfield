@@ -14,8 +14,8 @@ Everything in the harness—whether a Boss/Office Manager tracking site asks or 
 | :--- | :--- | :--- |
 | **1. Receipt** | *"Have we already processed this exact inbound event?"* | `inbound_receipts` |
 | **2. Evidence** | *"What observable fact just happened on this project/site?"* (stated hours, blocker quote, readiness confirmation, retraction) | `evidence_events` |
-| **3. Goal** | *"What outcome is the Boss/Office tracking on this site, and which crew tickets moved it forward?"* | `site_goals`, `site_goal_events` (fluid Boss Asks) · `coordination_goals`, `coordination_goal_revisions` (harness engine) |
-| **4. Session** | *"What is this person in the middle of today?"* (pending question, undo receipt, nudge count, 8h snooze, conversation turns) | `actor_sessions`, `chat_conversation_turns` |
+| **3. Goal** | *"What outcome is the Boss/Office tracking on this site, and which crew tickets moved it forward?"* | `site_goals`, `site_goal_events`, `site_goal_revisions`, `site_followups` (fluid Living Plan) · `coordination_goals`, `coordination_goal_revisions` (harness engine) |
+| **4. Session** | *"What is this person in the middle of today?"* (pending question, undo receipt, nudge count, 8h snooze, conversation turns, cross-day `operationalMemory`) | `actor_sessions`, `chat_conversation_turns` |
 | **5. Outbox** | *"What outbound message should be sent, when, and did Twilio actually accept it?"* | `outbound_intents`, `coordination_jobs`, `coordination_deliveries`, `outbound_acceptance_receipts` |
 
 Plus one flight recorder: **`turn_commitments`** (records why every inbound turn decided what it did; mirrored to stdout when `HARNESS_TURN_LOG=true`).
@@ -46,6 +46,8 @@ flowchart TD
         JEV -->|"Terminal reply"| ACK
         SYS0 -->|"Continue without Jev"| EXEC["3. Crew or Foreman handler"]
         JEV -->|"Continue"| EXEC
+        EXEC -->|"Foreman Thought / Pivot / Scope / TZ Pref"| OM["Operational Memory Correlator (correlator.ts)<br/>Living Plan graph + confirm-before-send + revisions"]
+        OM --> ACK
         EXEC -->|"Foreman Q&A or Ambiguous Chat"| LLM["Foreman Q&A / Tier 2 Smart Router<br/>(chat_context_messages dial 0–30)"]
         LLM --> ACK
         EXEC --> COMMIT["Persist turn changes:<br/>buckets/txns + evidence_events + actor_sessions<br/>+ enqueue media_jobs (if photo/audio)"]
@@ -62,7 +64,7 @@ flowchart TD
         POL -->|"Send"| SEND["4. Twilio Adapter + Signed Status Callback"]
         SEND -->|"Accepted"| SENT["Mark accepted + provider_message_id"]
         SEND -->|"Uncertain acceptance"| RECQ["State = reconcile<br/>Check signed callback receipts before retrying"]
-        DONE --> SWEEPS["5. SLA notices, Job/Delivery expiry, Morning plan & Afternoon digest"]
+        DONE --> SWEEPS["5. SLA notices, Job/Delivery expiry, Carryover (next_carryover_at),<br/>Due site_followups & Multi-TZ EOD Recaps (next_recap_at)"]
         SENT --> SWEEPS
         RECQ --> SWEEPS
     end
@@ -116,6 +118,7 @@ The core engine knows **nothing** about drywall or water mitigation. Vertical be
 - **System 0 (`system0.ts`)** — Deterministic rules first. Handles dedupe, refusals, explicit `#ticket` edits, `UNDO`, `resubmit`, quoted replies, snooze, and roster disambiguation with **0 LLM calls**.
 - **System 1 / Jev** ([routing.ts](../src/harness/routing.ts), [jevOpenRouter.ts](../src/harness/jevOpenRouter.ts)) — Uses `OPENROUTER_API_KEY` when `ENABLE_JEV_ROUTING !== 'false'`. Classifies unresolved turns and performs bounded-choice fuzzy project matching (`matchProjectWithJev`) against the company's active sites.
 - **Fluid Goal Linker** ([goalLinker.ts](../src/services/goalLinker.ts)) — Runs on committed/updated tickets when the target site has active goals (`0` LLM calls when no goals exist). Uses `GENERAL_MODEL` JSON matching + deterministic EN/ES heuristic fallback, refusing to match context-free logs (`"4 hours"`) or mark `"almost done"` as complete.
+- **Operational Memory & Living Site Plan** ([correlator.ts](../src/services/operationalMemory/correlator.ts), [workers.ts](../src/services/operationalMemory/workers.ts), [recap.ts](../src/services/operationalMemory/recap.ts), [timezones.ts](../src/services/operationalMemory/timezones.ts)) — Lets foremen speak freely across days without goal IDs or timeframe prefixes. Auto-links parent/child milestones, records revisions (`site_goal_revisions`), tags extra CO scope, propagates child blocker risk (`propagateMilestoneRisk`), holds ambient assignments behind confirm-before-send (*"Want me to tell Carlos?"*), resolves effective IANA timezones via `COALESCE(member, project, node, 'UTC')`, and dispatches follow-ups, morning carryover, and idempotent EOD recaps in `O(due recipients)` via partial-index cron queries (`FOR UPDATE SKIP LOCKED LIMIT 50`).
 - **Foreman Q&A & Tier 2 Smart Router** ([qa.ts](../src/services/foremanAgent/qa.ts), [llmRouter.ts](../src/services/chatTools/llmRouter.ts), [memory.ts](../src/services/chatTools/memory.ts)) — Hydrates a Working-Memory Packet with the company's configurable `chat_context_messages` dial (`0–30` recent turns) to resolve follow-ups, run read-only Q&A, create/close site asks, or execute role-filtered chat tools.
 - **Media, Vision & Cost Metering** ([media.ts](../src/harness/media.ts), [transcribe.ts](../src/services/transcribe.ts), [costTracker.ts](../src/services/costTracker.ts)) — Voice notes transcribe via `WHISPER_MODEL` with MIME-accurate extensions and active-site prompts; photos extract work summaries & mismatch flags via `VISION_MODEL`; all Twilio/Groq/OpenRouter spend is metered per conversation in `usage_cost_events`.
 
@@ -133,10 +136,10 @@ The core engine knows **nothing** about drywall or water mitigation. Vertical be
 ## 6. Code & Ops Map
 
 ### Where things live
-- **Entry points:** [webhook.ts](../src/controllers/webhook.ts) (`/twhook`), [twilioStatus.ts](../src/controllers/twilioStatus.ts), [app.ts](../src/app.ts) (`/api/internal/harness/tick`, `/api/site-goals`, `/api/projects/:id/coordination`), [dispatcherChat.ts](../src/controllers/dispatcherChat.ts) (Web AI Dispatcher), [locationCheck.ts](../src/controllers/locationCheck.ts) (`/api/loc/:token`), [vercel.json](../vercel.json) (5-min cron).
+- **Entry points:** [webhook.ts](../src/controllers/webhook.ts) (`/twhook`), [twilioStatus.ts](../src/controllers/twilioStatus.ts), [app.ts](../src/app.ts) (`/api/internal/harness/tick`, `/api/site-goals`, `/api/site-goals/:id/revisions`, `/api/projects/:id/coordination`), [dispatcherChat.ts](../src/controllers/dispatcherChat.ts) (Web AI Dispatcher), [locationCheck.ts](../src/controllers/locationCheck.ts) (`/api/loc/:token`), [vercel.json](../vercel.json) (5-min cron).
 - **Core engine:** [types.ts](../src/harness/types.ts), [storage.ts](../src/harness/storage.ts), [postgres.ts](../src/harness/postgres.ts), [system0.ts](../src/harness/system0.ts), [media.ts](../src/harness/media.ts), [reconcile.ts](../src/harness/reconcile.ts), [pack.ts](../src/harness/pack.ts), [policy.ts](../src/harness/policy.ts), [delivery.ts](../src/harness/delivery.ts), [channels.ts](../src/harness/channels.ts), [translate.ts](../src/harness/translate.ts), [tick.ts](../src/harness/tick.ts), [runtime.ts](../src/harness/runtime.ts), [turnLog.ts](../src/harness/turnLog.ts).
-- **Fluid Goals & Chat Tools:** [siteGoals.ts](../src/services/siteGoals.ts), [goalLinker.ts](../src/services/goalLinker.ts), [chatTools/](../src/services/chatTools/), [foremanAgent/](../src/services/foremanAgent/), [crew.ts](../src/harness/crew.ts), [concierge.ts](../src/harness/concierge.ts), [processes/construction.ts](../src/harness/processes/construction.ts), [routing.ts](../src/harness/routing.ts).
-- **Database:** [db/migrations/](../db/migrations/) (`0001`–`0004` baseline, `0005`–`0009` crew/CRUD/costs/timestamptz, `0010`–`0011` GPS site check, `0012`–`0013` chat/site leads, `0014` chat context dial, `0015` legal terms, `0016` site goals & ticket linking). Apply with `npm run db:harness:migrate`.
+- **Fluid Goals, Operational Memory & Chat Tools:** [siteGoals.ts](../src/services/siteGoals.ts), [goalLinker.ts](../src/services/goalLinker.ts), [operationalMemory/](../src/services/operationalMemory/), [chatTools/](../src/services/chatTools/), [foremanAgent/](../src/services/foremanAgent/), [crew.ts](../src/harness/crew.ts), [concierge.ts](../src/harness/concierge.ts), [processes/construction.ts](../src/harness/processes/construction.ts), [routing.ts](../src/harness/routing.ts).
+- **Database:** [db/migrations/](../db/migrations/) (`0001`–`0004` baseline, `0005`–`0009` crew/CRUD/costs/timestamptz, `0010`–`0011` GPS site check, `0012`–`0013` chat/site leads, `0014` chat context dial, `0015` legal terms, `0016` site goals & ticket linking, `0017` Office Manager invites, `0018` Operational Memory, revisions, follow-ups & multi-TZ schedules). Apply with `npm run db:harness:migrate`.
 
 ### Operational switches
 | Env var | Effect |

@@ -611,9 +611,9 @@ not leave `DISABLE_TWILIO_VALIDATION=true` on a public URL.
 
 ---
 
-### 11. Operational Memory, Timezones & EOD Recap (Planned — `0018_operational_memory.sql`)
+### 11. Operational Memory, Timezones & EOD Recap (Implemented — `0018_operational_memory.sql`)
 
-Companion design: [Operational Memory design](./operational_memory_design.md). Covers ambient multi-day planning, revision tracking, multi-timezone cron execution (`next_recap_at` / `due_at`), and one-reply tomorrow coordination.
+Companion docs: [Operational Memory design](./operational_memory_design.md) · [Execution tracker](./operational_memory_tracker.md). Covers ambient multi-day planning, revision tracking, multi-timezone cron execution (`next_recap_at` / `due_at`), and one-reply tomorrow coordination.
 
 | #    | Scenario                               | Steps                                                                                                                               | Expected                                                                                                                   | Status |
 | ---- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------ |
@@ -624,6 +624,76 @@ Companion design: [Operational Memory design](./operational_memory_design.md). C
 | 11.5 | Deadline shift & revision history      | Fri: *"Push second floor to next Tuesday."*                                                                                         | `target_window_end` updated; `site_goal_revisions` records old date, new date, actor, and reason                           | ⬜     |
 | 11.6 | Multi-TZ EOD recap & idempotency       | Seed East (`America/New_York`) & Pacific (`America/Los_Angeles`) foremen; backdate only East `next_recap_at <= NOW()`; tick twice   | East fires **once**; `last_recap_local_date` blocks duplicate; `next_recap_at` advances to next workday; Pacific untouched | ⬜     |
 | 11.7 | One-reply tomorrow coordination        | After EOD recap asks *"Want me to coordinate this?"*, reply *"Yes"* (or *"Just confirm delivery, hold off on Carlos"*)              | Approved actions route through `tellExecutor` & `site_followups` respecting quiet hours and relay limits                   | ⬜     |
+
+#### 11.A Copy-paste Mode A walkthrough (`curl` + SQL + Web UI)
+
+Uses seeded **Sam Foreman** (`+16504186696`, Node #1), project **Westside**, and `CRON_SECRET=test-secret` (with `HARNESS_SCHEDULER_ENABLED=false` in `.env` so ticks only run when you trigger them).
+
+```bash
+# 1. Free-flowing multi-sentence capture (creates root objective + auto-linked child milestone)
+curl -s -X POST http://localhost:3000/twhook \
+  -d "From=whatsapp:+16504186696" \
+  -d "Body=Need to finish all electrical at Westside this month. Let's focus on the second floor this week." \
+  -d "NumMedia=0" -d "AccountSid=AClocal" -d "MessageSid=SM-om-001"
+
+# 2. Ambient worker assignment -> saves internally & asks confirm-before-send (no crew text yet)
+curl -s -X POST http://localhost:3000/twhook \
+  -d "From=whatsapp:+16504186696" \
+  -d "Body=Carlos needs to finish the rough-in today." \
+  -d "NumMedia=0" -d "AccountSid=AClocal" -d "MessageSid=SM-om-002"
+
+# 3. Confirm outreach + schedule afternoon follow-up (~13:30 local)
+curl -s -X POST http://localhost:3000/twhook \
+  -d "From=whatsapp:+16504186696" \
+  -d "Body=Yes, and check on him after lunch" \
+  -d "NumMedia=0" -d "AccountSid=AClocal" -d "MessageSid=SM-om-003"
+
+# 4. Extra scope (potential CO candidate) & deadline shift (writes site_goal_revisions)
+curl -s -X POST http://localhost:3000/twhook \
+  -d "From=whatsapp:+16504186696" \
+  -d "Body=GC wants another 12 outlets." \
+  -d "NumMedia=0" -d "AccountSid=AClocal" -d "MessageSid=SM-om-004"
+
+curl -s -X POST http://localhost:3000/twhook \
+  -d "From=whatsapp:+16504186696" \
+  -d "Body=We need to push the second floor to next Tuesday." \
+  -d "NumMedia=0" -d "AccountSid=AClocal" -d "MessageSid=SM-om-005"
+
+# 5. Natural recap time & timezone override via chat
+curl -s -X POST http://localhost:3000/twhook \
+  -d "From=whatsapp:+16504186696" \
+  -d "Body=I'm on Mountain time and send my recap at 6 PM" \
+  -d "NumMedia=0" -d "AccountSid=AClocal" -d "MessageSid=SM-om-006"
+```
+
+Then trigger scheduled follow-ups & EOD recap deterministically in SQL + `curl`:
+
+```sql
+-- Backdate Sam's pending follow-up and EOD recap (and make sure at least one item is blocked/completed today)
+UPDATE site_followups SET due_at = NOW() - interval '1 minute' WHERE status = 'scheduled';
+UPDATE members SET next_recap_at = NOW() - interval '1 minute', last_recap_local_date = NULL WHERE phone_number = '+16504186696';
+UPDATE site_goals
+SET status = 'blocked', blocker_note = 'awaiting panel delivery'
+WHERE id = (SELECT id FROM site_goals WHERE title ILIKE '%rough-in%' ORDER BY id DESC LIMIT 1);
+```
+
+```bash
+# 6. Fire tick TWICE — first tick sends follow-up + 1 recap; second tick produces 0 duplicates
+curl -s -X POST http://localhost:3000/api/internal/harness/tick -H "Authorization: Bearer test-secret" | jq
+curl -s -X POST http://localhost:3000/api/internal/harness/tick -H "Authorization: Bearer test-secret" | jq
+
+# 7. Reply "Yes" to the EOD recap to schedule tomorrow morning's coordination check-in
+curl -s -X POST http://localhost:3000/twhook \
+  -d "From=whatsapp:+16504186696" \
+  -d "Body=Yes" \
+  -d "NumMedia=0" -d "AccountSid=AClocal" -d "MessageSid=SM-om-007"
+```
+
+**8. Web UI checklist:**
+- **Crew desk (`/crew`):** Confirm child items indent beneath parent milestones, badges appear (`This week`, `Month-end`, `Carlos`, `At risk`, `Potential CO`, `Provisional`), and clicking **History** loads revisions from `GET /api/site-goals/:id/revisions`.
+- **Site activity (`/projects/:id/coordination`):** Confirm the Living Plan tree, risk reasons, and inline **History** drawer match SQL.
+- **Nodes (`/nodes` as SU):** Confirm **Company Timezone** selector saves and updates the badge on each node card.
+- **Signup (`/signup`):** Create a test company and verify `nodes.timezone` auto-populated from your browser's IANA timezone.
 
 ---
 
