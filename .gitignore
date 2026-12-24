@@ -37,4 +37,4 @@ supabase/.env.local.example
 .env.master
 .env.dev
 .env.prod
-docs/.obsidian/*
+docs/.obsidian/
