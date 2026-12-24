@@ -81,6 +81,12 @@ export function Signup() {
 
         setSubmitting(true);
         try {
+            let detectedTimezone: string | undefined;
+            try {
+                detectedTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+            } catch {
+                detectedTimezone = undefined;
+            }
             await signup({
                 companyName: companyName.trim(),
                 fullName: fullName.trim(),
@@ -89,6 +95,7 @@ export function Signup() {
                 acceptTerms: true,
                 termsVersion: meta.termsVersion,
                 privacyVersion: meta.privacyVersion,
+                timezone: detectedTimezone,
             });
             toast.success('Welcome to Jentyx! Your company workspace is ready.');
             navigate('/crew', { replace: true });

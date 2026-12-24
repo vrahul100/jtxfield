@@ -1,6 +1,6 @@
 import { getProjectCoordination } from './controllers/projectCoordination.js'
 import { getCrewOverview } from './controllers/crewOverview.js'
-import { getSiteGoals, postSiteGoal, patchSiteGoal } from './controllers/siteGoals.js'
+import { getSiteGoals, getSiteGoalRevisions, postSiteGoal, patchSiteGoal } from './controllers/siteGoals.js'
 import { getDispatcherMessages, postDispatcherChat } from './controllers/dispatcherChat.js'
 import { initHarnessScheduler, runHarnessTickFromSql } from './harness/runtime.js'
 import { Hono } from 'hono'
@@ -119,6 +119,7 @@ export const createApp = (sql: Sql) => {
     app.post('/api/dispatcher/chat', requireOM(sql), (c) => postDispatcherChat(c, sql))
     app.get('/api/crew/overview', requireOM(sql), (c) => getCrewOverview(c, sql))
     app.get('/api/site-goals', requireOM(sql), (c) => getSiteGoals(c, sql))
+    app.get('/api/site-goals/:id/revisions', requireOM(sql), (c) => getSiteGoalRevisions(c, sql))
     app.post('/api/site-goals', requireOM(sql), (c) => postSiteGoal(c, sql))
     app.patch('/api/site-goals/:id', requireOM(sql), (c) => patchSiteGoal(c, sql))
     app.get('/api/members', requireOM(sql), (c) => getMembers(c, sql))

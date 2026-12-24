@@ -16,7 +16,8 @@ JSON logs.
 
 Companion docs: [Design](./coordinator_harness_design.md) ·
 [Mental model](./harness_mental_model.md) ·
-[Concierge Mode A test cases](./concierge_harness_test_cases.md)
+[Concierge Mode A test cases](./concierge_harness_test_cases.md) ·
+[Operational Memory design](./operational_memory_design.md)
 
 ---
 
@@ -101,6 +102,30 @@ npm run dev --prefix frontend
     -d "Body=3.5 hours framing on Westside" \
     -d "NumMedia=0" -d "AccountSid=AClocal" -d "MessageSid=SM-a-001"
   ```
+
+### 5. Running cron ticks locally
+
+When running locally (`VERCEL !== '1'`), you have three ways to execute scheduled ticks without Vercel:
+
+1. **Manual trigger on demand (recommended for deterministic testing):**
+   ```bash
+   curl -s -X POST http://localhost:3000/api/internal/harness/tick \
+     -H "Authorization: Bearer ${CRON_SECRET:-test-secret}" | jq
+   ```
+   *(Already wired into `scripts/concierge-mode-a.sh`.)*
+
+2. **Automatic in-process scheduler (local dev server):**
+   Set in `.env.dev` / `.env`:
+   ```dotenv
+   HARNESS_SCHEDULER_ENABLED=true
+   HARNESS_TICK_INTERVAL_MS=60000
+   ```
+   When `NODE_ENV !== 'test'` and `VERCEL !== '1'`, `src/app.ts` starts `initHarnessScheduler(sql)` (`src/harness/runtime.ts`), running `runHarnessTickFromSql` on startup and every `HARNESS_TICK_INTERVAL_MS` (default `60000` ms).
+
+3. **Time-travel in Vitest tests:**
+   Call `runHarnessTickFromSql(sql, { clock: () => new Date('2026-12-24T01:00:00Z') })` directly to verify 5:00 PM local recaps, quiet-hours boundaries, and DST transitions instantaneously without waiting for real wall-clock time.
+
+> **Tip for testing EOD recaps & follow-ups locally:** Keep `HARNESS_SCHEDULER_ENABLED=false` during manual runs, backdate a foreman's `next_recap_at` (or a `site_followups.due_at`) to `NOW() - interval '1 minute'`, and fire one `curl` tick to observe that exact execution.
 
 ---
 
@@ -586,6 +611,22 @@ not leave `DISABLE_TWILIO_VALIDATION=true` on a public URL.
 
 ---
 
+### 11. Operational Memory, Timezones & EOD Recap (Planned — `0018_operational_memory.sql`)
+
+Companion design: [Operational Memory design](./operational_memory_design.md). Covers ambient multi-day planning, revision tracking, multi-timezone cron execution (`next_recap_at` / `due_at`), and one-reply tomorrow coordination.
+
+| #    | Scenario                               | Steps                                                                                                                               | Expected                                                                                                                   | Status |
+| ---- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------ |
+| 11.1 | Free-flowing capture & parent linking  | Mon: *"Finish Hillsdale electrical by month-end."* Tue: *"Second floor this week."* Wed: *"Carlos should finish rough-in today."*   | Single living tree created silently (`parent_goal_id` links); zero goal IDs or timeframe prefixes required                 | ⬜     |
+| 11.2 | Confirm-before-send & follow-up        | After 11.1 prompt (*"Want me to tell Carlos?"*), reply *"Yes, and check on him after lunch."*                                       | Item promotes to `committed`; relay sent via `tellExecutor`; `site_followups` row created (`due_at` ≈ 13:30 local)         | ⬜     |
+| 11.3 | Mid-day pivot & conflict clarification | Wed noon: *"Actually, have Carlos help David after lunch."*                                                                         | Brief clarification asked before changing Carlos's active commitment; pivot logged in `site_goal_revisions` once confirmed | ⬜     |
+| 11.4 | Extra scope / potential CO             | Thu: *"GC wants another 12 outlets."*                                                                                               | Created with `scope_kind = 'change_order_candidate'` under Hillsdale; no labor hours fabricated                            | ⬜     |
+| 11.5 | Deadline shift & revision history      | Fri: *"Push second floor to next Tuesday."*                                                                                         | `target_window_end` updated; `site_goal_revisions` records old date, new date, actor, and reason                           | ⬜     |
+| 11.6 | Multi-TZ EOD recap & idempotency       | Seed East (`America/New_York`) & Pacific (`America/Los_Angeles`) foremen; backdate only East `next_recap_at <= NOW()`; tick twice   | East fires **once**; `last_recap_local_date` blocks duplicate; `next_recap_at` advances to next workday; Pacific untouched | ⬜     |
+| 11.7 | One-reply tomorrow coordination        | After EOD recap asks *"Want me to coordinate this?"*, reply *"Yes"* (or *"Just confirm delivery, hold off on Carlos"*)              | Approved actions route through `tellExecutor` & `site_followups` respecting quiet hours and relay limits                   | ⬜     |
+
+---
+
 ## Verification SQL cheat sheet
 
 ```sql
@@ -616,6 +657,27 @@ FROM coordination_jobs ORDER BY id DESC LIMIT 20;
 
 -- Actor sessions (nudges / snooze)
 SELECT member_id, session_date, payload->>'nudgeCount', payload->>'snoozeNudgesUntil' FROM actor_sessions;
+
+-- Operational Memory: living plan tree & risk (0018)
+SELECT id, project_id, parent_goal_id, title, status, commitment_state, scope_kind, risk_level, target_date
+FROM site_goals
+ORDER BY project_id, COALESCE(parent_goal_id, id), id;
+
+-- Revision history (why deadlines/assignees changed)
+SELECT goal_id, field_changed, old_value, new_value, reason, created_at
+FROM site_goal_revisions
+ORDER BY created_at DESC LIMIT 20;
+
+-- Scheduled / due follow-ups
+SELECT id, goal_id, target_member_id, action_kind, status, due_at, executed_at
+FROM site_followups
+ORDER BY due_at ASC LIMIT 20;
+
+-- Multi-timezone EOD recap schedule
+SELECT id, full_name, timezone, recap_enabled, recap_time_local, next_recap_at, last_recap_local_date
+FROM members
+WHERE member_kind = 'foreman'
+ORDER BY next_recap_at NULLS LAST, id;
 ```
 
 ## Known caveats

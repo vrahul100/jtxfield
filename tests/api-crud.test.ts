@@ -28,6 +28,20 @@ import {
 import { purgeExpiredRawCoordinates } from '../src/services/locationCheck.js';
 import { createUser } from '../src/services/auth.js';
 import {
+    createSiteGoals,
+    flagSiteGoalScopeChange,
+    linkSiteGoalParent,
+    listSiteFollowups,
+    listSiteGoalRevisions,
+    propagateMilestoneRisk,
+    reviseSiteGoalDeadline,
+    scheduleSiteFollowup,
+} from '../src/services/siteGoals.js';
+import { handleForemanTurn } from '../src/services/foremanAgent/handle.js';
+import { PostgresHarnessStorage } from '../src/harness/postgres.js';
+import { processDueCarryoverSweeps, processDueSiteFollowups } from '../src/services/operationalMemory/workers.js';
+import { processDueForemanRecaps } from '../src/services/operationalMemory/recap.js';
+import {
     buildSessionConversationId,
     reconcileTwilioUsageCosts,
     recordUsageEvent,
@@ -2141,6 +2155,290 @@ describe('Full API CRUD integration (real PostgreSQL + migrations)', () => {
                 body: { status: 'completed' },
             });
             expect(crossRes.status).toBe(404);
+        });
+    });
+
+    describe('Operational Memory Phase 1 (0018 schema, graph, revisions, risk & timezones)', () => {
+        it('supports living plan graph linking, cycle rejection, revisions, risk propagation, followups, and signup timezone', async () => {
+            // 1. Signup auto-stores browser IANA timezone on the new company node
+            const signupRes = await req('POST', '/api/auth/signup', {
+                body: {
+                    companyName: 'Hillsdale Electrical Co',
+                    fullName: 'Jose Martinez',
+                    email: 'jose@hillsdale-test.example',
+                    password: 'Password123!',
+                    acceptTerms: true,
+                    timezone: 'America/Los_Angeles',
+                },
+            });
+            expect(signupRes.status).toBe(201);
+            const omNodeId = signupRes.json.user.nodeId as number;
+            const [nodeRow] = await sql<{ timezone: string }[]>`
+                SELECT timezone FROM nodes WHERE id = ${omNodeId}
+            `;
+            expect(nodeRow.timezone).toBe('America/Los_Angeles');
+
+            // Create a project for the living plan graph
+            const [proj] = await sql<{ id: number }[]>`
+                INSERT INTO projects (node_id, name, is_inbox, is_active)
+                VALUES (${omNodeId}, 'Hillsdale Mall', false, true)
+                RETURNING id
+            `;
+
+            // 2. Create monthly objective, weekly milestone, and child assignment
+            const rootRes = await createSiteGoals(sql, {
+                nodeId: omNodeId,
+                projectId: proj.id,
+                titles: ['Complete electrical'],
+                horizon: 'custom',
+                targetWindowStart: '2026-12-01',
+                targetWindowEnd: '2026-12-31',
+                targetLabel: 'Month-end',
+                commitmentState: 'planned',
+            });
+            const rootGoal = rootRes.created[0];
+
+            const floorRes = await createSiteGoals(sql, {
+                nodeId: omNodeId,
+                projectId: proj.id,
+                titles: ['Second floor electrical'],
+                horizon: 'week',
+                parentGoalId: rootGoal.id,
+                targetWindowEnd: '2026-12-25',
+                targetLabel: 'This week',
+            });
+            const floorGoal = floorRes.created[0];
+
+            const panelRes = await createSiteGoals(sql, {
+                nodeId: omNodeId,
+                projectId: proj.id,
+                titles: ['Panel installation'],
+                horizon: 'today',
+                parentGoalId: floorGoal.id,
+                targetDate: '2026-12-24',
+            });
+            const panelGoal = panelRes.created[0];
+
+            // 3. Reject cycle (linking root under its descendant)
+            await expect(
+                linkSiteGoalParent(sql, {
+                    nodeId: omNodeId,
+                    goalId: rootGoal.id,
+                    parentGoalId: panelGoal.id,
+                }),
+            ).rejects.toThrow(/cycle/i);
+
+            // 4. Revise deadline & verify revision audit row
+            await reviseSiteGoalDeadline(sql, {
+                nodeId: omNodeId,
+                goalId: floorGoal.id,
+                targetWindowEnd: '2026-12-29',
+                targetLabel: 'Next Tuesday',
+                reason: 'Push second floor to next Tuesday',
+            });
+            const revisions = await listSiteGoalRevisions(sql, omNodeId, floorGoal.id);
+            expect(revisions.some((r) => r.field_changed === 'target_window' && r.reason === 'Push second floor to next Tuesday')).toBe(true);
+
+            // 5. Flag extra scope as CO candidate
+            const coRes = await createSiteGoals(sql, {
+                nodeId: omNodeId,
+                projectId: proj.id,
+                titles: ['12 additional outlets'],
+                parentGoalId: floorGoal.id,
+                commitmentState: 'thought',
+            });
+            const flagged = await flagSiteGoalScopeChange(sql, {
+                nodeId: omNodeId,
+                goalId: coRes.created[0].id,
+                scopeKind: 'change_order_candidate',
+                reason: 'GC wants another 12 outlets',
+            });
+            expect(flagged.scope_kind).toBe('change_order_candidate');
+
+            // 6. Blocker propagates at_risk up to parent milestone and root objective
+            await sql`
+                UPDATE site_goals
+                SET status = 'blocked', blocker_note = 'awaiting panel delivery'
+                WHERE id = ${panelGoal.id}
+            `;
+            await propagateMilestoneRisk(sql, omNodeId, floorGoal.id);
+            const [updatedFloor] = await sql<{ risk_level: string; risk_reason: string | null }[]>`
+                SELECT risk_level, risk_reason FROM site_goals WHERE id = ${floorGoal.id}
+            `;
+            const [updatedRoot] = await sql<{ risk_level: string }[]>`
+                SELECT risk_level FROM site_goals WHERE id = ${rootGoal.id}
+            `;
+            expect(updatedFloor.risk_level).toBe('at_risk');
+            expect(updatedFloor.risk_reason).toContain('awaiting panel delivery');
+            expect(updatedRoot.risk_level).toBe('at_risk');
+
+            // 7. Schedule and list follow-ups
+            await scheduleSiteFollowup(sql, {
+                nodeId: omNodeId,
+                projectId: proj.id,
+                goalId: panelGoal.id,
+                actionKind: 'confirm_delivery',
+                promptText: 'Check if the panel arrived on site',
+                dueAt: '2026-12-24T15:30:00.000Z',
+            });
+            const followups = await listSiteFollowups(sql, omNodeId, { projectId: proj.id, status: 'scheduled' });
+            expect(followups).toHaveLength(1);
+            expect(followups[0].action_kind).toBe('confirm_delivery');
+        });
+    });
+
+    describe('Operational Memory Phase 2–4 E2E (Hillsdale Multi-Day Replay & Multi-TZ Recap Cron)', () => {
+        it('replays Mon–Fri Hillsdale, confirm-before-send, follow-ups, multi-TZ EOD recap idempotency, and zero fake hours', async () => {
+            const storage = new PostgresHarnessStorage(sql);
+
+            const [eastNode] = await sql<{ id: number }[]>`
+                INSERT INTO nodes (name, timezone) VALUES ('Hillsdale East', 'America/New_York') RETURNING id
+            `;
+            const [pacificNode] = await sql<{ id: number }[]>`
+                INSERT INTO nodes (name, timezone) VALUES ('Coastal Pacific', 'America/Los_Angeles') RETURNING id
+            `;
+            const [hillsdale] = await sql<{ id: number }[]>`
+                INSERT INTO projects (node_id, name, is_inbox, is_active) VALUES (${eastNode.id}, 'Hillsdale Mall', false, true) RETURNING id
+            `;
+            const [jose] = await sql<{ id: number; company_id: number; full_name: string | null; phone_number: string; language_preference: string | null }[]>`
+                INSERT INTO members (company_id, full_name, phone_number, member_kind, status, language_preference, timezone, recap_enabled, recap_time_local, next_recap_at)
+                VALUES (${eastNode.id}, 'Jose Martinez', '+15557770001', 'foreman', 'active', 'en', 'America/New_York', true, '17:00', '2026-12-24T22:00:00.000Z')
+                RETURNING id, company_id, full_name, phone_number, language_preference
+            `;
+            const [pacificForeman] = await sql<{ id: number }[]>`
+                INSERT INTO members (company_id, full_name, phone_number, member_kind, status, language_preference, timezone, recap_enabled, recap_time_local, next_recap_at)
+                VALUES (${pacificNode.id}, 'Alex Pacific', '+15557770009', 'foreman', 'active', 'en', 'America/Los_Angeles', true, '17:00', '2026-12-25T01:00:00.000Z')
+                RETURNING id
+            `;
+            const [carlos] = await sql<{ id: number }[]>`
+                INSERT INTO members (company_id, full_name, phone_number, member_kind, status, language_preference, last_inbound_at)
+                VALUES (${eastNode.id}, 'Carlos Santiago', '+15557770002', 'worker', 'active', 'es', NOW())
+                RETURNING id
+            `;
+            await sql`
+                INSERT INTO members (company_id, full_name, phone_number, member_kind, status, language_preference, last_inbound_at)
+                VALUES (${eastNode.id}, 'David Builder', '+15557770003', 'worker', 'active', 'en', NOW())
+            `;
+
+            const beforeBuckets = await sql`SELECT COUNT(*)::int AS c FROM buckets WHERE node_id = ${eastNode.id}`;
+            expect(beforeBuckets[0].c).toBe(0);
+
+            // Mon: Free-flowing multi-sentence capture
+            const monTurn = await handleForemanTurn({
+                sql,
+                foreman: jose,
+                text: "Need to finish all electrical at Hillsdale this month. Let's focus on the second floor this week.",
+                hasMedia: false,
+                now: new Date('2026-12-21T15:00:00.000Z'), // Mon 10 AM EST
+                harnessStorage: storage,
+            });
+            expect(monTurn.handled).toBe(true);
+            if (monTurn.handled) expect(monTurn.reply).toContain('Hillsdale Mall');
+
+            // Wed: Ambient assignment -> Confirm-Before-Send (zero outbound crew message yet!)
+            const wedAssign = await handleForemanTurn({
+                sql,
+                foreman: jose,
+                text: 'Carlos needs to finish the rough-in today.',
+                hasMedia: false,
+                now: new Date('2026-12-23T15:00:00.000Z'), // Wed 10 AM EST
+                harnessStorage: storage,
+            });
+            expect(wedAssign.handled).toBe(true);
+            if (wedAssign.handled) expect(wedAssign.reply).toContain('Want me to tell Carlos?');
+
+            const preConfirmRelays = await sql`
+                SELECT COUNT(*)::int AS c FROM outbound_intents WHERE node_id = ${eastNode.id} AND (payload->>'recipientId')::int = ${carlos.id}
+            `;
+            expect(preConfirmRelays[0].c).toBe(0);
+
+            // Wed reply: "Yes, and check on him after lunch" -> commits, relays, & schedules followup!
+            const wedConfirm = await handleForemanTurn({
+                sql,
+                foreman: jose,
+                text: 'Yes, and check on him after lunch',
+                hasMedia: false,
+                now: new Date('2026-12-23T15:05:00.000Z'),
+                harnessStorage: storage,
+            });
+            expect(wedConfirm.handled).toBe(true);
+
+            const scheduledFollowups = await listSiteFollowups(sql, eastNode.id, { status: 'scheduled' });
+            expect(scheduledFollowups).toHaveLength(1);
+            expect(scheduledFollowups[0].target_member_id).toBe(carlos.id);
+
+            // Due follow-up worker runs at 1:35 PM EST (18:35Z)
+            const fuResult = await processDueSiteFollowups(sql, { now: new Date('2026-12-23T18:35:00.000Z') });
+            expect(fuResult.sent).toBeGreaterThanOrEqual(1);
+
+            // Thu: Extra CO scope + mark rough-in completed + add blocked panel installation
+            await handleForemanTurn({
+                sql,
+                foreman: jose,
+                text: 'GC wants another 12 outlets.',
+                hasMedia: false,
+                now: new Date('2026-12-24T15:00:00.000Z'),
+                harnessStorage: storage,
+            });
+            const [roughInGoal] = await sql<{ id: number; parent_goal_id: number | null }[]>`
+                SELECT id, parent_goal_id FROM site_goals WHERE node_id = ${eastNode.id} AND assigned_member_id = ${carlos.id} LIMIT 1
+            `;
+            await sql`
+                UPDATE site_goals SET status = 'completed', completed_at = '2026-12-24T20:00:00.000Z' WHERE id = ${roughInGoal.id}
+            `;
+            const [panel] = await createSiteGoals(sql, {
+                nodeId: eastNode.id,
+                projectId: hillsdale.id,
+                titles: ['Panel installation'],
+                parentGoalId: roughInGoal.parent_goal_id,
+            }).then((r) => r.created);
+            await sql`
+                UPDATE site_goals SET status = 'blocked', blocker_note = 'awaiting delivery' WHERE id = ${panel.id}
+            `;
+            if (roughInGoal.parent_goal_id) {
+                await propagateMilestoneRisk(sql, eastNode.id, roughInGoal.parent_goal_id);
+            }
+
+            // Thu 5:01 PM EST (22:01Z): East foreman is DUE, Pacific foreman (2:01 PM PST) is NOT due!
+            const recapRun1 = await processDueForemanRecaps(sql, { now: new Date('2026-12-24T22:01:00.000Z') });
+            expect(recapRun1.claimed).toBe(1);
+            expect(recapRun1.enqueued).toBe(1);
+
+            // Idempotency: second tick 1 minute later fires ZERO duplicates
+            const recapRun2 = await processDueForemanRecaps(sql, { now: new Date('2026-12-24T22:02:00.000Z') });
+            expect(recapRun2.claimed).toBe(0);
+            expect(recapRun2.enqueued).toBe(0);
+
+            const [pacAfter] = await sql<{ last_recap_local_date: string | null }[]>`
+                SELECT last_recap_local_date FROM members WHERE id = ${pacificForeman.id}
+            `;
+            expect(pacAfter.last_recap_local_date).toBeNull();
+
+            const [recapIntent] = await sql<{ body: string }[]>`
+                SELECT payload->>'body' AS body FROM outbound_intents WHERE node_id = ${eastNode.id} AND payload->>'purpose' = 'digest' ORDER BY due_at DESC LIMIT 1
+            `;
+            expect(recapIntent.body).toContain('Hillsdale');
+            expect(recapIntent.body).toContain('Want me to coordinate this?');
+
+            // Jose replies "Yes" to coordinate tomorrow -> schedules morning check-in
+            const coordReply = await handleForemanTurn({
+                sql,
+                foreman: jose,
+                text: 'Yes',
+                hasMedia: false,
+                now: new Date('2026-12-24T22:05:00.000Z'),
+                harnessStorage: storage,
+            });
+            expect(coordReply.handled).toBe(true);
+            if (coordReply.handled) expect(coordReply.reply).toContain('tomorrow morning');
+
+            // Local-morning carryover sweep executes cleanly without fabricating completions
+            const carry = await processDueCarryoverSweeps(sql, new Date('2026-12-25T11:00:00.000Z'));
+            expect(carry.nodesChecked).toBeGreaterThanOrEqual(1);
+
+            // Invariant: zero labor buckets fabricated by foreman thoughts / recaps / follow-ups!
+            const afterBuckets = await sql`SELECT COUNT(*)::int AS c FROM buckets WHERE node_id = ${eastNode.id}`;
+            expect(afterBuckets[0].c).toBe(0);
         });
     });
 });

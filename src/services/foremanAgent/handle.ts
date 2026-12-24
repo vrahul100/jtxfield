@@ -28,6 +28,13 @@ import {
 } from './snapshot.js';
 import { ticketIdFromText } from '../ticketLifecycle.js';
 import { loadRecentConversationTurns, resolveChatContextLimit } from '../chatTools/memory.js';
+import {
+    correlateForemanThought,
+    resolveFollowupDueAt,
+    tryHandleRecapOrTimezonePreference,
+    type OperationalMemoryContext,
+} from '../operationalMemory/correlator.js';
+import { scheduleSiteFollowup } from '../siteGoals.js';
 import { isQuietHours, zonedDayBounds } from './time.js';
 
 export interface ForemanActor {
@@ -185,7 +192,214 @@ export async function handleForemanTurn(input: ForemanTurnInput): Promise<Forema
     return result;
 }
 
+async function loadOperationalMemory(
+    sql: Sql,
+    storage: HarnessStorage,
+    foreman: ForemanActor,
+    now: Date,
+): Promise<OperationalMemoryContext> {
+    const { session } = await loadForemanSession(sql, storage, foreman, now);
+    if (session?.operationalMemory && typeof session.operationalMemory === 'object' && !Array.isArray(session.operationalMemory)) {
+        return session.operationalMemory as OperationalMemoryContext;
+    }
+    // Carry forward activeSiteId / pending plans across days from the most recent session row.
+    try {
+        const rows = await sql<{ payload: Record<string, unknown> }[]>`
+            SELECT payload
+            FROM actor_sessions
+            WHERE node_id = ${foreman.company_id}
+              AND pack_id = 'construction'
+              AND member_id = ${foreman.id}
+              AND payload ? 'operationalMemory'
+            ORDER BY session_date DESC
+            LIMIT 1
+        `;
+        const prev = rows[0]?.payload?.operationalMemory;
+        if (prev && typeof prev === 'object' && !Array.isArray(prev)) {
+            return prev as OperationalMemoryContext;
+        }
+    } catch {
+        // Non-fatal fallback
+    }
+    return {};
+}
+
+async function saveOperationalMemoryPatch(
+    sql: Sql,
+    storage: HarnessStorage,
+    foreman: ForemanActor,
+    now: Date,
+    patch: Partial<OperationalMemoryContext>,
+): Promise<void> {
+    try {
+        const { session, sessionDate } = await loadForemanSession(sql, storage, foreman, now);
+        const existingOp = (session?.operationalMemory && typeof session.operationalMemory === 'object' && !Array.isArray(session.operationalMemory))
+            ? (session.operationalMemory as OperationalMemoryContext)
+            : {};
+        const mergedOp = { ...existingOp, ...patch } as unknown as JsonValue;
+
+        if (session) {
+            await storage.saveSession(
+                { ...session, revision: session.revision + 1, operationalMemory: mergedOp },
+                session.revision,
+            );
+        } else {
+            await storage.saveSession(
+                {
+                    nodeId: foreman.company_id,
+                    packId: 'construction',
+                    memberId: foreman.id,
+                    sessionDate,
+                    revision: 1,
+                    context: null,
+                    pendingTurn: null,
+                    lastUndoableAction: null,
+                    recentTurns: [],
+                    recentTargets: [],
+                    nudgeCount: 0,
+                    lastNudgeAt: null,
+                    snoozeNudgesUntil: null,
+                    shiftReconciled: false,
+                    operationalMemory: mergedOp,
+                },
+                null,
+            );
+        }
+    } catch (err) {
+        console.warn('[OperationalMemory] saveSession skipped:', err instanceof Error ? err.message : err);
+    }
+}
+
+function isFreshIso(expiresAt: string | undefined, now: Date): boolean {
+    if (!expiresAt) return false;
+    const ms = Date.parse(expiresAt);
+    return Number.isFinite(ms) && ms > now.getTime();
+}
+
 async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<ForemanTurnResult> {
+    const lang = langOf(input.foreman.language_preference);
+
+    // Operational Memory Authority Bridge: confirm-before-send, pivot resolution, recap coordination, & TZ prefs
+    if (!input.hasMedia && input.text.trim()) {
+        const trimmed = input.text.trim();
+        const opMemory = await loadOperationalMemory(input.sql, input.harnessStorage, input.foreman, now);
+
+        const isAffirmative = /^(?:yes|yeah|yep|yup|sure|ok|okay|do it|go ahead|send it|please do|s[ií]|dale|claro|hazlo|por favor)\b/i.test(trimmed);
+        const isNegative = /^(?:no|nope|not now|cancel|hold off|skip|no gracias|ahora no|cancelar)\b[.!]*$/i.test(trimmed);
+
+        // 1. Pending outreach confirmation ("Want me to tell Carlos?" -> "Yes, and check on him after lunch")
+        if (opMemory.pendingOutreach && isFreshIso(opMemory.pendingOutreach.expiresAt, now) && (isAffirmative || isNegative)) {
+            const pending = opMemory.pendingOutreach;
+            if (isNegative) {
+                await saveOperationalMemoryPatch(input.sql, input.harnessStorage, input.foreman, now, { pendingOutreach: null });
+                return {
+                    handled: true,
+                    reply: lang === 'es'
+                        ? 'Listo — lo mantengo en tu plan sin escribirle al equipo.'
+                        : 'Got it — kept on your plan without texting the crew.',
+                };
+            }
+
+            // Promote goal to committed and send relay to worker
+            await input.sql`
+                UPDATE site_goals
+                SET commitment_state = 'committed', updated_at = now()
+                WHERE id = ${pending.goalId} AND node_id = ${input.foreman.company_id}
+            `.catch(() => {});
+
+            const { crew, timeZone } = await loadCrewDay(input.sql, input.foreman, now);
+            const relayReply = await askWorker(
+                input,
+                { kind: 'ask_worker', workerName: pending.workerName, question: pending.question },
+                crew,
+                timeZone,
+                now,
+                lang,
+            );
+
+            // Check if the confirmation also asked to schedule a follow-up ("and check on him after lunch")
+            let followupNote = '';
+            if (/\b(?:check(?:\s+in)?|follow\s*up|remind|revisa|checa|recu[eé]rdame)\b/i.test(trimmed)) {
+                const dueAt = resolveFollowupDueAt(trimmed, timeZone, now);
+                await scheduleSiteFollowup(input.sql, {
+                    nodeId: input.foreman.company_id,
+                    projectId: pending.projectId,
+                    goalId: pending.goalId,
+                    requestedByMemberId: input.foreman.id > 0 ? input.foreman.id : null,
+                    targetMemberId: pending.workerId,
+                    actionKind: 'check_worker',
+                    promptText: `Checking in on "${pending.goalTitle}" at ${pending.projectName} — how is it coming along?`,
+                    dueAt,
+                    sourceMessageId: input.messageSid ?? null,
+                }).catch(() => {});
+                const localDue = new Intl.DateTimeFormat('en-US', {
+                    timeZone,
+                    hour: 'numeric',
+                    minute: '2-digit',
+                }).format(dueAt);
+                followupNote = lang === 'es'
+                    ? ` También le doy seguimiento alrededor de las ${localDue}.`
+                    : ` I'll also check in around ${localDue}.`;
+            }
+
+            await saveOperationalMemoryPatch(input.sql, input.harnessStorage, input.foreman, now, { pendingOutreach: null });
+            return {
+                handled: true,
+                committed: true,
+                reply: `${relayReply}${followupNote}`,
+            };
+        }
+
+        // 2. Pending EOD recap coordination ("Want me to coordinate this?" -> "Yes")
+        if (opMemory.pendingRecapPlan && isFreshIso(opMemory.pendingRecapPlan.expiresAt, now) && (isAffirmative || isNegative)) {
+            const plan = opMemory.pendingRecapPlan;
+            if (isNegative) {
+                await saveOperationalMemoryPatch(input.sql, input.harnessStorage, input.foreman, now, { pendingRecapPlan: null });
+                return {
+                    handled: true,
+                    reply: lang === 'es' ? 'Entendido — no envié nada.' : 'Got it — held off on coordinating.',
+                };
+            }
+
+            const { timeZone } = await loadCrewDay(input.sql, input.foreman, now);
+            const tomorrowMorning = resolveFollowupDueAt('first thing tomorrow', timeZone, now);
+            const scheduled: string[] = [];
+
+            for (const act of plan.actions) {
+                const dueAt = act.dueOffsetMinutes
+                    ? new Date(tomorrowMorning.getTime() + act.dueOffsetMinutes * 60_000)
+                    : tomorrowMorning;
+                await scheduleSiteFollowup(input.sql, {
+                    nodeId: input.foreman.company_id,
+                    projectId: act.projectId,
+                    goalId: act.goalId ?? null,
+                    requestedByMemberId: input.foreman.id > 0 ? input.foreman.id : null,
+                    targetMemberId: act.targetMemberId ?? (input.foreman.id > 0 ? input.foreman.id : null),
+                    actionKind: act.kind === 'confirm_delivery' ? 'confirm_delivery' : act.kind === 'check_worker' ? 'check_worker' : 'ask_status',
+                    promptText: act.promptText,
+                    dueAt,
+                    sourceMessageId: input.messageSid ?? null,
+                }).catch(() => {});
+                scheduled.push(act.promptText);
+            }
+
+            await saveOperationalMemoryPatch(input.sql, input.harnessStorage, input.foreman, now, { pendingRecapPlan: null });
+            return {
+                handled: true,
+                committed: true,
+                reply: lang === 'es'
+                    ? `Listo — programé ${scheduled.length} seguimiento(s) para mañana.`
+                    : `Will do — scheduled ${scheduled.length} coordination step(s) for tomorrow morning.`,
+            };
+        }
+
+        // 3. Natural recap time & timezone preference overrides ("Send my recap at 6 PM", "I'm on Mountain time")
+        const prefResult = await tryHandleRecapOrTimezonePreference(input.sql, input.foreman, trimmed, now).catch(() => ({ handled: false as const }));
+        if (prefResult.handled) {
+            return { handled: true, reply: prefResult.reply };
+        }
+    }
+
     if (!input.hasMedia) {
         const plan = planInstructions(input.text);
         if (plan && input.harnessStorage instanceof PostgresHarnessStorage) {
@@ -219,7 +433,6 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
         }
     }
     const intent = classifyForemanMessage(input.text, input.hasMedia);
-    const lang = langOf(input.foreman.language_preference);
 
     if (intent.kind === 'fall_through') {
         const { session } = await loadForemanSession(input.sql, input.harnessStorage, input.foreman, now);
@@ -316,6 +529,38 @@ async function resolveForemanTurn(input: ForemanTurnInput, now: Date): Promise<F
         const effectiveTurns = dbTurns.length > 0
             ? dbTurns.map((t) => ({ role: t.role, text: t.text, at: t.at }))
             : parseRecentMemoryTurns(session?.recentTurns, historyLimit);
+
+        // Operational Memory Ambient Correlator: free-flowing goal capture, parent linking,
+        // deadline revisions, blockers, extra CO scope, pivots, & confirm-before-send outreach.
+        if (!input.hasMedia && input.text.trim()) {
+            try {
+                const opMemory = await loadOperationalMemory(input.sql, input.harnessStorage, input.foreman, now);
+                const correlated = await correlateForemanThought({
+                    sql: input.sql,
+                    nodeId: input.foreman.company_id,
+                    foremanMemberId: input.foreman.id,
+                    text: input.text,
+                    lang,
+                    now,
+                    sourceMessageId: input.messageSid ?? null,
+                    memory: opMemory,
+                });
+                if (correlated.handled) {
+                    if (Object.keys(correlated.memoryPatch).length > 0) {
+                        await saveOperationalMemoryPatch(
+                            input.sql,
+                            input.harnessStorage,
+                            input.foreman,
+                            now,
+                            correlated.memoryPatch,
+                        );
+                    }
+                    return { handled: true, reply: correlated.reply };
+                }
+            } catch (err) {
+                console.warn('[OperationalMemory] correlator skipped:', err instanceof Error ? err.message : err);
+            }
+        }
 
         const qa = await runForemanQA({
             sql: input.sql,

@@ -57,6 +57,7 @@ export interface ActorSession extends ActorSessionKey {
     lastNudgeAt: string | null;
     snoozeNudgesUntil: string | null;
     shiftReconciled: boolean;
+    operationalMemory?: JsonValue;
 }
 
 export interface StoredReceipt {

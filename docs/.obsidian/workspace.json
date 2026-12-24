@@ -13,12 +13,12 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "chat-test-samples-spanglish.md",
+                "file": "operational_memory_design.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "chat-test-samples-spanglish"
+              "title": "operational_memory_design"
             }
           }
         ]
@@ -188,15 +188,18 @@
       "bases:Create new base": false
     }
   },
-  "active": "84ae3bca081f68b6",
+  "active": "e31108774e72d443",
   "lastOpenFiles": [
+    "operational_memory_tracker.md",
+    "chat-test-samples-spanglish.md",
+    "tell_and_track_tracker.md",
+    "tell_and_track_design.md",
     "chat-test-list.md",
     "insomnia/README.md",
     "frontend_ux_tracker.md",
     "ga_readiness_tracker.md",
     "coordinator_harness_manual_test.md",
     "cost_tracking_design.md",
-    "chat-test-samples-spanglish.md",
     "harness_mental_model.md"
   ]
 }

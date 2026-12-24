@@ -10,6 +10,7 @@ import {
     requiresTermsAcceptance,
 } from '../services/legal.js';
 import { getRequestBody } from '../utils/request.js';
+import { normalizeIanaTimeZone } from '../services/operationalMemory/timezones.js';
 
 async function resolveNodeName(sql: Sql, nodeId: number | null | undefined): Promise<string | null> {
     if (!nodeId) return null;
@@ -240,6 +241,7 @@ export async function signup(c: Context, sql: Sql) {
             || c.req.header('x-real-ip')
             || null;
         const userAgent = c.req.header('user-agent') || null;
+        const timeZone = normalizeIanaTimeZone(body?.timezone, 'UTC');
         const passwordHash = await hashPassword(password);
 
         const created = await sql.begin(async (tx) => {
@@ -251,8 +253,8 @@ export async function signup(c: Context, sql: Sql) {
             }
 
             const [node] = await tx`
-                INSERT INTO nodes (name, default_hourly_rate)
-                VALUES (${companyName}, '85.00')
+                INSERT INTO nodes (name, default_hourly_rate, timezone)
+                VALUES (${companyName}, '85.00', ${timeZone})
                 RETURNING *
             `;
 

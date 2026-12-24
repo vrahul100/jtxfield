@@ -4,7 +4,7 @@ import { Layout } from '../components/Layout';
 import { PageHeader } from '../components/PageHeader';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
 import { api } from '../lib/api';
-import { ArrowLeft, FolderKanban, RefreshCw } from 'lucide-react';
+import { ArrowLeft, FolderKanban, History, RefreshCw } from 'lucide-react';
 
 interface Goal {
     id: number;
@@ -17,6 +17,21 @@ interface Goal {
     ticket_count?: number;
     photo_count?: number;
     blocker_note?: string | null;
+    parent_goal_id?: number | null;
+    commitment_state?: string;
+    scope_kind?: string;
+    risk_level?: string;
+    risk_reason?: string | null;
+    target_label?: string | null;
+    is_provisional?: boolean;
+    revision_count?: number;
+}
+
+interface GoalRevisionItem {
+    id: number;
+    field_changed: string;
+    reason: string | null;
+    created_at: string;
 }
 
 interface CrewReport {
@@ -57,12 +72,57 @@ function sortGoals(goals: Goal[]): Goal[] {
     return [...goals].sort((a, b) => rank(a.status) - rank(b.status));
 }
 
+function orderGoalsTree(goals: Goal[]): Array<{ goal: Goal; depth: number }> {
+    const sorted = sortGoals(goals);
+    const byId = new Map(sorted.map((g) => [g.id, g]));
+    const children = new Map<number, Goal[]>();
+    const roots: Goal[] = [];
+    for (const g of sorted) {
+        if (g.parent_goal_id && byId.has(g.parent_goal_id)) {
+            const list = children.get(g.parent_goal_id) ?? [];
+            list.push(g);
+            children.set(g.parent_goal_id, list);
+        } else {
+            roots.push(g);
+        }
+    }
+    const out: Array<{ goal: Goal; depth: number }> = [];
+    const seen = new Set<number>();
+    const visit = (goal: Goal, depth: number) => {
+        if (seen.has(goal.id) || depth > 3) return;
+        seen.add(goal.id);
+        out.push({ goal, depth });
+        for (const c of children.get(goal.id) ?? []) visit(c, depth + 1);
+    };
+    for (const r of roots) visit(r, 0);
+    for (const g of sorted) if (!seen.has(g.id)) visit(g, 0);
+    return out;
+}
+
 export function ProjectCoordination() {
     const { id } = useParams();
     const [data, setData] = useState<ProjectData | null>(null);
     const [error, setError] = useState('');
     const [refresh, setRefresh] = useState(0);
     const [refreshing, setRefreshing] = useState(false);
+    const [expandedHistoryId, setExpandedHistoryId] = useState<number | null>(null);
+    const [revisionsByGoal, setRevisionsByGoal] = useState<Record<number, GoalRevisionItem[]>>({});
+
+    async function toggleHistory(goalId: number) {
+        if (expandedHistoryId === goalId) {
+            setExpandedHistoryId(null);
+            return;
+        }
+        setExpandedHistoryId(goalId);
+        if (!revisionsByGoal[goalId]) {
+            try {
+                const res = await api<{ revisions: GoalRevisionItem[] }>(`/api/site-goals/${goalId}/revisions`);
+                setRevisionsByGoal((prev) => ({ ...prev, [goalId]: res.revisions ?? [] }));
+            } catch {
+                setRevisionsByGoal((prev) => ({ ...prev, [goalId]: [] }));
+            }
+        }
+    }
 
     useEffect(() => {
         setData(null);
@@ -127,16 +187,71 @@ export function ProjectCoordination() {
                 <h2 className="mb-4 text-xl font-semibold text-slate-900">Project plan</h2>
                 {goals === null ? <p className="text-slate-600">Project plan tracking is unavailable for this workspace.</p>
                     : goals.length === 0 ? <p className="text-slate-500">No plan items recorded for this project.</p>
-                    : <ul className="divide-y divide-slate-200">{goals.map(goal => <li key={goal.id} className="space-y-1 py-3">
-                        <h3 className="font-semibold text-slate-900">{goal.objective}</h3>
-                        <p className="text-sm text-slate-600 flex flex-wrap items-center gap-2">
-                            <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold capitalize ${statusPillClass(goal.status)}`}>
-                                {goal.status}
-                            </span>
-                            <span>Revision {goal.revision}</span>
-                        </p>
-                        <p className="text-sm text-slate-700">{goal.owner ?? 'Owner unassigned'}{goal.deadline_at && ` · Due ${new Date(goal.deadline_at).toLocaleString()}`}</p>
-                    </li>)}</ul>}
+                    : <ul className="divide-y divide-slate-200">{orderGoalsTree(goals).map(({ goal, depth }) => {
+                        const isOpen = expandedHistoryId === goal.id;
+                        const revs = revisionsByGoal[goal.id];
+                        return (
+                        <li
+                            key={goal.id}
+                            className="space-y-1.5 py-3"
+                            style={depth > 0 ? { paddingLeft: `${Math.min(depth * 20, 60)}px` } : undefined}
+                        >
+                            <h3 className="font-semibold text-slate-900">{goal.objective}</h3>
+                            <p className="text-sm text-slate-600 flex flex-wrap items-center gap-2">
+                                <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold capitalize ${statusPillClass(goal.status)}`}>
+                                    {goal.status}
+                                </span>
+                                {goal.target_label && (
+                                    <span className="inline-flex items-center rounded-full border border-primary-200 bg-primary-50 px-2 py-0.5 text-xs font-semibold text-primary-800">
+                                        {goal.target_label}
+                                    </span>
+                                )}
+                                {goal.risk_level === 'at_risk' && goal.status !== 'completed' && (
+                                    <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-900" title={goal.risk_reason || undefined}>
+                                        At risk
+                                    </span>
+                                )}
+                                {goal.scope_kind === 'change_order_candidate' && (
+                                    <span className="inline-flex items-center rounded-full border border-accent-300 bg-accent-100 px-2 py-0.5 text-xs font-bold text-accent-950">
+                                        Potential CO
+                                    </span>
+                                )}
+                                {goal.is_provisional && (
+                                    <span className="inline-flex items-center rounded-full border border-dashed border-slate-400 px-2 py-0.5 text-xs font-semibold text-slate-600">
+                                        Provisional
+                                    </span>
+                                )}
+                                <span>Revision {goal.revision}</span>
+                                {(goal.revision_count ?? 0) > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleHistory(goal.id)}
+                                        className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700 hover:underline cursor-pointer"
+                                    >
+                                        <History className="h-3.5 w-3.5" aria-hidden="true" />
+                                        History
+                                    </button>
+                                )}
+                            </p>
+                            <p className="text-sm text-slate-700">{goal.owner ?? 'Owner unassigned'}{goal.deadline_at && ` · Due ${new Date(goal.deadline_at).toLocaleDateString()}`}</p>
+                            {goal.risk_reason && goal.status !== 'completed' && (
+                                <p className="text-xs text-amber-800 font-medium">{goal.risk_reason}</p>
+                            )}
+                            {isOpen && (
+                                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 space-y-1">
+                                    {!revs ? <p className="text-slate-500">Loading history...</p>
+                                        : revs.length === 0 ? <p className="text-slate-500">No revisions recorded yet.</p>
+                                        : revs.map((r) => (
+                                            <div key={r.id} className="flex flex-wrap justify-between gap-2">
+                                                <span><strong className="capitalize">{r.field_changed.replace(/_/g, ' ')}</strong>{r.reason ? ` — ${r.reason}` : ''}</span>
+                                                <span className="text-slate-400">{new Date(r.created_at).toLocaleString()}</span>
+                                            </div>
+                                        ))}
+                                </div>
+                            )}
+                        </li>
+                        );
+                    })}</ul>}
             </section>
             <section className="card p-5">
                 <h2 className="text-xl font-semibold text-slate-900">Recent crew updates</h2>

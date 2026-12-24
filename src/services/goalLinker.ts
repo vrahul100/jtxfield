@@ -7,6 +7,7 @@ import { recordUsageEvent } from './costTracker.js';
 import {
     isSiteGoalsSchemaAvailable,
     listEligibleGoalsForMatching,
+    propagateMilestoneRisk,
     revertGoalEventsForBucket,
     type SiteGoalMatchSource,
     type SiteGoalRow,
@@ -704,6 +705,12 @@ export async function linkBucketToSiteGoals(
         }
         if (freshGoal.status !== 'completed' && nextStatus === 'completed' && updatedGoal) {
             newlyCompletedGoals.push(updatedGoal);
+        }
+
+        if (freshGoal.parent_goal_id) {
+            await propagateMilestoneRisk(sql, params.nodeId, freshGoal.parent_goal_id).catch(() => {
+                // Non-fatal on pre-0018 test schemas.
+            });
         }
     }
 

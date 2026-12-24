@@ -12,6 +12,8 @@ import { listConstructionProjectCoordinators } from './constructionScopes.js';
 import { isHarnessNodeEnabled } from './rollout.js';
 import { reconcileTwilioUsageCosts } from '../services/costTracker.js';
 import { purgeExpiredRawCoordinates } from '../services/locationCheck.js';
+import { processDueCarryoverSweeps, processDueSiteFollowups } from '../services/operationalMemory/workers.js';
+import { processDueForemanRecaps } from '../services/operationalMemory/recap.js';
 import type { CoordinationScope, Dispatcher, PackId, Tenant } from './types.js';
 import {
     runHarnessTick,
@@ -280,6 +282,24 @@ export async function runHarnessTickFromSql(
         await purgeExpiredRawCoordinates(sql, options.clock?.() ?? new Date());
     } catch (error) {
         console.warn('[LocationCheck] Retention purge skipped:', error);
+    }
+
+    // Operational Memory Phase 3 & 4: scheduled follow-ups, morning carryover, and multi-TZ EOD recaps.
+    const opNow = options.clock?.() ?? new Date();
+    try {
+        await processDueCarryoverSweeps(sql, opNow);
+    } catch (error) {
+        console.warn('[OperationalMemory] Carryover sweep skipped:', error);
+    }
+    try {
+        await processDueSiteFollowups(sql, { now: opNow });
+    } catch (error) {
+        console.warn('[OperationalMemory] Follow-up worker skipped:', error);
+    }
+    try {
+        await processDueForemanRecaps(sql, { now: opNow });
+    } catch (error) {
+        console.warn('[OperationalMemory] EOD recap worker skipped:', error);
     }
 
     return tickResult;

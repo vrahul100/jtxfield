@@ -25,6 +25,7 @@ interface AuthContextType {
         acceptTerms: boolean;
         termsVersion?: string;
         privacyVersion?: string;
+        timezone?: string;
     }) => Promise<User>;
     acceptInvite: (
         token: string,
@@ -80,6 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         acceptTerms: boolean;
         termsVersion?: string;
         privacyVersion?: string;
+        timezone?: string;
     }) => {
         const data = await api<{ user: User }>('/api/auth/signup', {
             method: 'POST',

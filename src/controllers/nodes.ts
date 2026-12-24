@@ -1,6 +1,7 @@
 import { Context } from 'hono';
 import { Sql } from 'postgres';
 import { getRequestBody } from '../utils/request.js';
+import { isValidIanaTimeZone, normalizeIanaTimeZone } from '../services/operationalMemory/timezones.js';
 
 /**
  * GET /api/nodes
@@ -41,9 +42,11 @@ export async function createNode(c: Context, sql: Sql) {
             return c.json({ error: 'Node name is required' }, 400);
         }
 
+        const timeZone = normalizeIanaTimeZone(body.timezone, 'UTC');
+
         const [node] = await sql`
-            INSERT INTO nodes (name, default_hourly_rate)
-            VALUES (${name}, ${defaultHourlyRate || '85.00'})
+            INSERT INTO nodes (name, default_hourly_rate, timezone)
+            VALUES (${name}, ${defaultHourlyRate || '85.00'}, ${timeZone})
             RETURNING *
         `;
 
@@ -85,11 +88,19 @@ export async function updateNode(c: Context, sql: Sql) {
         const chatContextMessages = Number.isFinite(parsedContextMessages)
             ? Math.max(0, Math.min(30, parsedContextMessages))
             : null;
+        const timezone = body.timezone !== undefined
+            ? (isValidIanaTimeZone(body.timezone) ? body.timezone.trim() : null)
+            : null;
+
+        if (body.timezone !== undefined && body.timezone !== '' && timezone === null) {
+            return c.json({ error: 'Invalid IANA timezone identifier' }, 400);
+        }
 
         const [node] = await sql`
             UPDATE nodes
             SET name = COALESCE(${name}, name),
                 default_hourly_rate = COALESCE(${defaultHourlyRate}, default_hourly_rate),
+                timezone = COALESCE(${timezone}, timezone),
                 gps_site_check_enabled = COALESCE(${gpsSiteCheckEnabled}, gps_site_check_enabled),
                 default_geofence_radius_m = COALESCE(${defaultGeofenceRadiusM}, default_geofence_radius_m),
                 location_retention_days = COALESCE(${locationRetentionDays}, location_retention_days),

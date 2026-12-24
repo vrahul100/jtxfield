@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Building2, FolderKanban, MapPin, Plus, RefreshCw, UserCheck, Users } from 'lucide-react';
+import { Building2, Clock, FolderKanban, MapPin, Plus, RefreshCw, UserCheck, Users } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { PageHeader } from '../components/PageHeader';
 import { api } from '../lib/api';
@@ -9,6 +9,7 @@ import { useConfirm } from '../lib/confirm';
 interface Node {
     id: number;
     name: string;
+    timezone?: string | null;
     member_count: number;
     project_count: number;
     user_count: number;
@@ -17,6 +18,29 @@ interface Node {
     location_retention_days?: number;
     chat_context_messages?: number;
     created_at: string;
+}
+
+const COMMON_TIMEZONES = [
+    { value: 'America/Los_Angeles', label: 'Pacific Time (America/Los_Angeles)' },
+    { value: 'America/Denver', label: 'Mountain Time (America/Denver)' },
+    { value: 'America/Phoenix', label: 'Arizona (America/Phoenix)' },
+    { value: 'America/Chicago', label: 'Central Time (America/Chicago)' },
+    { value: 'America/New_York', label: 'Eastern Time (America/New_York)' },
+    { value: 'America/Anchorage', label: 'Alaska (America/Anchorage)' },
+    { value: 'Pacific/Honolulu', label: 'Hawaii (Pacific/Honolulu)' },
+    { value: 'America/Toronto', label: 'Toronto (America/Toronto)' },
+    { value: 'America/Vancouver', label: 'Vancouver (America/Vancouver)' },
+    { value: 'America/Mexico_City', label: 'Mexico City (America/Mexico_City)' },
+    { value: 'Europe/London', label: 'London (Europe/London)' },
+    { value: 'UTC', label: 'UTC' },
+];
+
+function getBrowserTimeZone(): string {
+    try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    } catch {
+        return 'UTC';
+    }
 }
 
 export function Nodes() {
@@ -28,6 +52,7 @@ export function Nodes() {
     const [editingId, setEditingId] = useState<number | null>(null);
     const [formData, setFormData] = useState({
         name: '',
+        timezone: getBrowserTimeZone(),
         gpsSiteCheckEnabled: false,
         defaultGeofenceRadiusM: '250',
         locationRetentionDays: '90',
@@ -68,6 +93,7 @@ export function Nodes() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     name: formData.name,
+                    timezone: formData.timezone,
                     gpsSiteCheckEnabled: formData.gpsSiteCheckEnabled,
                     defaultGeofenceRadiusM: Number(formData.defaultGeofenceRadiusM) || 250,
                     locationRetentionDays: Number(formData.locationRetentionDays) || 90,
@@ -87,6 +113,7 @@ export function Nodes() {
         setEditingId(node.id);
         setFormData({
             name: node.name,
+            timezone: node.timezone || 'UTC',
             gpsSiteCheckEnabled: Boolean(node.gps_site_check_enabled),
             defaultGeofenceRadiusM: String(node.default_geofence_radius_m ?? 250),
             locationRetentionDays: String(node.location_retention_days ?? 90),
@@ -117,6 +144,7 @@ export function Nodes() {
     const resetForm = () => {
         setFormData({
             name: '',
+            timezone: getBrowserTimeZone(),
             gpsSiteCheckEnabled: false,
             defaultGeofenceRadiusM: '250',
             locationRetentionDays: '90',
@@ -185,6 +213,29 @@ export function Nodes() {
                                     placeholder="Downtown Construction"
                                     required
                                 />
+                            </div>
+                            <div>
+                                <label htmlFor="node-timezone" className="block text-sm font-medium text-slate-700 mb-1">
+                                    Company Timezone
+                                </label>
+                                <select
+                                    id="node-timezone"
+                                    value={formData.timezone}
+                                    onChange={(e) => setFormData({ ...formData, timezone: e.target.value })}
+                                    className="input-field"
+                                >
+                                    {!COMMON_TIMEZONES.some((tz) => tz.value === formData.timezone) && formData.timezone && (
+                                        <option value={formData.timezone}>{formData.timezone}</option>
+                                    )}
+                                    {COMMON_TIMEZONES.map((tz) => (
+                                        <option key={tz.value} value={tz.value}>
+                                            {tz.label}
+                                        </option>
+                                    ))}
+                                </select>
+                                <p className="text-xs text-slate-500 mt-1">
+                                    Default IANA timezone for quiet hours, deadlines, morning carryover, and end-of-day recaps.
+                                </p>
                             </div>
                             {editingId && (
                                 <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
@@ -288,6 +339,10 @@ export function Nodes() {
                                                     GPS Site Check ON ({node.default_geofence_radius_m ?? 250}m)
                                                 </span>
                                             )}
+                                            <span className="badge-neutral">
+                                                <Clock className="w-3 h-3" />
+                                                {node.timezone || 'UTC'}
+                                            </span>
                                             <span className="badge-neutral">
                                                 Context: {node.chat_context_messages ?? 8} msgs
                                             </span>

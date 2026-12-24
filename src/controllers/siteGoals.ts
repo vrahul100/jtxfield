@@ -4,6 +4,7 @@ import type { User } from '../services/auth.js';
 import {
     createSiteGoals,
     isSiteGoalsSchemaAvailable,
+    listSiteGoalRevisions,
     listSiteGoalsWithRollups,
     updateSiteGoalStatus,
     type SiteGoalHorizon,
@@ -161,5 +162,36 @@ export async function patchSiteGoal(c: Context, sql: Sql) {
     } catch (err) {
         console.error('[SiteGoals] PATCH error:', err);
         return c.json({ error: 'Failed to update site goal' }, 500);
+    }
+}
+
+/**
+ * GET /api/site-goals/:id/revisions
+ * Returns append-only revision history for a site goal (scoped by tenant).
+ */
+export async function getSiteGoalRevisions(c: Context, sql: Sql) {
+    try {
+        const user: User = c.get('user');
+        const id = Number(c.req.param('id'));
+        if (!Number.isSafeInteger(id) || id < 1) {
+            return c.json({ error: 'Invalid goal ID' }, 400);
+        }
+
+        const [existing] = await sql<{ id: number; node_id: number }[]>`
+            SELECT id, node_id
+            FROM site_goals
+            WHERE id = ${id}
+              ${user.role === 'OM' ? sql`AND node_id = ${user.nodeId}` : sql``}
+            LIMIT 1
+        `;
+        if (!existing) {
+            return c.json({ error: 'Site goal not found' }, 404);
+        }
+
+        const revisions = await listSiteGoalRevisions(sql, existing.node_id, existing.id, 30);
+        return c.json({ revisions });
+    } catch (err) {
+        console.error('[SiteGoals] GET revisions error:', err);
+        return c.json({ error: 'Failed to load revision history' }, 500);
     }
 }
