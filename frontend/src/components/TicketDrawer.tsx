@@ -100,6 +100,7 @@ interface TicketDrawerProps {
     hasNext?: boolean;
     onPrev?: () => void;
     onNext?: () => void;
+    inline?: boolean;
 }
 
 const formatTicketCode = (nodeName?: string, id?: number) => {
@@ -123,6 +124,7 @@ export function TicketDrawer({
     hasNext = false,
     onPrev,
     onNext,
+    inline = false,
 }: TicketDrawerProps) {
     const location = useLocation();
     const [activeTab, setActiveTab] = useState<'whatsapp' | 'data'>('whatsapp');
@@ -333,29 +335,42 @@ export function TicketDrawer({
 
     return (
         <>
-            {/* Drawer Container (Docked Right Pane) */}
-            <div className="w-full flex-1 min-h-0 flex flex-col h-full bg-white border-t-2 lg:border-t-0 lg:border-l-2 border-accent-400 overflow-hidden transition-all z-10">
+            {/* Drawer Container (Docked Right Pane or Inline Mobile Panel) */}
+            <div
+                className={
+                    inline
+                        ? 'w-full flex flex-col bg-white overflow-hidden transition-all'
+                        : 'w-full flex-1 min-h-0 flex flex-col h-full bg-white border-t-2 lg:border-t-0 lg:border-l-2 border-primary-500 overflow-hidden transition-all z-10'
+                }
+            >
                 
-                {/* 1. Drawer Header */}
-                <div className="px-4 py-3 bg-accent-50/85 border-b border-accent-200 flex-shrink-0 flex flex-col gap-2">
+                {/* 1. Compact 2-Row White Header */}
+                <div className="px-4 py-2.5 bg-white border-b border-slate-200 flex-shrink-0 flex flex-col gap-2">
+                    {/* Row 1: Ticket Code + Worker + Hours + Status | Controls */}
                     <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="font-mono font-extrabold text-primary-950 bg-accent-500 border border-accent-600/30 px-2.5 py-0.5 rounded-md text-sm tracking-tight">
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <span className="font-mono font-bold text-primary-700 bg-primary-50 border border-primary-200 px-2 py-0.5 rounded text-xs tracking-tight flex-shrink-0">
                                 {formatTicketCode(bucket.node_name, bucket.id)}
                             </span>
-                            <span className={`px-2.5 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide border whitespace-nowrap ${getStatusColor(bucket.status)}`}>
+                            <span className="text-base font-bold text-slate-900 truncate">
+                                {bucket.member_name || 'Unknown'}
+                            </span>
+                            <span className="text-sm font-extrabold text-slate-900 tabular-nums whitespace-nowrap">
+                                {bucket.hours !== null ? `${Number(bucket.hours).toFixed(bucket.hours % 1 === 0 ? 1 : 2)} h` : 'No hrs'}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide border whitespace-nowrap ${getStatusColor(bucket.status)}`}>
                                 {bucket.status?.replace(/_/g, ' ')}
                             </span>
                         </div>
 
                         <div className="flex items-center gap-1 flex-shrink-0">
                             {(onPrev || onNext) && (
-                                <div className="inline-flex items-center rounded-md border border-accent-300/80 bg-white overflow-hidden mr-1">
+                                <div className="inline-flex items-center rounded-md border border-slate-200 bg-white overflow-hidden mr-1">
                                     <button
                                         type="button"
                                         onClick={onPrev}
                                         disabled={!hasPrev}
-                                        className="p-1 text-slate-700 hover:bg-accent-100 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                                        className="p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
                                         title="Previous work log"
                                         aria-label="Previous work log"
                                     >
@@ -365,7 +380,7 @@ export function TicketDrawer({
                                         type="button"
                                         onClick={onNext}
                                         disabled={!hasNext}
-                                        className="p-1 border-l border-accent-200 text-slate-700 hover:bg-accent-100 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                                        className="p-1 border-l border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
                                         title="Next work log"
                                         aria-label="Next work log"
                                     >
@@ -376,7 +391,7 @@ export function TicketDrawer({
                             <Link
                                 to={`/tickets/${bucket.id}`}
                                 state={{ from: `${location.pathname}${location.search}` }}
-                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-primary-700 hover:bg-primary-100 transition-colors whitespace-nowrap"
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-primary-700 hover:bg-primary-50 transition-colors whitespace-nowrap"
                                 title="Open full ticket detail page"
                             >
                                 Full view
@@ -385,48 +400,55 @@ export function TicketDrawer({
                             <button
                                 type="button"
                                 onClick={onClose}
-                                className="p-1 rounded-md text-primary-800 hover:bg-primary-100 transition-colors cursor-pointer"
+                                className="p-1 rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
                                 title="Close Drawer"
                                 aria-label="Close Drawer"
                             >
-                                <X className="w-5 h-5" />
+                                <X className="w-4 h-4" />
                             </button>
                         </div>
                     </div>
 
-                    {/* Worker · Site · Hours anchor row */}
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm min-w-0">
-                        <span className="inline-flex items-center gap-1.5 font-bold text-slate-900 min-w-0">
-                            <span className="w-6 h-6 rounded-full bg-primary-100 text-primary-900 text-xs font-bold inline-flex items-center justify-center flex-shrink-0">
-                                {bucket.member_name
-                                    ? bucket.member_name.split(' ').filter(Boolean).map(n => n[0]).join('').slice(0, 2).toUpperCase()
-                                    : 'U'}
+                    {/* Row 2: Site · Time · Location | Compact Actions */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-slate-600">
+                            <span className="inline-flex items-center gap-1 font-semibold text-slate-800 min-w-0">
+                                <Building2 className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                                <span className="truncate max-w-[200px]">{bucket.project_name || 'No Project'}</span>
                             </span>
-                            <span className="truncate">{bucket.member_name || 'Unknown'}</span>
-                        </span>
-                        <span className="text-accent-400 select-none" aria-hidden="true">•</span>
-                        <span className="inline-flex items-center gap-1 font-semibold text-primary-900 min-w-0">
-                            <Building2 className="w-3.5 h-3.5 text-primary-600 flex-shrink-0" />
-                            <span className="truncate">{bucket.project_name || 'No Project'}</span>
-                        </span>
-                        <span className="ml-auto px-2 py-0.5 rounded-md text-xs font-extrabold whitespace-nowrap border bg-slate-900 text-white border-slate-900">
-                            {bucket.hours !== null ? `${bucket.hours} h` : 'No hrs'}
-                        </span>
-                    </div>
+                            <span className="text-slate-300" aria-hidden="true">·</span>
+                            <span className="whitespace-nowrap">{formatDate(bucket.created_at)}</span>
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('data')}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-semibold border cursor-pointer hover:opacity-85 transition-opacity whitespace-nowrap ${locationDisplay.pillClass}`}
+                                title={`${locationDisplay.detail} — Click to view or override site check`}
+                            >
+                                <MapPin className="w-3 h-3" />
+                                {locationDisplay.badge}
+                            </button>
+                            {bucket.is_flagged && (
+                                <span
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-800 border border-rose-200 whitespace-nowrap"
+                                    title={bucket.flag_reason || 'Flagged for review'}
+                                >
+                                    <AlertTriangle className="w-3 h-3 text-rose-600" />
+                                    {bucket.flag_type === 'media_mismatch' ? 'Photo Mismatch' : 'Flagged'}
+                                </span>
+                            )}
+                        </div>
 
-                    {/* Quick Action Toolbar + Secondary Status Badges */}
-                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-accent-200/80 flex-wrap">
-                        <div className="flex items-center gap-1.5 flex-wrap">
+                        <div className="flex items-center gap-1.5 flex-wrap ml-auto">
                             {showReviewActions && (
                                 <>
                                     <button
                                         type="button"
                                         onClick={onSubmit}
-                                        className="inline-flex items-center gap-1 px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-bold shadow-xs transition-colors cursor-pointer"
                                         title="Approve & Submit Ticket"
                                     >
                                         <Check className="w-3.5 h-3.5 stroke-[3]" />
-                                        Approve & Submit
+                                        Approve
                                     </button>
                                     <button
                                         type="button"
@@ -443,15 +465,15 @@ export function TicketDrawer({
                             <button
                                 type="button"
                                 onClick={onToggleChange}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold border transition-colors cursor-pointer ${
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
                                     bucket.potential_change
-                                        ? 'bg-accent-100 text-accent-950 border-accent-400 hover:bg-accent-200'
-                                        : 'bg-white text-primary-900 border-primary-200 hover:bg-primary-50'
+                                        ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                                 }`}
                                 title={bucket.potential_change ? 'Remove Potential Change Flag' : 'Flag as Potential Change Order'}
                             >
-                                <AlertTriangle className="w-3.5 h-3.5 text-accent-700" />
-                                {bucket.potential_change ? 'Unflag' : 'Flag CO'}
+                                <AlertTriangle className="w-3 h-3 text-amber-600" />
+                                {bucket.potential_change ? 'CO Flagged' : 'Flag CO'}
                             </button>
 
                             <button
@@ -460,58 +482,28 @@ export function TicketDrawer({
                                 className="btn-secondary btn-xs"
                                 title="Edit Project & Classification"
                             >
-                                <Pencil className="w-3.5 h-3.5" />
+                                <Pencil className="w-3 h-3" />
                                 Edit
                             </button>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-                            {bucket.is_flagged && (
-                                <span
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-extrabold bg-rose-100 text-rose-900 border border-rose-300 whitespace-nowrap"
-                                    title={bucket.flag_reason || 'Flagged for review'}
-                                >
-                                    <AlertTriangle className="w-3 h-3 text-rose-700" />
-                                    {bucket.flag_type === 'media_mismatch' ? 'Photo Mismatch' : 'Flagged'}
-                                </span>
-                            )}
-                            {bucket.potential_change && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-extrabold bg-accent-100 text-accent-950 border border-accent-300 whitespace-nowrap">
-                                    <AlertTriangle className="w-3 h-3 text-accent-800" />
-                                    Flagged CO
-                                </span>
-                            )}
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('data')}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer hover:opacity-85 transition-opacity whitespace-nowrap ${locationDisplay.pillClass}`}
-                                title={`${locationDisplay.detail} — Click to view or override site check`}
-                            >
-                                <MapPin className="w-3 h-3" />
-                                {locationDisplay.badge}
-                            </button>
-                            <span className="text-[11px] text-slate-600 font-semibold whitespace-nowrap">
-                                {formatDate(bucket.created_at)}
-                            </span>
                         </div>
                     </div>
                 </div>
 
-                {/* 2. Drawer Tab Switcher */}
-                <div className="flex border-b border-accent-200/80 bg-accent-50/45 px-4 pt-1.5 flex-shrink-0">
+                {/* 2. Clean Underline Tab Switcher */}
+                <div className="flex border-b border-slate-200 bg-white px-4 gap-4 flex-shrink-0">
                     <button
                         type="button"
                         onClick={() => setActiveTab('whatsapp')}
-                        className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-extrabold border-b-2 transition-all cursor-pointer ${
+                        className={`flex items-center gap-1.5 py-2 text-xs font-bold border-b-2 -mb-px transition-colors cursor-pointer ${
                             activeTab === 'whatsapp'
-                                ? 'border-accent-500 text-primary-950 bg-white rounded-t-md'
-                                : 'border-transparent text-primary-800 hover:text-primary-950 font-semibold'
+                                ? 'border-primary-600 text-primary-700'
+                                : 'border-transparent text-slate-500 hover:text-slate-800'
                         }`}
                     >
-                        <MessageSquare className="w-3.5 h-3.5 text-primary-600" />
-                        WhatsApp Context
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        WhatsApp Thread
                         {(parsedAudio.length > 0 || parsedImages.length > 0) && (
-                            <span className="ml-1 px-1.5 py-0.5 bg-primary-100 text-primary-900 rounded-full text-[10px] font-bold">
+                            <span className="px-1.5 py-0.2 bg-slate-100 text-slate-700 rounded-full text-[10px] font-bold">
                                 {parsedAudio.length + parsedImages.length}
                             </span>
                         )}
@@ -520,19 +512,19 @@ export function TicketDrawer({
                     <button
                         type="button"
                         onClick={() => setActiveTab('data')}
-                        className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-extrabold border-b-2 transition-all cursor-pointer ${
+                        className={`flex items-center gap-1.5 py-2 text-xs font-bold border-b-2 -mb-px transition-colors cursor-pointer ${
                             activeTab === 'data'
-                                ? 'border-accent-500 text-primary-950 bg-white rounded-t-md'
-                                : 'border-transparent text-primary-800 hover:text-primary-950 font-semibold'
+                                ? 'border-primary-600 text-primary-700'
+                                : 'border-transparent text-slate-500 hover:text-slate-800'
                         }`}
                     >
-                        <Layers className="w-3.5 h-3.5 text-primary-600" />
-                        Data & Evidence
+                        <Layers className="w-3.5 h-3.5" />
+                        Data &amp; Evidence
                     </button>
                 </div>
 
                 {/* 3. Drawer Scrollable Body */}
-                <div className="flex-1 min-h-0 overflow-y-auto p-3.5 bg-white space-y-3.5">
+                <div className="flex-1 min-h-0 overflow-y-auto p-3.5 bg-white space-y-3">
 
                     {/* Manual Override Banner for Pending Processing / Draft Tickets */}
                     {isStuckOrDraft && !bucket.is_flagged && (
@@ -623,14 +615,8 @@ export function TicketDrawer({
                     {/* TAB 1: WhatsApp Thread */}
                     {activeTab === 'whatsapp' && (
                         <div className="space-y-3">
-                            {/* WhatsApp Chat Canvas */}
-                            <div className="conversation-canvas rounded-xl border border-primary-200 p-3 sm:p-4 space-y-3 min-h-[320px] max-h-[500px] overflow-y-auto">
-                                <div className="text-center">
-                                    <span className="inline-block px-3.5 py-1 rounded-full bg-white text-xs font-bold text-primary-900 shadow-sm border border-primary-200">
-                                        WhatsApp Conversation • {formatDate(bucket.created_at)}
-                                    </span>
-                                </div>
-
+                            {/* Calm WhatsApp Thread Surface (no nested double-scroll) */}
+                            <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5">
                                 {bucket.conversation_history && Array.isArray(bucket.conversation_history) && bucket.conversation_history.length > 0 ? (
                                     bucket.conversation_history.map((msg, i) => {
                                         const isUser = msg.role === 'user';
@@ -640,20 +626,25 @@ export function TicketDrawer({
                                                 className={`flex flex-col ${isUser ? 'items-start' : 'items-end'}`}
                                             >
                                                 <div
-                                                    className={`max-w-[88%] rounded-2xl px-4 py-2.5 shadow-sm space-y-1.5 ${
+                                                    className={`max-w-[90%] rounded-xl px-3.5 py-2.5 space-y-1.5 ${
                                                         isUser
-                                                            ? 'bg-white text-slate-950 rounded-tl-sm border border-primary-200'
-                                                            : 'bg-accent-100 text-slate-950 rounded-tr-sm border border-accent-300'
+                                                            ? 'bg-white text-slate-900 rounded-tl-sm border border-slate-200 shadow-xs'
+                                                            : 'bg-primary-50/80 text-slate-900 rounded-tr-sm border border-primary-200/80'
                                                     }`}
                                                 >
                                                     {/* Sender tag */}
-                                                    <div className="flex items-center justify-between gap-2 text-xs font-bold">
-                                                        <span className={isUser ? 'text-primary-900' : 'text-accent-950 font-black'}>
-                                                            {isUser ? (bucket.member_name || bucket.member_phone || 'Worker') : 'Jentyx Assistant'}
+                                                    <div className="flex items-center justify-between gap-3 text-xs">
+                                                        <span className={isUser ? 'font-bold text-slate-800' : 'font-bold text-primary-800'}>
+                                                            {isUser ? (bucket.member_name || bucket.member_phone || 'Worker') : 'Jentyx'}
                                                         </span>
+                                                        {msg.timestamp && (
+                                                            <span className="text-[11px] text-slate-400 font-medium">
+                                                                {formatTimeOnly(msg.timestamp)}
+                                                            </span>
+                                                        )}
                                                     </div>
 
-                                                    <p className="whitespace-pre-wrap leading-relaxed text-sm font-normal text-slate-950">
+                                                    <p className="whitespace-pre-wrap leading-relaxed text-sm text-slate-800">
                                                         {msg.content}
                                                     </p>
 
@@ -661,7 +652,7 @@ export function TicketDrawer({
                                                     {isUser && i === 0 && (
                                                         <>
                                                             {parsedAudio.length > 0 && (
-                                                                <div className="pt-1.5 space-y-1.5">
+                                                                <div className="pt-1 space-y-1.5">
                                                                     {parsedAudio.map((audioUrl, aIdx) => (
                                                                         <AudioPlayerChip key={aIdx} src={audioUrl} label={`Voice Note ${aIdx + 1}`} />
                                                                     ))}
@@ -669,31 +660,25 @@ export function TicketDrawer({
                                                             )}
 
                                                             {parsedImages.length > 0 && (
-                                                                <div className="grid grid-cols-2 gap-2 pt-1.5">
+                                                                <div className="grid grid-cols-2 gap-2 pt-1">
                                                                     {parsedImages.map((imgUrl, imgIdx) => (
                                                                         <button
                                                                             key={imgIdx}
                                                                             type="button"
                                                                             onClick={() => openLightbox(imgIdx)}
-                                                                            className="relative group overflow-hidden rounded-lg border border-slate-300 aspect-[4/3] cursor-pointer shadow-sm"
+                                                                            className="relative group overflow-hidden rounded-lg border border-slate-200 aspect-[4/3] cursor-pointer"
                                                                         >
                                                                             <img
                                                                                 src={imgUrl}
                                                                                 alt="Chat attachment"
                                                                                 className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                                                                             />
-                                                                            <div className="absolute inset-0 bg-black/20 group-hover:bg-black/0 transition-colors" />
+                                                                            <div className="absolute inset-0 bg-black/15 group-hover:bg-black/0 transition-colors" />
                                                                         </button>
                                                                     ))}
                                                                 </div>
                                                             )}
                                                         </>
-                                                    )}
-
-                                                    {msg.timestamp && (
-                                                        <div className="text-[11px] text-slate-600 font-medium text-right leading-none pt-0.5">
-                                                            {formatTimeOnly(msg.timestamp)}
-                                                        </div>
                                                     )}
                                                 </div>
                                             </div>
@@ -701,19 +686,20 @@ export function TicketDrawer({
                                     })
                                 ) : (
                                     /* Fallback when conversation_history is not structured */
-                                    <div className="space-y-3">
+                                    <div className="space-y-2.5">
                                         <div className="flex flex-col items-start">
-                                            <div className="max-w-[88%] rounded-2xl rounded-tl-sm px-4 py-2.5 shadow-sm bg-white text-slate-950 border border-primary-200 space-y-1.5">
-                                                <div className="flex items-center justify-between gap-2 text-xs font-bold text-primary-900">
-                                                    <span>{bucket.member_name || bucket.member_phone || 'Worker'}</span>
+                                            <div className="max-w-[92%] rounded-xl rounded-tl-sm px-3.5 py-2.5 bg-white text-slate-900 border border-slate-200 shadow-xs space-y-1.5">
+                                                <div className="flex items-center justify-between gap-3 text-xs">
+                                                    <span className="font-bold text-slate-800">{bucket.member_name || bucket.member_phone || 'Worker'}</span>
+                                                    <span className="text-[11px] text-slate-400 font-medium">{formatTimeOnly(bucket.created_at)}</span>
                                                 </div>
 
-                                                <p className="whitespace-pre-wrap leading-relaxed text-sm font-normal text-slate-950">
+                                                <p className="whitespace-pre-wrap leading-relaxed text-sm text-slate-800">
                                                     {bucket.raw_text || '(No text content)'}
                                                 </p>
 
                                                 {parsedAudio.length > 0 && (
-                                                    <div className="pt-1.5 space-y-1.5">
+                                                    <div className="pt-1 space-y-1.5">
                                                         {parsedAudio.map((audioUrl, aIdx) => (
                                                             <AudioPlayerChip key={aIdx} src={audioUrl} label={`Voice Note ${aIdx + 1}`} />
                                                         ))}
@@ -721,44 +707,35 @@ export function TicketDrawer({
                                                 )}
 
                                                 {parsedImages.length > 0 && (
-                                                    <div className="grid grid-cols-2 gap-2 pt-1.5">
+                                                    <div className="grid grid-cols-2 gap-2 pt-1">
                                                         {parsedImages.map((imgUrl, imgIdx) => (
                                                             <button
                                                                 key={imgIdx}
                                                                 type="button"
                                                                 onClick={() => openLightbox(imgIdx)}
-                                                                className="relative group overflow-hidden rounded-lg border border-slate-300 aspect-[4/3] cursor-pointer shadow-sm"
+                                                                className="relative group overflow-hidden rounded-lg border border-slate-200 aspect-[4/3] cursor-pointer"
                                                             >
                                                                 <img
                                                                     src={imgUrl}
                                                                     alt="Chat attachment"
                                                                     className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                                                                 />
-                                                                <div className="absolute inset-0 bg-black/20 group-hover:bg-black/0 transition-colors" />
+                                                                <div className="absolute inset-0 bg-black/15 group-hover:bg-black/0 transition-colors" />
                                                             </button>
                                                         ))}
                                                     </div>
                                                 )}
-
-                                                <div className="text-[11px] text-slate-600 font-medium text-right leading-none pt-0.5">
-                                                    {formatTimeOnly(bucket.created_at)}
-                                                </div>
                                             </div>
                                         </div>
 
                                         {bucket.summary && (
-                                            <div className="flex flex-col items-end">
-                                                <div className="max-w-[88%] rounded-2xl rounded-tr-sm px-4 py-2.5 shadow-sm bg-accent-100 text-slate-950 border border-accent-300 space-y-1">
-                                                    <div className="text-xs text-accent-950 font-black">
-                                                        Jentyx Confirmation
-                                                    </div>
-                                                    <p className="text-sm leading-relaxed font-normal text-slate-950">
-                                                        {bucket.summary}
-                                                    </p>
-                                                    <div className="text-[11px] text-slate-600 font-medium text-right leading-none pt-0.5">
-                                                        {formatTimeOnly(bucket.updated_at || bucket.created_at)}
-                                                    </div>
-                                                </div>
+                                            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-primary-50/70 border border-primary-200/70 text-xs text-slate-700">
+                                                <span className="min-w-0 truncate">
+                                                    <strong className="text-primary-800">Logged:</strong> {bucket.summary}
+                                                </span>
+                                                <span className="text-[11px] text-slate-400 whitespace-nowrap flex-shrink-0">
+                                                    {formatTimeOnly(bucket.updated_at || bucket.created_at)}
+                                                </span>
                                             </div>
                                         )}
                                     </div>

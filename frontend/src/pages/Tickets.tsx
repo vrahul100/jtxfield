@@ -18,7 +18,8 @@ import {
     Image as ImageIcon,
     Mic,
     Building2,
-    ChevronRight
+    ChevronRight,
+    SlidersHorizontal
 } from 'lucide-react';
 
 interface Project {
@@ -111,6 +112,7 @@ export function Tickets() {
     const [showPacketModal, setShowPacketModal] = useState(false);
     const [packetTitle, setPacketTitle] = useState('');
     const [selectedBucketId, setSelectedBucketId] = useState<number | null>(null);
+    const [showMoreFilters, setShowMoreFilters] = useState(false);
     const listAbortRef = useRef<AbortController | null>(null);
     const splitContainerRef = useRef<HTMLDivElement | null>(null);
     const listScrollRef = useRef<HTMLDivElement | null>(null);
@@ -505,8 +507,21 @@ export function Tickets() {
     const hasPrevBucket = selectedIndex > 0;
     const hasNextBucket = selectedIndex >= 0 && selectedIndex < buckets.length - 1;
 
+    const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+        typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
+    );
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const mq = window.matchMedia('(min-width: 1024px)');
+        const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+        setIsDesktop(mq.matches);
+        mq.addEventListener('change', onChange);
+        return () => mq.removeEventListener('change', onChange);
+    }, []);
+
     const updateSeamArrow = useCallback(() => {
-        if (!selectedBucketId) {
+        if (!selectedBucketId || !isDesktop) {
             setSeamTriangle(null);
             return;
         }
@@ -556,7 +571,7 @@ export function Tickets() {
             window.removeEventListener('resize', updateSeamArrow);
             observer?.disconnect();
         };
-    }, [buckets, selectedBucketId, updateSeamArrow]);
+    }, [buckets, selectedBucketId, isDesktop, updateSeamArrow]);
 
     if (loading) {
         return (
@@ -627,60 +642,93 @@ export function Tickets() {
                     }
                 />
 
-                {/* Search and filters */}
-                <div className="bg-white rounded-xl p-2.5 px-3 mb-1 flex-shrink-0 shadow-sm border border-primary-200 overflow-hidden">
+                {/* Compact 1-Row Search & Filters */}
+                <div className="bg-white rounded-xl p-2 px-3 flex-shrink-0 shadow-sm border border-slate-200">
                     <div className="flex w-full flex-wrap items-center gap-2">
                         {/* Search field */}
-                        <div className="relative flex-1 min-w-[220px]">
-                            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-primary-700 pointer-events-none" />
+                        <div className="relative flex-1 min-w-[200px]">
+                            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                             <input
                                 type="text"
                                 aria-label="Search work logs"
                                 placeholder="Search worker, project, notes..."
                                 value={searchInput}
                                 onChange={(e) => setSearchInput(e.target.value)}
-                                className="h-10 w-full rounded-md border border-primary-200 bg-primary-50 pl-9 pr-3 text-sm outline-none focus:border-primary-500 focus:bg-white focus:ring-1 focus:ring-primary-500"
+                                className="h-9 w-full rounded-md border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm outline-none focus:border-primary-500 focus:bg-white focus:ring-1 focus:ring-primary-500"
                             />
                         </div>
 
-                        <div className="grid w-full sm:w-auto flex-1 sm:flex-initial grid-cols-2 sm:grid-cols-3 2xl:grid-cols-6 gap-2 min-w-0">
-                            {/* Status Filter */}
-                            <select
-                                aria-label="Work log status"
-                                value={statusFilter}
-                                onChange={(e) => updateListParam('status', e.target.value, 'all')}
-                                className="input-field min-w-0 px-2.5 text-sm h-10 py-1.5"
-                            >
-                                <option value="all">All Statuses</option>
-                                <option value="flagged">Needs Review</option>
-                                <option value="pending_processing">Pending Processing</option>
-                                <option value="draft_hours_pending">Draft (Missing Hours)</option>
-                                <option value="draft_project">Draft (Missing Project)</option>
-                                <option value="open">Open</option>
-                                <option value="pending_review">Pending Review</option>
-                                <option value="submitted">Submitted</option>
-                                <option value="rejected">Rejected</option>
-                            </select>
+                        {/* Primary filters: Status & Project */}
+                        <select
+                            aria-label="Work log status"
+                            value={statusFilter}
+                            onChange={(e) => updateListParam('status', e.target.value, 'all')}
+                            className="input-field w-auto min-w-[135px] px-2.5 text-sm h-9 py-1"
+                        >
+                            <option value="all">All Statuses</option>
+                            <option value="flagged">Needs Review</option>
+                            <option value="pending_processing">Pending Processing</option>
+                            <option value="draft_hours_pending">Draft (Missing Hours)</option>
+                            <option value="draft_project">Draft (Missing Project)</option>
+                            <option value="open">Open</option>
+                            <option value="pending_review">Pending Review</option>
+                            <option value="submitted">Submitted</option>
+                            <option value="rejected">Rejected</option>
+                        </select>
 
-                            {/* Project Filter */}
-                            <select
-                                aria-label="Site"
-                                value={projectFilter}
-                                onChange={(e) => updateListParam('project', e.target.value, 'all')}
-                                className="input-field min-w-0 truncate px-2.5 text-sm h-10 py-1.5"
-                            >
-                                <option value="all">All Projects</option>
-                                {projects.map(p => (
-                                    <option key={p.id} value={p.id}>{p.name}</option>
-                                ))}
-                            </select>
+                        <select
+                            aria-label="Site"
+                            value={projectFilter}
+                            onChange={(e) => updateListParam('project', e.target.value, 'all')}
+                            className="input-field w-auto max-w-[190px] truncate px-2.5 text-sm h-9 py-1"
+                        >
+                            <option value="all">All Projects</option>
+                            {projects.map(p => (
+                                <option key={p.id} value={p.id}>{p.name}</option>
+                            ))}
+                        </select>
 
-                            {/* Combined Sort Dropdown */}
+                        {/* More Filters Toggle */}
+                        {(() => {
+                            const extraCount = [
+                                sortCombined !== 'created_at:desc',
+                                changeFilter !== 'all',
+                                locationFilter !== 'all',
+                                goalFilter !== 'all',
+                            ].filter(Boolean).length;
+                            return (
+                                <button
+                                    type="button"
+                                    onClick={() => setShowMoreFilters((v) => !v)}
+                                    className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-md border text-sm font-medium transition-colors cursor-pointer ${
+                                        showMoreFilters || extraCount > 0
+                                            ? 'bg-primary-50 border-primary-300 text-primary-800'
+                                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                    }`}
+                                >
+                                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                                    <span>Filters</span>
+                                    {extraCount > 0 && (
+                                        <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-primary-600 text-white text-[11px] font-bold">
+                                            {extraCount}
+                                        </span>
+                                    )}
+                                </button>
+                            );
+                        })()}
+
+                        <span className="text-xs font-medium text-slate-500 ml-auto hidden sm:inline whitespace-nowrap">
+                            {total} {total === 1 ? 'log' : 'logs'}
+                        </span>
+                    </div>
+
+                    {showMoreFilters && (
+                        <div className="mt-2 pt-2 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-4 gap-2">
                             <select
                                 aria-label="Sort work logs"
                                 value={sortCombined}
                                 onChange={(e) => updateListParam('sort', e.target.value, 'created_at:desc')}
-                                className="input-field min-w-0 px-2.5 text-sm h-10 py-1.5"
+                                className="input-field min-w-0 px-2.5 text-sm h-9 py-1"
                             >
                                 <option value="created_at:desc">Sort: Newest First</option>
                                 <option value="created_at:asc">Sort: Oldest First</option>
@@ -688,24 +736,22 @@ export function Tickets() {
                                 <option value="hours:desc">Sort: Highest Hours</option>
                             </select>
 
-                            {/* Potential Change Flag Filter */}
                             <select
                                 aria-label="Extra work flag"
                                 value={changeFilter}
                                 onChange={(e) => updateListParam('change', e.target.value, 'all')}
-                                className="input-field min-w-0 px-2.5 text-sm h-10 py-1.5"
+                                className="input-field min-w-0 px-2.5 text-sm h-9 py-1"
                             >
                                 <option value="all">All Flags</option>
                                 <option value="true">Possible extra work</option>
                                 <option value="false">No extra work flag</option>
                             </select>
 
-                            {/* Site Check Location Filter */}
                             <select
                                 aria-label="Site check status"
                                 value={locationFilter}
                                 onChange={(e) => updateListParam('location', e.target.value, 'all')}
-                                className="input-field min-w-0 px-2.5 text-sm h-10 py-1.5"
+                                className="input-field min-w-0 px-2.5 text-sm h-9 py-1"
                             >
                                 <option value="all">All Site Checks</option>
                                 <option value="confirmed">Site Confirmed</option>
@@ -713,12 +759,11 @@ export function Tickets() {
                                 <option value="not_confirmed">Not Confirmed</option>
                             </select>
 
-                            {/* Site Ask / Goal Filter */}
                             <select
                                 aria-label="Site ask"
                                 value={goalFilter}
                                 onChange={(e) => updateListParam('goalId', e.target.value, 'all')}
-                                className="input-field min-w-0 truncate px-2.5 text-sm h-10 py-1.5"
+                                className="input-field min-w-0 truncate px-2.5 text-sm h-9 py-1"
                             >
                                 <option value="all">All Site Asks</option>
                                 <option value="linked">Linked to Ask</option>
@@ -730,33 +775,17 @@ export function Tickets() {
                                 ))}
                             </select>
                         </div>
-                    </div>
+                    )}
                 </div>
 
                 {loadError && <p role="alert" className="mb-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900">{loadError}</p>}
                 <div
                     ref={splitContainerRef}
-                    className="flex-1 min-h-0 flex flex-col lg:flex-row items-stretch overflow-hidden rounded-xl border border-primary-200 bg-white shadow-sm"
+                    className="flex-1 min-h-0 flex flex-col lg:flex-row items-stretch overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"
                 >
                     
                     {/* Left Pane: Dynamic Responsive Card List (zero horizontal scroll) */}
-                    <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-slate-50/80 overflow-hidden">
-                        <div className="flex-shrink-0 px-3.5 py-2 border-b border-slate-200 bg-white flex items-center justify-between gap-2 text-xs">
-                            <span className="font-semibold text-slate-600">
-                                {total} {total === 1 ? 'work log' : 'work logs'}
-                            </span>
-                            {selectedBucket ? (
-                                <span className="inline-flex items-center gap-1.5 font-semibold text-accent-900">
-                                    <span className="w-2 h-2 rounded-full bg-accent-500" />
-                                    Viewing {formatTicketCode(selectedBucket.node_name, selectedBucket.id)} →
-                                </span>
-                            ) : (
-                                <span className="text-slate-500 font-medium">
-                                    Click a work log to inspect details
-                                </span>
-                            )}
-                        </div>
-
+                    <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-slate-100/70 overflow-hidden">
                         <div
                             ref={listScrollRef}
                             onScroll={updateSeamArrow}
@@ -766,50 +795,54 @@ export function Tickets() {
                                 <div
                                     className={
                                         selectedBucket
-                                            ? 'flex flex-col gap-2.5'
+                                            ? 'flex flex-col gap-2'
                                             : 'grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr))]'
                                     }
                                 >
                                     {buckets.map((bucket) => {
                                         const isSelected = selectedBucketId === bucket.id;
+                                        const isDimmed = Boolean(selectedBucket) && !isSelected;
                                         const isChecked = selectedTickets.includes(bucket.id);
                                         const dateStr = formatDate(bucket.created_at);
                                         const ticketCode = formatTicketCode(bucket.node_name, bucket.id);
-                                        const initials = bucket.member_name
-                                            ? bucket.member_name.split(' ').filter(Boolean).map(n => n[0]).join('').slice(0, 2).toUpperCase()
-                                            : 'U';
                                         const imageCount = countMediaItems(bucket.image_urls);
                                         const audioCount = countMediaItems(bucket.audio_urls);
                                         const goalBadgeColors =
                                             bucket.goal_signal === 'completed'
-                                                ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                                                 : bucket.goal_signal === 'blocked'
-                                                ? 'bg-amber-50 text-amber-950 border-amber-300'
-                                                : 'bg-primary-50 text-primary-900 border-primary-200';
+                                                ? 'bg-amber-50 text-amber-900 border-amber-200'
+                                                : 'bg-slate-100 text-slate-700 border-slate-200';
 
                                         return (
-                                            <article
-                                                key={bucket.id}
-                                                ref={isSelected ? (el) => { selectedCardRef.current = el; } : undefined}
-                                                role="button"
-                                                tabIndex={0}
-                                                aria-pressed={isSelected}
-                                                onClick={() => setSelectedBucketId(bucket.id)}
-                                                onKeyDown={(e) => {
-                                                    if (e.key === 'Enter' || e.key === ' ') {
-                                                        e.preventDefault();
-                                                        setSelectedBucketId(bucket.id);
-                                                    }
-                                                }}
-                                                className={`group rounded-xl border p-3.5 sm:p-4 transition-all cursor-pointer flex flex-col justify-between gap-2.5 min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
-                                                    isSelected
-                                                        ? 'bg-accent-50 border-2 border-accent-400 border-l-4 border-l-accent-500 shadow-sm lg:rounded-r-none lg:border-r-0'
-                                                        : bucket.is_flagged
-                                                        ? 'bg-white border-rose-200 border-l-4 border-l-rose-500 hover:border-rose-300 hover:shadow-sm'
-                                                        : 'bg-white border-slate-200/90 hover:border-primary-300 hover:shadow-sm'
-                                                }`}
-                                            >
-                                                {/* Top Row: Ticket ID + Worker + Hours + Status */}
+                                            <div key={bucket.id} className="min-w-0 flex flex-col">
+                                                <article
+                                                    ref={isSelected ? (el) => { selectedCardRef.current = el; } : undefined}
+                                                    role="button"
+                                                    tabIndex={0}
+                                                    aria-pressed={isSelected}
+                                                    onClick={() => setSelectedBucketId(bucket.id)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter' || e.key === ' ') {
+                                                            e.preventDefault();
+                                                            setSelectedBucketId(bucket.id);
+                                                        }
+                                                    }}
+                                                    className={`group rounded-xl border p-3 sm:px-3.5 sm:py-3 transition-all cursor-pointer flex flex-col justify-between gap-1.5 min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
+                                                        isSelected
+                                                            ? `bg-primary-100 border-2 border-primary-500 border-l-4 border-l-primary-600 shadow-sm ${
+                                                                  isDesktop
+                                                                      ? 'lg:rounded-r-none lg:border-r-0'
+                                                                      : 'rounded-b-none border-b-0'
+                                                              }`
+                                                            : `${isDimmed ? 'opacity-65 hover:opacity-100 bg-white/80 hover:bg-white' : 'bg-white'} ${
+                                                                bucket.is_flagged
+                                                                    ? 'border-slate-200 border-l-4 border-l-rose-400 hover:border-slate-300'
+                                                                    : 'border-slate-200/90 hover:border-slate-300 hover:shadow-xs'
+                                                            }`
+                                                    }`}
+                                                >
+                                                {/* Top Row: Worker + Ticket Code | Hours + Status */}
                                                 <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                                                     <div className="flex items-center gap-2 min-w-0 flex-1">
                                                         {selectionMode && (
@@ -834,42 +867,34 @@ export function Tickets() {
                                                             </div>
                                                         )}
 
+                                                        <span className="truncate text-base font-bold text-slate-900 min-w-0">
+                                                            {bucket.member_name || 'Unknown'}
+                                                        </span>
+
                                                         <span
-                                                            className={`font-mono text-xs sm:text-sm font-extrabold border px-2 py-0.5 rounded-md flex-shrink-0 ${
-                                                                isSelected
-                                                                    ? 'bg-accent-500 text-primary-950 border-accent-600/30'
-                                                                    : 'bg-primary-100/80 text-primary-950 border-primary-200'
+                                                            className={`font-mono text-xs font-semibold flex-shrink-0 ${
+                                                                isSelected ? 'text-primary-700' : 'text-slate-400'
                                                             }`}
                                                         >
                                                             {ticketCode}
                                                         </span>
-
-                                                        <span className="bg-primary-100 rounded-full w-7 h-7 flex items-center justify-center text-xs font-bold text-primary-900 flex-shrink-0">
-                                                            {initials}
-                                                        </span>
-
-                                                        <span className="truncate text-base font-bold text-slate-900 min-w-0">
-                                                            {bucket.member_name || 'Unknown'}
-                                                        </span>
                                                     </div>
 
-                                                    <div className="flex items-center gap-1.5 flex-shrink-0 ml-auto">
+                                                    <div className="flex items-center gap-2 flex-shrink-0 ml-auto">
                                                         <span
-                                                            className={`px-2.5 py-0.5 rounded-md text-sm font-extrabold whitespace-nowrap border ${
-                                                                bucket.hours !== null
-                                                                    ? 'bg-slate-900 text-white border-slate-900'
-                                                                    : 'bg-amber-50 text-amber-900 border-amber-300'
+                                                            className={`text-sm font-extrabold whitespace-nowrap tabular-nums ${
+                                                                bucket.hours !== null ? 'text-slate-900' : 'text-amber-700'
                                                             }`}
                                                         >
-                                                            {bucket.hours !== null ? `${bucket.hours} h` : 'No hrs'}
+                                                            {bucket.hours !== null ? `${Number(bucket.hours).toFixed(bucket.hours % 1 === 0 ? 1 : 2)} h` : 'No hrs'}
                                                         </span>
 
-                                                        <span className={`px-2.5 py-0.5 rounded-md text-xs font-bold uppercase tracking-wide border whitespace-nowrap ${getStatusColors(bucket.status)}`}>
+                                                        <span className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide border whitespace-nowrap ${getStatusColors(bucket.status)}`}>
                                                             {bucket.status.replace(/_/g, ' ')}
                                                         </span>
 
                                                         {!isSelected && (
-                                                            <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-primary-600 group-hover:translate-x-0.5 transition-all flex-shrink-0" aria-hidden="true" />
+                                                            <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-slate-500 transition-colors flex-shrink-0" aria-hidden="true" />
                                                         )}
                                                     </div>
                                                 </div>
@@ -877,71 +902,59 @@ export function Tickets() {
                                                 {/* Middle Row: Work Summary / Raw Task */}
                                                 <div className="min-w-0">
                                                     <p
-                                                        className="text-base font-semibold text-slate-900 leading-snug line-clamp-2 break-words"
+                                                        className="text-[15px] font-medium text-slate-800 leading-snug line-clamp-2 break-words"
                                                         title={bucket.summary || bucket.raw_text || ''}
                                                     >
                                                         {bucket.summary || bucket.raw_text || 'No work description provided'}
                                                     </p>
                                                 </div>
 
-                                                {/* Bottom Row: Site + Timestamp + Goal / GPS / Flags / Media Badges */}
-                                                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 min-w-0">
-                                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-sm">
-                                                        <span className="inline-flex items-center gap-1 font-bold text-primary-900 min-w-0 max-w-full">
-                                                            <Building2 className="w-3.5 h-3.5 text-primary-600 flex-shrink-0" />
+                                                {/* Bottom Row: Site + Timestamp + Exception/Signal Chips Only */}
+                                                <div className="pt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 min-w-0">
+                                                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0 text-xs text-slate-500">
+                                                        <span className="inline-flex items-center gap-1 font-semibold text-slate-700 min-w-0 max-w-full">
+                                                            <Building2 className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
                                                             <span className="truncate">{bucket.project_name || 'No Project'}</span>
                                                         </span>
-                                                        <span className="text-slate-300 select-none" aria-hidden="true">•</span>
-                                                        <span className="text-slate-500 font-medium whitespace-nowrap">
-                                                            {dateStr}
-                                                        </span>
+                                                        <span className="text-slate-300 select-none" aria-hidden="true">·</span>
+                                                        <span className="whitespace-nowrap">{dateStr}</span>
                                                     </div>
 
                                                     <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
                                                         {bucket.goal_title && (
                                                             <span
-                                                                className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded-md border max-w-full truncate ${goalBadgeColors}`}
+                                                                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded border max-w-full truncate ${goalBadgeColors}`}
                                                                 title={bucket.goal_title}
                                                             >
                                                                 <span className="flex-shrink-0">
                                                                     {bucket.goal_signal === 'completed' ? '✅' : bucket.goal_signal === 'blocked' ? '⚠️' : '🎯'}
                                                                 </span>
-                                                                <span className="truncate max-w-[230px]">{bucket.goal_title}</span>
+                                                                <span className="truncate max-w-[200px]">{bucket.goal_title}</span>
                                                             </span>
                                                         )}
 
                                                         {bucket.location_status === 'confirmed' && bucket.location_source === 'direct' && (
-                                                            <span className="inline-flex items-center px-2 py-0.5 text-xs font-bold rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
-                                                                📍 Site confirmed
-                                                            </span>
-                                                        )}
-                                                        {bucket.location_status === 'confirmed' && bucket.location_source === 'inherited' && (
-                                                            <span className="inline-flex items-center px-2 py-0.5 text-xs font-bold rounded-md bg-primary-50 text-primary-800 border border-primary-200 whitespace-nowrap">
-                                                                📍 Prior check
+                                                            <span className="inline-flex items-center px-1.5 py-0.5 text-[11px] font-semibold rounded bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                                                                On-site
                                                             </span>
                                                         )}
                                                         {bucket.location_status === 'confirmed' && bucket.location_source === 'manual_override' && (
                                                             <span
-                                                                className="inline-flex items-center px-2 py-0.5 text-xs font-bold rounded-md bg-primary-100 text-primary-900 border border-primary-300 whitespace-nowrap"
+                                                                className="inline-flex items-center px-1.5 py-0.5 text-[11px] font-semibold rounded bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap"
                                                                 title={bucket.location_override_note || 'Manually verified by manager'}
                                                             >
-                                                                ✓ Manager verified
+                                                                Verified
                                                             </span>
                                                         )}
                                                         {bucket.location_status === 'off_site' && (
-                                                            <span className="inline-flex items-center px-2 py-0.5 text-xs font-bold rounded-md bg-amber-50 text-amber-900 border border-amber-200 whitespace-nowrap">
-                                                                📍 Off-site
-                                                            </span>
-                                                        )}
-                                                        {(!bucket.location_status || bucket.location_status === 'not_confirmed') && (
-                                                            <span className="inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded-md bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap">
-                                                                📍 Not confirmed
+                                                            <span className="inline-flex items-center px-1.5 py-0.5 text-[11px] font-bold rounded bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
+                                                                Off-site
                                                             </span>
                                                         )}
 
                                                         {bucket.is_flagged && (
                                                             <span
-                                                                className="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-rose-100 text-rose-900 text-xs font-bold border border-rose-300 whitespace-nowrap"
+                                                                className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 text-[11px] font-bold border border-rose-200 whitespace-nowrap"
                                                                 title={bucket.flag_reason || 'Photo/text mismatch flagged for review'}
                                                             >
                                                                 ⚠️ {bucket.flag_type === 'media_mismatch' ? 'Photo' : 'Flag'}
@@ -949,34 +962,58 @@ export function Tickets() {
                                                         )}
                                                         {bucket.potential_change && (
                                                             <span
-                                                                className="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-accent-100 text-accent-950 text-xs font-bold border border-accent-300 whitespace-nowrap"
+                                                                className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 text-[11px] font-bold border border-amber-300 whitespace-nowrap"
                                                                 title="Flagged Potential Change"
                                                             >
-                                                                ⚠️ CO
+                                                                CO
                                                             </span>
                                                         )}
 
                                                         {imageCount > 0 && (
                                                             <span
-                                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200 whitespace-nowrap"
+                                                                className="inline-flex items-center gap-0.5 text-slate-400 text-xs font-medium whitespace-nowrap"
                                                                 title={`${imageCount} photo${imageCount === 1 ? '' : 's'} attached`}
                                                             >
-                                                                <ImageIcon className="w-3 h-3 text-slate-500" />
+                                                                <ImageIcon className="w-3.5 h-3.5" />
                                                                 {imageCount}
                                                             </span>
                                                         )}
                                                         {audioCount > 0 && (
                                                             <span
-                                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200 whitespace-nowrap"
+                                                                className="inline-flex items-center gap-0.5 text-slate-400 text-xs font-medium whitespace-nowrap"
                                                                 title={`${audioCount} voice note${audioCount === 1 ? '' : 's'} attached`}
                                                             >
-                                                                <Mic className="w-3 h-3 text-slate-500" />
+                                                                <Mic className="w-3.5 h-3.5" />
                                                                 {audioCount}
                                                             </span>
                                                         )}
                                                     </div>
                                                 </div>
                                             </article>
+
+                                            {/* Mobile Inline Detail Panel directly under the selected row */}
+                                            {isSelected && !isDesktop && (
+                                                <div className="rounded-b-xl border-2 border-t border-primary-500 border-t-primary-200 bg-white overflow-hidden shadow-sm">
+                                                    <TicketDrawer
+                                                        bucket={bucket}
+                                                        isOpen={true}
+                                                        inline={true}
+                                                        onClose={() => setSelectedBucketId(null)}
+                                                        onEdit={() => handleEdit(bucket)}
+                                                        onSubmit={() => handleSubmit(bucket.id)}
+                                                        onReject={() => handleReject(bucket.id)}
+                                                        onToggleChange={() => handleTogglePotentialChange(bucket.id, bucket.potential_change)}
+                                                        onUpdateHours={(hours) => handleUpdateHours(bucket.id, hours)}
+                                                        onOverrideLocation={(status, note) => handleOverrideLocation(bucket.id, status, note)}
+                                                        onRequestLocationCheck={() => handleRequestLocationCheck(bucket.id)}
+                                                        hasPrev={hasPrevBucket}
+                                                        hasNext={hasNextBucket}
+                                                        onPrev={hasPrevBucket ? () => setSelectedBucketId(buckets[selectedIndex - 1].id) : undefined}
+                                                        onNext={hasNextBucket ? () => setSelectedBucketId(buckets[selectedIndex + 1].id) : undefined}
+                                                    />
+                                                </div>
+                                            )}
+                                        </div>
                                         );
                                     })}
                                 </div>
@@ -1023,11 +1060,11 @@ export function Tickets() {
                         )}
                     </div>
 
-                    {/* Right Pane: Docked Detail Panel with Full-Height Triangular Seam Pointer */}
-                    {selectedBucket && (
+                    {/* Desktop Right Pane (45% width): Docked Detail Panel with Full-Height Triangular Seam Pointer */}
+                    {selectedBucket && isDesktop && (
                         <div
                             ref={rightPaneRef}
-                            className="relative w-full lg:w-[48%] lg:min-w-[380px] lg:max-w-[600px] flex-shrink-0 flex flex-col min-h-0 lg:h-full"
+                            className="relative hidden lg:flex lg:w-[45%] lg:min-w-[360px] flex-shrink-0 flex-col min-h-0 lg:h-full"
                         >
                             {seamTriangle && (
                                 <div
@@ -1049,12 +1086,12 @@ export function Tickets() {
                                     >
                                         <polygon
                                             points={`0,1 ${seamTriangle.width - 1},${seamTriangle.height / 2} 0,${seamTriangle.height - 1}`}
-                                            fill="#FFF5EB"
+                                            fill="#E0EDFF"
                                         />
                                         <polyline
                                             points={`0,1 ${seamTriangle.width - 1},${seamTriangle.height / 2} 0,${seamTriangle.height - 1}`}
                                             fill="none"
-                                            stroke="#FFAE54"
+                                            stroke="#3478F6"
                                             strokeWidth="2"
                                             strokeLinejoin="round"
                                         />
