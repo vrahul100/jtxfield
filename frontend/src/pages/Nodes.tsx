@@ -10,6 +10,7 @@ interface Node {
     id: number;
     name: string;
     timezone?: string | null;
+    pricing_plan?: string | null;
     member_count: number;
     project_count: number;
     user_count: number;
@@ -333,6 +334,9 @@ export function Nodes() {
                                             <h3 className="text-xl font-semibold text-slate-900">
                                                 {node.name}
                                             </h3>
+                                            <span className="rounded-full bg-primary-50 border border-primary-200 px-2.5 py-0.5 text-xs font-bold capitalize text-primary-800">
+                                                {node.pricing_plan || 'starter'} plan
+                                            </span>
                                             {node.gps_site_check_enabled && (
                                                 <span className="badge-emerald">
                                                     <MapPin className="w-3 h-3" />

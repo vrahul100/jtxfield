@@ -2,6 +2,7 @@ import { Context } from 'hono';
 import { Sql } from 'postgres';
 import { getRequestBody } from '../utils/request.js';
 import { isValidIanaTimeZone, normalizeIanaTimeZone } from '../services/operationalMemory/timezones.js';
+import { isValidPricingPlan, PRICING_PLANS } from '../config/pricingPlans.js';
 
 /**
  * GET /api/nodes
@@ -43,10 +44,11 @@ export async function createNode(c: Context, sql: Sql) {
         }
 
         const timeZone = normalizeIanaTimeZone(body.timezone, 'UTC');
+        const pricingPlan = isValidPricingPlan(body.pricingPlan) ? body.pricingPlan : 'starter';
 
         const [node] = await sql`
-            INSERT INTO nodes (name, default_hourly_rate, timezone)
-            VALUES (${name}, ${defaultHourlyRate || '85.00'}, ${timeZone})
+            INSERT INTO nodes (name, default_hourly_rate, timezone, pricing_plan, pricing_plan_selected_at)
+            VALUES (${name}, ${defaultHourlyRate || '85.00'}, ${timeZone}, ${pricingPlan}, now())
             RETURNING *
         `;
 
@@ -96,6 +98,13 @@ export async function updateNode(c: Context, sql: Sql) {
             return c.json({ error: 'Invalid IANA timezone identifier' }, 400);
         }
 
+        const pricingPlan = body.pricingPlan !== undefined
+            ? (isValidPricingPlan(body.pricingPlan) ? body.pricingPlan : null)
+            : null;
+        if (body.pricingPlan !== undefined && pricingPlan === null) {
+            return c.json({ error: 'Invalid pricing plan. Choose starter, growth, or pro.' }, 400);
+        }
+
         const [node] = await sql`
             UPDATE nodes
             SET name = COALESCE(${name}, name),
@@ -104,7 +113,9 @@ export async function updateNode(c: Context, sql: Sql) {
                 gps_site_check_enabled = COALESCE(${gpsSiteCheckEnabled}, gps_site_check_enabled),
                 default_geofence_radius_m = COALESCE(${defaultGeofenceRadiusM}, default_geofence_radius_m),
                 location_retention_days = COALESCE(${locationRetentionDays}, location_retention_days),
-                chat_context_messages = COALESCE(${chatContextMessages}, chat_context_messages)
+                chat_context_messages = COALESCE(${chatContextMessages}, chat_context_messages),
+                pricing_plan = COALESCE(${pricingPlan}, pricing_plan),
+                pricing_plan_selected_at = CASE WHEN ${pricingPlan}::varchar IS NOT NULL THEN now() ELSE pricing_plan_selected_at END
             WHERE id = ${nodeId}
             RETURNING *
         `;
@@ -230,6 +241,101 @@ export async function updateGpsSettings(c: Context, sql: Sql) {
         });
     } catch (error) {
         console.error('[Nodes] Update GPS settings error:', error);
+        return c.json({ error: 'Internal server error' }, 500);
+    }
+}
+
+/**
+ * GET /api/settings/pricing
+ * Get the associated pricing plan for the authenticated OM's company (or SU's ?nodeId).
+ * No billing enforcement yet — purely associates a plan with the node.
+ */
+export async function getPricingSettings(c: Context, sql: Sql) {
+    try {
+        const user = c.get('user') as { role: string; nodeId?: number | null };
+        const qNodeId = c.req.query('nodeId');
+        const targetNodeId = user.role === 'SU' && qNodeId ? parseInt(qNodeId, 10) : user.nodeId;
+        if (!targetNodeId) {
+            return c.json({ error: 'No company selected' }, 400);
+        }
+
+        const [node] = await sql`
+            SELECT
+                n.id,
+                n.name,
+                n.pricing_plan,
+                n.pricing_plan_selected_at,
+                (
+                    SELECT COUNT(DISTINCT b.member_id)::int
+                    FROM buckets b
+                    WHERE b.node_id = n.id
+                      AND b.created_at >= now() - interval '30 days'
+                ) AS active_crew_30d,
+                (
+                    SELECT COUNT(*)::int
+                    FROM members m
+                    WHERE m.company_id = n.id
+                      AND m.status = 'active'
+                ) AS total_members
+            FROM nodes n
+            WHERE n.id = ${targetNodeId}
+            LIMIT 1
+        `;
+        if (!node) return c.json({ error: 'Company not found' }, 404);
+
+        const planId = isValidPricingPlan(node.pricing_plan) ? node.pricing_plan : 'starter';
+        return c.json({
+            nodeId: node.id,
+            companyName: node.name,
+            pricingPlan: planId,
+            pricingPlanSelectedAt: node.pricing_plan_selected_at,
+            activeCrew30d: Number(node.active_crew_30d ?? 0),
+            totalMembers: Number(node.total_members ?? 0),
+            enforced: false,
+            plans: PRICING_PLANS,
+        });
+    } catch (error) {
+        console.error('[Nodes] Get pricing settings error:', error);
+        return c.json({ error: 'Internal server error' }, 500);
+    }
+}
+
+/**
+ * PUT /api/settings/pricing
+ * Associate a pricing plan with the authenticated OM's company (or SU's nodeId).
+ */
+export async function updatePricingSettings(c: Context, sql: Sql) {
+    try {
+        const user = c.get('user') as { role: string; nodeId?: number | null };
+        const body = await getRequestBody(c);
+        const targetNodeId = user.role === 'SU' && body.nodeId ? Number(body.nodeId) : user.nodeId;
+        if (!targetNodeId) {
+            return c.json({ error: 'No company selected' }, 400);
+        }
+
+        const plan = body.pricingPlan;
+        if (!isValidPricingPlan(plan)) {
+            return c.json({ error: 'Invalid pricing plan. Choose starter, growth, or pro.' }, 400);
+        }
+
+        const [node] = await sql`
+            UPDATE nodes
+            SET pricing_plan = ${plan},
+                pricing_plan_selected_at = now()
+            WHERE id = ${targetNodeId}
+            RETURNING id, name, pricing_plan, pricing_plan_selected_at
+        `;
+        if (!node) return c.json({ error: 'Company not found' }, 404);
+
+        return c.json({
+            nodeId: node.id,
+            companyName: node.name,
+            pricingPlan: node.pricing_plan,
+            pricingPlanSelectedAt: node.pricing_plan_selected_at,
+            enforced: false,
+        });
+    } catch (error) {
+        console.error('[Nodes] Update pricing settings error:', error);
         return c.json({ error: 'Internal server error' }, 500);
     }
 }

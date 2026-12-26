@@ -1,6 +1,7 @@
 import type { Context } from 'hono';
 import type { Sql } from 'postgres';
 import { clearRateCardCache, reconcileTwilioUsageCosts } from '../services/costTracker.js';
+import { getPricingPlan } from '../config/pricingPlans.js';
 import { getRequestBody } from '../utils/request.js';
 
 function parseOptionalNodeId(raw: string | undefined): number | null {
@@ -32,7 +33,7 @@ export async function getCostSummary(c: Context, sql: Sql) {
         const startCond = startDate ? sql`AND e.created_at >= ${startDate}` : sql``;
         const endCond = endDate ? sql`AND e.created_at <= ${endDate}` : sql``;
 
-        const [[totals], byCategory, byDay, byCompany, [zeroLlmStats], [ticketCountRow], [activeWorkersRow]] = await Promise.all([
+        const [[totals], byCategory, byDay, byCompany, [zeroLlmStats], [ticketCountRow], [activeWorkersRow], [ticketPercentiles]] = await Promise.all([
             sql<{
                 total_cost_usd: string | number;
                 estimated_cost_usd: string | number;
@@ -41,6 +42,7 @@ export async function getCostSummary(c: Context, sql: Sql) {
                 conversation_count: number;
                 interaction_count: number;
                 messaging_cost_usd: string | number;
+                sms_cost_usd: string | number;
                 ai_cost_usd: string | number;
             }[]>`
                 SELECT
@@ -51,6 +53,7 @@ export async function getCostSummary(c: Context, sql: Sql) {
                     COUNT(DISTINCT e.conversation_id)::int AS conversation_count,
                     COUNT(DISTINCT e.interaction_id)::int AS interaction_count,
                     COALESCE(SUM(COALESCE(e.actual_cost_usd, e.estimated_cost_usd)) FILTER (WHERE e.provider = 'twilio'), 0)::numeric AS messaging_cost_usd,
+                    COALESCE(SUM(COALESCE(e.actual_cost_usd, e.estimated_cost_usd)) FILTER (WHERE e.provider = 'twilio' AND e.model_or_channel LIKE 'sms%'), 0)::numeric AS sms_cost_usd,
                     COALESCE(SUM(COALESCE(e.actual_cost_usd, e.estimated_cost_usd)) FILTER (WHERE e.provider <> 'twilio'), 0)::numeric AS ai_cost_usd
                 FROM usage_events e
                 WHERE 1=1 ${nodeCond} ${startCond} ${endCond}
@@ -99,6 +102,7 @@ export async function getCostSummary(c: Context, sql: Sql) {
             sql<{
                 node_id: number;
                 node_name: string | null;
+                pricing_plan: string | null;
                 conversation_count: number;
                 interaction_count: number;
                 total_cost_usd: string | number;
@@ -106,13 +110,14 @@ export async function getCostSummary(c: Context, sql: Sql) {
                 SELECT
                     e.node_id,
                     n.name AS node_name,
+                    n.pricing_plan,
                     COUNT(DISTINCT e.conversation_id)::int AS conversation_count,
                     COUNT(DISTINCT e.interaction_id)::int AS interaction_count,
                     COALESCE(SUM(COALESCE(e.actual_cost_usd, e.estimated_cost_usd)), 0)::numeric AS total_cost_usd
                 FROM usage_events e
                 LEFT JOIN nodes n ON n.id = e.node_id
                 WHERE 1=1 ${nodeCond} ${startCond} ${endCond}
-                GROUP BY e.node_id, n.name
+                GROUP BY e.node_id, n.name, n.pricing_plan
                 ORDER BY total_cost_usd DESC
             `,
             sql<{ total_interactions: number; zero_llm_interactions: number }[]>`
@@ -143,21 +148,62 @@ export async function getCostSummary(c: Context, sql: Sql) {
                 FROM usage_events e
                 WHERE e.member_id IS NOT NULL ${nodeCond} ${startCond} ${endCond}
             `,
+            sql<{ p50: string | number | null; p95: string | number | null }[]>`
+                WITH per_ticket AS (
+                    SELECT
+                        e.bucket_id,
+                        SUM(COALESCE(e.actual_cost_usd, e.estimated_cost_usd))::numeric AS ticket_cost
+                    FROM usage_events e
+                    WHERE e.bucket_id IS NOT NULL ${nodeCond} ${startCond} ${endCond}
+                    GROUP BY e.bucket_id
+                )
+                SELECT
+                    PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ticket_cost) AS p50,
+                    PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY ticket_cost) AS p95
+                FROM per_ticket
+            `,
         ]);
 
         const totalCostUsd = Number(totals?.total_cost_usd || 0);
+        const smsCostUsd = Number(totals?.sms_cost_usd || 0);
         const conversationCount = totals?.conversation_count || 0;
         const interactionCount = totals?.interaction_count || 0;
         const ticketCount = ticketCountRow?.count || 0;
         const activeWorkers = activeWorkersRow?.count || 0;
         const totalTurns = zeroLlmStats?.total_interactions || 0;
         const zeroLlmTurns = zeroLlmStats?.zero_llm_interactions || 0;
+        const periodDays = startDate && endDate
+            ? Math.max(1, Math.round((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)))
+            : 30;
+        const monthlyScale = 30 / periodDays;
+        const projectedMonthlyCostUsd = totalCostUsd * monthlyScale;
+        const avgCostPerWorkerUsd = activeWorkers > 0 ? totalCostUsd / activeWorkers : 0;
+        const estimatedCostPerWorkerMonthUsd = activeWorkers > 0 ? (projectedMonthlyCostUsd / activeWorkers) : 0;
+
+        const companiesWithPlans = byCompany.map(r => {
+            const plan = getPricingPlan(r.pricing_plan);
+            return {
+                nodeId: r.node_id,
+                nodeName: r.node_name || `Company #${r.node_id}`,
+                pricingPlan: plan.id,
+                planMonthlyUsd: plan.monthlyPriceUsd,
+                conversationCount: r.conversation_count,
+                interactionCount: r.interaction_count,
+                totalCostUsd: Number(Number(r.total_cost_usd || 0).toFixed(6)),
+            };
+        });
+
+        const estimatedMonthlyMrrUsd = companiesWithPlans.reduce((sum, r) => sum + r.planMonthlyUsd, 0);
+        const estimatedGrossMarginPct = estimatedMonthlyMrrUsd > 0
+            ? Number((((estimatedMonthlyMrrUsd - projectedMonthlyCostUsd) / estimatedMonthlyMrrUsd) * 100).toFixed(1))
+            : null;
 
         return c.json({
             summary: {
                 totalCostUsd: Number(totalCostUsd.toFixed(6)),
                 estimatedCostUsd: Number(Number(totals?.estimated_cost_usd || 0).toFixed(6)),
                 messagingCostUsd: Number(Number(totals?.messaging_cost_usd || 0).toFixed(6)),
+                smsCostUsd: Number(smsCostUsd.toFixed(6)),
                 aiCostUsd: Number(Number(totals?.ai_cost_usd || 0).toFixed(6)),
                 totalEvents: totals?.total_events || 0,
                 reconciledEvents: totals?.reconciled_events || 0,
@@ -165,10 +211,16 @@ export async function getCostSummary(c: Context, sql: Sql) {
                 interactionCount,
                 ticketCount,
                 activeWorkers,
+                periodDays,
                 avgCostPerConversationUsd: conversationCount > 0 ? Number((totalCostUsd / conversationCount).toFixed(6)) : 0,
                 avgCostPerInteractionUsd: interactionCount > 0 ? Number((totalCostUsd / interactionCount).toFixed(6)) : 0,
                 avgCostPerTicketUsd: ticketCount > 0 ? Number((totalCostUsd / ticketCount).toFixed(6)) : 0,
-                avgCostPerWorkerUsd: activeWorkers > 0 ? Number((totalCostUsd / activeWorkers).toFixed(6)) : 0,
+                p50CostPerTicketUsd: Number(Number(ticketPercentiles?.p50 || 0).toFixed(6)),
+                p95CostPerTicketUsd: Number(Number(ticketPercentiles?.p95 || 0).toFixed(6)),
+                avgCostPerWorkerUsd: Number(avgCostPerWorkerUsd.toFixed(6)),
+                estimatedCostPerWorkerMonthUsd: Number(estimatedCostPerWorkerMonthUsd.toFixed(6)),
+                estimatedMonthlyMrrUsd,
+                estimatedGrossMarginPct,
                 zeroLlmTurnRate: totalTurns > 0 ? Number(((zeroLlmTurns / totalTurns) * 100).toFixed(1)) : 100,
             },
             byCategory: byCategory.map(r => ({
@@ -187,13 +239,7 @@ export async function getCostSummary(c: Context, sql: Sql) {
                 aiCostUsd: Number(Number(r.ai_cost_usd || 0).toFixed(6)),
                 interactionCount: r.interaction_count,
             })),
-            byCompany: byCompany.map(r => ({
-                nodeId: r.node_id,
-                nodeName: r.node_name || `Company #${r.node_id}`,
-                conversationCount: r.conversation_count,
-                interactionCount: r.interaction_count,
-                totalCostUsd: Number(Number(r.total_cost_usd || 0).toFixed(6)),
-            })),
+            byCompany: companiesWithPlans,
         });
     } catch (error) {
         console.error('[Costs] Summary error:', error);

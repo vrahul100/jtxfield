@@ -21,6 +21,7 @@ interface CostSummaryResponse {
         totalCostUsd: number;
         estimatedCostUsd: number;
         messagingCostUsd: number;
+        smsCostUsd?: number;
         aiCostUsd: number;
         totalEvents: number;
         reconciledEvents: number;
@@ -28,10 +29,16 @@ interface CostSummaryResponse {
         interactionCount: number;
         ticketCount: number;
         activeWorkers: number;
+        periodDays?: number;
         avgCostPerConversationUsd: number;
         avgCostPerInteractionUsd: number;
         avgCostPerTicketUsd: number;
+        p50CostPerTicketUsd?: number;
+        p95CostPerTicketUsd?: number;
         avgCostPerWorkerUsd: number;
+        estimatedCostPerWorkerMonthUsd?: number;
+        estimatedMonthlyMrrUsd?: number;
+        estimatedGrossMarginPct?: number | null;
         zeroLlmTurnRate: number;
     };
     byCategory: Array<{
@@ -53,6 +60,8 @@ interface CostSummaryResponse {
     byCompany: Array<{
         nodeId: number;
         nodeName: string;
+        pricingPlan?: string;
+        planMonthlyUsd?: number;
         conversationCount: number;
         interactionCount: number;
         totalCostUsd: number;
@@ -412,6 +421,77 @@ export function Costs() {
                         <div className="mt-2 text-2xl font-bold text-emerald-700">{s?.zeroLlmTurnRate ?? 100}%</div>
                         <div className="mt-1 text-xs text-slate-500">
                             {s?.reconciledEvents ?? 0}/{s?.totalEvents ?? 0} exact/reconciled
+                        </div>
+                    </div>
+                </div>
+
+                {/* Unit Economics & Margin Card */}
+                <div className="rounded-xl border border-primary-200 bg-white p-4 sm:p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <div>
+                            <h2 className="text-sm font-bold text-primary-950">Unit Economics &amp; Estimated Margin</h2>
+                            <p className="text-xs text-slate-500">
+                                Normalized to 30 days ({s?.periodDays ?? rangeDays}d window). Plans are associated per company (not enforced yet).
+                            </p>
+                        </div>
+                        {(s?.smsCostUsd ?? 0) > 0 && (
+                            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
+                                SMS spend: {fmtUsd(s?.smsCostUsd ?? 0)}
+                            </span>
+                        )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3">
+                            <div className="text-xs font-semibold text-slate-500">Cost / Active Worker-Month</div>
+                            <div className="mt-1 text-xl font-bold text-slate-900">
+                                {fmtUsd(s?.estimatedCostPerWorkerMonthUsd ?? s?.avgCostPerWorkerUsd ?? 0)}
+                            </div>
+                            <div className="mt-0.5 text-xs text-slate-500">
+                                {s?.activeWorkers ?? 0} active worker{(s?.activeWorkers ?? 0) === 1 ? '' : 's'}
+                            </div>
+                        </div>
+
+                        <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3">
+                            <div className="text-xs font-semibold text-slate-500">Cost / Ticket (P50 · P95)</div>
+                            <div className="mt-1 text-xl font-bold text-slate-900">
+                                {fmtUsd(s?.p50CostPerTicketUsd ?? 0)}
+                                <span className="text-sm font-medium text-slate-500"> · {fmtUsd(s?.p95CostPerTicketUsd ?? 0)}</span>
+                            </div>
+                            <div className="mt-0.5 text-xs text-slate-500">
+                                Avg {fmtUsd(s?.avgCostPerTicketUsd ?? 0)} across {s?.ticketCount ?? 0} tickets
+                            </div>
+                        </div>
+
+                        <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3">
+                            <div className="text-xs font-semibold text-slate-500">Associated Plan MRR</div>
+                            <div className="mt-1 text-xl font-bold text-slate-900">
+                                ${(s?.estimatedMonthlyMrrUsd ?? 0).toLocaleString()}
+                                <span className="text-xs font-medium text-slate-500"> / mo</span>
+                            </div>
+                            <div className="mt-0.5 text-xs text-slate-500">
+                                {summaryData?.byCompany.length ?? 0} active compan{(summaryData?.byCompany.length ?? 0) === 1 ? 'y' : 'ies'}
+                            </div>
+                        </div>
+
+                        <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3">
+                            <div className="text-xs font-semibold text-slate-500">Est. Gross Margin</div>
+                            <div
+                                className={`mt-1 text-xl font-bold ${
+                                    (s?.estimatedGrossMarginPct ?? 0) >= 75
+                                        ? 'text-emerald-700'
+                                        : (s?.estimatedGrossMarginPct ?? 0) >= 50
+                                          ? 'text-amber-700'
+                                          : 'text-rose-700'
+                                }`}
+                            >
+                                {s?.estimatedGrossMarginPct !== null && s?.estimatedGrossMarginPct !== undefined
+                                    ? `${s.estimatedGrossMarginPct}%`
+                                    : '—'}
+                            </div>
+                            <div className="mt-0.5 text-xs text-slate-500">
+                                Twilio {s?.totalCostUsd ? Math.round(((s.messagingCostUsd ?? 0) / s.totalCostUsd) * 100) : 0}% · AI{' '}
+                                {s?.totalCostUsd ? Math.round(((s.aiCostUsd ?? 0) / s.totalCostUsd) * 100) : 0}%
+                            </div>
                         </div>
                     </div>
                 </div>

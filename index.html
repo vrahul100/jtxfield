@@ -16,12 +16,16 @@ if (location.protocol === 'file:') {
 <link rel="icon" href="/jlogo.png">
 <style>
 *{box-sizing:border-box}
+html{scroll-behavior:smooth}
 :root{--ink:#002e65;--orange:#ff6b00;--line:#d5e1f0;--muted:#435975}
 body{margin:0;background:#fff;color:var(--ink);font:16px Roboto,system-ui,-apple-system,sans-serif}
-.page{width:min(88%,1240px);margin:auto;min-height:100svh;display:grid;grid-template-rows:auto 1fr auto}
-header,footer,.brand,.login,.cta,.meta,.ticket-top,.summary,nav{display:flex;align-items:center}
+.page{width:min(88%,1240px);margin:auto;min-height:100svh;display:grid;grid-template-rows:auto 1fr auto auto}
+header,footer,.brand,.login,.cta,.meta,.ticket-top,.summary,nav,.header-actions{display:flex;align-items:center}
 header,footer,.ticket-top,.summary{justify-content:space-between}
 header{padding:clamp(14px,3.4svh,36px) 0;border-bottom:1px solid var(--line)}
+.header-actions{gap:clamp(12px,2vw,24px)}
+.header-link{font-size:15px;font-weight:600;color:var(--ink);padding:8px 4px}
+.header-link:hover{color:var(--orange)}
 a{color:inherit;text-decoration:none}
 a:focus-visible{outline:3px solid #126bb5;outline-offset:5px}
 .brand{position:relative;overflow:hidden;width:clamp(96px,16svh,146px);aspect-ratio:2.66}
@@ -89,6 +93,32 @@ h2{font-size:clamp(21px,1.9vw,29px);margin:14px 0 5px;letter-spacing:-.045em}
   .thread[aria-hidden="false"] .receipt{animation-delay:4.7s}
 }
 footer{padding:clamp(14px,3svh,30px) 0;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
+.pricing{padding:clamp(44px,8svh,88px) 0 clamp(36px,6svh,72px);border-top:1px solid var(--line)}
+.pricing-head{max-width:640px;margin-bottom:clamp(24px,4svh,40px)}
+.pricing-head h2{font-size:clamp(30px,3.6vw,46px);margin:.3em 0 .25em;letter-spacing:-.04em;line-height:1.08}
+.pricing-head h2 span{color:var(--orange)}
+.pricing-head p{font-size:clamp(15px,1.2vw,18px);line-height:1.5;color:var(--muted)}
+.plans{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;align-items:stretch}
+.plan{position:relative;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:18px;padding:clamp(20px,2.2vw,30px);background:#fff;box-shadow:0 4px 16px #002e6508}
+.plan.featured{border:2px solid var(--orange);box-shadow:0 12px 30px #ff6b001a}
+.plan-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
+.plan-top h3{margin:0;font-size:22px;letter-spacing:-.02em;color:var(--ink)}
+.plan-badge{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.8px;background:#fff0e5;color:#a34200;padding:4px 9px;border-radius:999px}
+.plan-tag{font-size:14px;color:var(--muted);line-height:1.4;min-height:2.8em}
+.plan-price{display:flex;align-items:baseline;gap:6px;margin:18px 0 4px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.plan-price strong{font-size:clamp(36px,3.2vw,44px);letter-spacing:-.04em;color:var(--ink)}
+.plan-price span{font-size:14px;color:var(--muted);font-weight:500}
+.plan-crew{font-size:13px;font-weight:700;color:#1249b4;margin:12px 0 14px}
+.plan ul{list-style:none;padding:0;margin:0 0 22px;display:grid;gap:10px;flex:1;font-size:14px;line-height:1.4;color:#274060}
+.plan li{display:flex;align-items:flex-start;gap:9px}
+.plan li svg{flex:none;color:#059669;margin-top:2px}
+.plan-cta{display:flex;align-items:center;justify-content:center;gap:8px;padding:12px 16px;border-radius:10px;font-weight:700;font-size:15px;border:1px solid var(--ink);color:var(--ink);background:#fff}
+.plan-cta:hover{background:#eff6ff}
+.plan.featured .plan-cta{background:linear-gradient(175deg,#ffb451,#ff8a1f 48%,#ff7610);border:none;color:#082447;box-shadow:inset 0 1px 1px #fff9,0 4px 12px #ff6b0033}
+.plan.featured .plan-cta:hover{filter:brightness(1.05)}
+.pricing-note{margin-top:22px;padding:13px 18px;border-radius:12px;background:#f4f8fd;border:1px solid var(--line);color:var(--muted);font-size:13px;line-height:1.45;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}
+.pricing-note strong{color:var(--ink)}
+@media(max-width:900px){.plans{grid-template-columns:1fr}}
 nav{gap:25px}
 nav a:hover{text-decoration:underline}
 @media(max-width:800px) and (orientation:portrait){
@@ -160,7 +190,10 @@ header,footer{padding:5px 0}main{gap:8px;padding:4px 0}.intro p+p{margin-top:.35
 <div class="page">
 <header>
   <div class="brand"><img src="/logo.jpg" alt="Jentyx"></div>
-  <a class="login" href="/login">Log in <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg></a>
+  <div class="header-actions">
+    <a class="header-link" href="#pricing">Pricing</a>
+    <a class="login" href="/login">Log in <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg></a>
+  </div>
 </header>
 <main>
   <section>
@@ -256,6 +289,58 @@ header,footer{padding:5px 0}main{gap:8px;padding:4px 0}.intro p+p{margin-top:.35
     </div>
   </section>
 </main>
+<section id="pricing" class="pricing" aria-labelledby="pricing-title">
+  <div class="pricing-head">
+    <div class="kicker">Simple pricing</div>
+    <h2 id="pricing-title">Flat monthly plans.<br><span>Zero message metering.</span></h2>
+    <p>Crew never hesitate to send photos, voice notes, or change-order proof — one captured change order pays for the whole year.</p>
+  </div>
+  <div class="plans">
+    <article class="plan">
+      <div class="plan-top"><h3>Starter</h3></div>
+      <p class="plan-tag">For small crews getting off paper &amp; group texts.</p>
+      <div class="plan-price"><strong>$149</strong><span>/ month</span></div>
+      <div class="plan-crew">Up to 10 active crew members</div>
+      <ul>
+        <li><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg>Foreman &amp; office manager included</li>
+        <li><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg>WhatsApp voice, photo &amp; Spanglish logging</li>
+        <li><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg>Daily end-of-day recaps &amp; live site goals</li>
+        <li><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg>Soft fair-use: 500 msgs / active worker / mo</li>
+      </ul>
+      <a class="plan-cta" href="/signup">Get started</a>
+    </article>
+    <article class="plan featured">
+      <div class="plan-top"><h3>Growth</h3><span class="plan-badge">Recommended</span></div>
+      <p class="plan-tag">For multi-site teams protecting hours &amp; scope.</p>
+      <div class="plan-price"><strong>$299</strong><span>/ month</span></div>
+      <div class="plan-crew">Up to 25 active crew members</div>
+      <ul>
+        <li><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg>Everything in Starter</li>
+        <li><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg>GPS site checks &amp; photo/text mismatch alerts</li>
+        <li><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg>Multi-site operational memory</li>
+        <li><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg>Smart follow-ups &amp; escalation nudges</li>
+      </ul>
+      <a class="plan-cta" href="/signup">Start with Growth</a>
+    </article>
+    <article class="plan">
+      <div class="plan-top"><h3>Pro</h3></div>
+      <p class="plan-tag">For established contractors capturing every CO.</p>
+      <div class="plan-price"><strong>$499</strong><span>/ month</span></div>
+      <div class="plan-crew">Up to 50 active crew members</div>
+      <ul>
+        <li><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg>Everything in Growth</li>
+        <li><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg>Unlimited office manager seats</li>
+        <li><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg>Change Order (CO) packets &amp; client PDFs</li>
+        <li><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg>Payroll-ready CSV/ERP exports &amp; priority support</li>
+      </ul>
+      <a class="plan-cta" href="/signup">Get started</a>
+    </article>
+  </div>
+  <div class="pricing-note">
+    <span><strong>Early access:</strong> No credit card required and plan limits are not enforced yet.</span>
+    <span>Seasonal crews? Ask about <strong>$79/mo base + $12–$15/active worker</strong>.</span>
+  </div>
+</section>
 <footer><span>© 2026 Jentyx</span><nav aria-label="Legal"><a href="/legal/terms">Terms of Service</a><a href="/legal/privacy">Privacy Policy</a></nav></footer>
 </div>
 <script>

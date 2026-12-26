@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { BadgeDollarSign, Building2, ChartBar, Clock, Coins, FileText, Settings2, Shield } from 'lucide-react';
+import { BadgeDollarSign, Building2, ChartBar, Clock, Coins, CreditCard, FileText, Settings2, Shield } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
 import { fieldLinks } from './FieldNav';
@@ -15,6 +15,7 @@ const officeLinks = [
     { to: '/copackets', label: 'Change orders', icon: FileText },
     { to: '/rate-card', label: 'Rate card', icon: BadgeDollarSign },
     { to: '/reports', label: 'Reports', icon: ChartBar },
+    { to: '/pricing', label: 'Pricing', icon: CreditCard },
     { to: '/integrations', label: 'Integrations', icon: Settings2 },
 ];
 

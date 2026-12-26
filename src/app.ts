@@ -24,7 +24,7 @@ import { getCurrentLegalMetadata } from './controllers/legal.js'
 import { getWorklog, getWorklogById, approveBucket, updateBucket, rejectBucket } from './controllers/worklog.js'
 import { getMembers, approveMember, inviteMember, updateMember, deleteMember, resendConfirmation } from './controllers/members.js'
 import { updateSiteForeman, getProjects, createProject, updateProject, deleteProject, getProjectSummary, getProjectTimeline, generateProjectDailyRollup } from './controllers/projects.js'
-import { getNodes, createNode, updateNode, deleteNode, getGpsSettings, updateGpsSettings } from './controllers/nodes.js'
+import { getNodes, createNode, updateNode, deleteNode, getGpsSettings, updateGpsSettings, getPricingSettings, updatePricingSettings } from './controllers/nodes.js'
 import { getUsersList, createNewUser, updateUserInfo, deleteUser } from './controllers/users.js'
 import { getSummaryReport, getHeaderStats } from './controllers/reports.js'
 import { getTransactions, updateTransaction } from './controllers/transactions.js'
@@ -152,6 +152,8 @@ export const createApp = (sql: Sql) => {
     app.delete('/api/nodes/:id', requireSU(sql), (c) => deleteNode(c, sql))
     app.get('/api/settings/gps', requireOM(sql), (c) => getGpsSettings(c, sql))
     app.put('/api/settings/gps', requireOM(sql), (c) => updateGpsSettings(c, sql))
+    app.get('/api/settings/pricing', requireOM(sql), (c) => getPricingSettings(c, sql))
+    app.put('/api/settings/pricing', requireOM(sql), (c) => updatePricingSettings(c, sql))
 
     // 7. USERS API (SU only)
     app.get('/api/users', requireSU(sql), (c) => getUsersList(c, sql))
