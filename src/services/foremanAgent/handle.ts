@@ -807,7 +807,7 @@ export async function enqueueWorkerRelay(
     groupId?: string,
 ): Promise<OutboundIntent | null> {
     const scope = relayScope(input.foreman.company_id, input.foreman.id);
-    const releaseAt = isQuietHours(timeZone, now) ? nextQuietHoursRelease(timeZone, now) : now;
+    const releaseAt = now;
     const expiresAt = new Date(releaseAt.getTime() + 8 * 60 * 60 * 1000).toISOString();
     const storage = new PostgresHarnessStorage(input.sql);
     return storage.withTransaction(async (transaction, tx) => {

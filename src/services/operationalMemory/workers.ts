@@ -108,20 +108,6 @@ export async function processDueSiteFollowups(
             continue;
         }
 
-        // Respect quiet hours (18:00–06:29 local): hold & release at next 06:30 local
-        if (isQuietHours(effectiveTz, now)) {
-            const releaseAt = nextQuietHoursRelease(effectiveTz, now);
-            await sql`
-                UPDATE site_followups
-                SET status = 'held',
-                    due_at = ${releaseAt.toISOString()},
-                    outcome_note = 'Held for quiet hours'
-                WHERE id = ${row.id}
-            `;
-            result.held += 1;
-            continue;
-        }
-
         const coordinatorId = row.requested_by_member_id ?? recipientId;
         const purpose = row.action_kind === 'remind_foreman' || row.action_kind === 'confirm_delivery'
             ? 'planning'

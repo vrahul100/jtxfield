@@ -401,25 +401,9 @@ describe('M4 Harness Policy, Channel Adapters, Translation & Tick Service', () =
             }],
         });
 
-        // 23:00 tick: held during quiet hours until 06:30
+        // 23:00 tick: dispatches immediately (no quiet-hours hold), translates & sends localized ES template
         const nightTick = await tick();
         expect(nightTick.tenants[0].dispatched).toEqual([{
-            effectKey: 'job:102:delivery:202',
-            status: 'deferred',
-            reason: 'quiet_hours',
-            retryAt: '2026-11-26T06:30:00.000Z',
-        }]);
-        expect(sentFreeform).toHaveLength(0);
-        expect(sentTemplates).toHaveLength(0);
-
-        const [heldDelivery] = await storage.listDeliveries(fixture.cityHall, 102);
-        expect(heldDelivery.status).toBe('HELD');
-        expect(heldDelivery.releaseAt).toBe('2026-11-26T06:30:00.000Z');
-
-        // 06:30 morning tick: job still valid until 07:00, freeform window closed -> localized ES template sent
-        tickTime = '2026-11-26T06:30:00.000Z';
-        const morningTick = await tick();
-        expect(morningTick.tenants[0].dispatched).toEqual([{
             effectKey: 'job:102:delivery:202',
             status: 'accepted',
             providerMessageId: 'SM_TEMPLATE_0630',
@@ -765,7 +749,7 @@ describe('M4 Harness Policy, Channel Adapters, Translation & Tick Service', () =
         ]);
         expect(sentFreeform).toHaveLength(1);
 
-        // 2) 18:15 PST (2026-11-26T02:15:00.000Z) -> quiet hours in LA -> deferred to 06:30 PST (2026-11-26T14:30:00.000Z)
+        // 2) 18:15 PST (2026-11-26T02:15:00.000Z) -> quiet hours removed, dispatches immediately
         await storage.enqueue({
             ...fixture.reminder,
             effectKey: 'la-quiet-1815',
@@ -776,21 +760,7 @@ describe('M4 Harness Policy, Channel Adapters, Translation & Tick Service', () =
         });
         tickTime = '2026-11-26T02:15:00.000Z';
         const duringEveningQuiet = await runLaTick();
-        expect(duringEveningQuiet.tenants[0].dispatched).toEqual([{
-            effectKey: 'la-quiet-1815',
-            status: 'deferred',
-            reason: 'quiet_hours',
-            retryAt: '2026-11-26T14:30:00.000Z',
-        }]);
-        expect(sentFreeform).toHaveLength(1);
-
-        // 3) 06:29 PST (2026-11-26T14:29:00.000Z) -> still held; 06:30 PST (2026-11-26T14:30:00.000Z) -> released!
-        tickTime = '2026-11-26T14:29:00.000Z';
-        expect((await runLaTick()).tenants[0].dispatched).toEqual([]);
-        expect(sentFreeform).toHaveLength(1);
-
-        tickTime = '2026-11-26T14:30:00.000Z';
-        expect((await runLaTick()).tenants[0].dispatched).toMatchObject([
+        expect(duringEveningQuiet.tenants[0].dispatched).toMatchObject([
             { effectKey: 'la-quiet-1815', status: 'accepted' },
         ]);
         expect(sentFreeform).toHaveLength(2);

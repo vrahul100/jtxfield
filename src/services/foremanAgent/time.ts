@@ -58,11 +58,9 @@ export function zonedHourMinute(timeZone: string, now = new Date()): { hour: num
     return { hour, minute: Number(parts.minute) };
 }
 
-/** 6:00 PM through 6:29 AM local. Inbound still processes; outbound to workers waits. */
-export function isQuietHours(timeZone: string, now = new Date()): boolean {
-    const { hour, minute } = zonedHourMinute(timeZone, now);
-    const mins = hour * 60 + minute;
-    return mins >= 18 * 60 || mins < 6 * 60 + 30;
+/** Quiet hours disabled — outbound relays and follow-ups dispatch immediately. */
+export function isQuietHours(_timeZone: string, _now = new Date()): boolean {
+    return false;
 }
 
 /** WhatsApp freeform replies only deliver inside the 24-hour customer-care window. */

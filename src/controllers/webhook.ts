@@ -271,26 +271,27 @@ Your message has been saved. An admin will add you to your project soon!`;
   }, async () => {
   const reply = async (message: string) => {
     if (message) {
-      await recordUsageEvent({
+      // Telemetry & conversation history run non-blocking so TwiML returns immediately.
+      void recordUsageEvent({
         category: 'messaging_out',
         provider: 'twilio',
         modelOrChannel: normalized.source === 'whatsapp' ? 'whatsapp_session' : 'sms_segment',
         inputUnits: normalized.source === 'sms' ? estimateSmsSegments(message) : 1,
         metadata: { channel: normalized.source, kind: 'twiml' },
-      });
-      await recordOutboundMessage(sql, {
+      }).catch(() => {});
+      void recordOutboundMessage(sql, {
         nodeId: member.company_id,
         memberId: member.id,
         channel: normalized.source,
         body: message,
-      });
-      await recordConversationTurn(sql, {
+      }).catch(() => {});
+      void recordConversationTurn(sql, {
         nodeId: member.company_id,
         memberId: member.id,
         role: 'assistant',
         surface: normalized.source,
         text: message,
-      });
+      }).catch(() => {});
     }
     return c.text(
       message ? `<Response><Message>${escapeXml(message)}</Message></Response>` : '<Response></Response>',
@@ -322,18 +323,20 @@ Your message has been saved. An admin will add you to your project soon!`;
     turnAt = stored.receipt.receivedAt;
   }
 
-  // Meter inbound Twilio message (idempotent on MessageSid)
+  // Meter inbound Twilio message & touch last_inbound_at non-blocking so routing starts immediately.
   const inboundSegments = Math.max(1, parseInt(String(body.NumSegments || '1'), 10) || 1);
-  await recordUsageEvent({
+  void recordUsageEvent({
     category: 'messaging_in',
     provider: 'twilio',
     modelOrChannel: normalized.source === 'whatsapp' ? 'whatsapp_inbound' : 'sms_inbound',
     providerRef: messageSid,
     inputUnits: normalized.source === 'sms' ? inboundSegments : 1,
     metadata: { channel: normalized.source, mediaCount: imageUrls.length + audioUrls.length },
-  });
-  await sql`UPDATE members SET last_inbound_at = GREATEST(last_inbound_at, ${turnAt}::timestamptz)
-    WHERE id = ${member.id} AND company_id = ${member.company_id} AND status = 'active'`;
+  }).catch(() => {});
+  void Promise.resolve(
+    sql`UPDATE members SET last_inbound_at = GREATEST(last_inbound_at, ${turnAt}::timestamptz)
+      WHERE id = ${member.id} AND company_id = ${member.company_id} AND status = 'active'`,
+  ).catch(() => {});
 
   if (joinRequest) {
     if (messageSid) await storage.completeReceipt(tenant, source, '');
@@ -422,6 +425,29 @@ Your message has been saved. An admin will add you to your project soon!`;
     }, null));
   }
 
+  // Pre-load node timezone & active projects in parallel once per turn and reuse across
+  // Whisper prompt hints, chat tools, and System 0 / Jev routing.
+  let cachedNodeTimezone: string | null | undefined;
+  let cachedProjects: Array<{ id: number; name: string; foreman_id: number | null }> | undefined;
+  const loadTurnContext = async () => {
+    if (cachedNodeTimezone !== undefined && cachedProjects !== undefined) return;
+    try {
+      const [tzRows, projRows] = await Promise.all([
+        sql<{ timezone: string | null }[]>`SELECT timezone FROM nodes WHERE id = ${member.company_id}`,
+        sql<{ id: number; name: string; foreman_id: number | null }[]>`
+          SELECT id, name, foreman_id
+          FROM projects
+          WHERE node_id = ${member.company_id} AND is_active = true AND NOT is_inbox
+          ORDER BY id
+        `,
+      ]);
+      cachedNodeTimezone = tzRows[0]?.timezone ?? null;
+      cachedProjects = projRows;
+    } catch {
+      // Non-fatal in lightweight test mocks
+    }
+  };
+
   // 6a. Transcribe a standalone voice note up front so its content can be interpreted
   //     as the turn's text. Pass active project names as a Whisper prompt hint so short
   //     acronyms (e.g. "RV") and site/trade terms ("masonry", "Hillsdale") transcribe accurately.
@@ -430,19 +456,11 @@ Your message has been saved. An admin will add you to your project soon!`;
     const firstAudioMedia = normalized.media.find((m) => m.contentType.startsWith('audio/'));
     const audioMime = firstAudioMedia?.contentType || 'audio/ogg';
     let whisperPrompt: string | undefined;
-    try {
-      const siteRows = await sql<{ name: string }[]>`
-        SELECT name FROM projects
-        WHERE node_id = ${member.company_id} AND is_active IS TRUE AND is_inbox IS NOT TRUE
-        ORDER BY name ASC LIMIT 12
-      `;
-      const siteNames = siteRows.map((r) => r.name).filter(Boolean).join(', ');
-      whisperPrompt = siteNames
-        ? `Construction field work log. Active projects: ${siteNames}. Terms: ticket, hours, masonry, drywall, rebar, electrical, plumbing, framing, concrete.`
-        : 'Construction field work log. Terms: ticket, hours, masonry, drywall, rebar, electrical, plumbing, framing, concrete.';
-    } catch {
-      // Non-fatal in lightweight test mocks
-    }
+    await loadTurnContext();
+    const siteNames = (cachedProjects ?? []).slice(0, 12).map((r) => r.name).filter(Boolean).join(', ');
+    whisperPrompt = siteNames
+      ? `Construction field work log. Active projects: ${siteNames}. Terms: ticket, hours, masonry, drywall, rebar, electrical, plumbing, framing, concrete.`
+      : 'Construction field work log. Terms: ticket, hours, masonry, drywall, rebar, electrical, plumbing, framing, concrete.';
     voiceTranscript = await transcribeAudio(audioUrls[0], audioMime, twilioAuthHeader(audioUrls[0]), whisperPrompt);
     console.log(`[WEBHOOK] Standalone voice transcript: "${voiceTranscript}"`);
   }
@@ -451,20 +469,20 @@ Your message has been saved. An admin will add you to your project soon!`;
   const intentText = wordsToDigits((normalized.text.trim() || voiceTranscript || '').trim());
   const hasVisualMedia = imageUrls.length > 0;
 
-  // Record user turn into rolling conversation memory (captures voice transcripts & photo tags)
+  // Record user turn into rolling conversation memory non-blocking (captures voice transcripts & photo tags)
   const memoryUserText = [
     voiceTranscript ? `[voice] ${voiceTranscript}` : normalized.text.trim(),
     hasVisualMedia ? `[${imageUrls.length} photo${imageUrls.length > 1 ? 's' : ''}]` : '',
     normalized.location ? `[location pin: ${normalized.location.latitude.toFixed(4)},${normalized.location.longitude.toFixed(4)}]` : '',
   ].filter(Boolean).join(' ');
   if (memoryUserText) {
-    await recordConversationTurn(sql, {
+    void recordConversationTurn(sql, {
       nodeId: member.company_id,
       memberId: member.id,
       role: 'user',
       surface: normalized.source,
       text: memoryUserText,
-    });
+    }).catch(() => {});
   }
 
   // 6a-2. Registered Chat Tools (confirmations/pins, translate, language, self-service,
@@ -482,8 +500,8 @@ Your message has been saved. An admin will add you to your project soon!`;
   if (toolOutcome.handled) {
     // Lane 1 escape: clear any stale disambiguation prompt so an interleaved command never leaves a ghost menu.
     try {
-      const [nodeTz] = await sql<{ timezone: string | null }[]>`SELECT timezone FROM nodes WHERE id = ${member.company_id}`;
-      const sessionDate = zonedDayBounds(nodeTz?.timezone || 'UTC', new Date(turnAt)).label;
+      await loadTurnContext();
+      const sessionDate = zonedDayBounds(cachedNodeTimezone || 'UTC', new Date(turnAt)).label;
       const existingSession = await storage.getSession({ ...tenant, memberId: member.id, sessionDate });
       const pt = existingSession?.pendingTurn && typeof existingSession.pendingTurn === 'object' && !Array.isArray(existingSession.pendingTurn)
         ? (existingSession.pendingTurn as Record<string, unknown>)
@@ -506,6 +524,7 @@ Your message has been saved. An admin will add you to your project soon!`;
   let jevWorkLogVerified: boolean | undefined;
   let effectiveCrewText = intentText;
   if (intentText && !hasVisualMedia && !replyToProviderId) {
+    await loadTurnContext();
     const preRoute = await evaluateSystem0AndJev({
       sql,
       storage,
@@ -515,6 +534,8 @@ Your message has been saved. An admin will add you to your project soon!`;
       intentText,
       turnAt,
       completeReceipt: Boolean(messageSid),
+      nodeTimezone: cachedNodeTimezone,
+      projectRows: cachedProjects,
     });
     jevWorkLogVerified = preRoute.jevWorkLogVerified;
     if (preRoute.resumedCrewText) {
@@ -742,14 +763,18 @@ export async function evaluateSystem0AndJev(input: {
   intentText: string;
   turnAt: string;
   completeReceipt?: boolean;
+  nodeTimezone?: string | null;
+  projectRows?: Array<{ id: number; name: string; foreman_id: number | null }>;
 }): Promise<System0AndJevResult> {
   const { sql, storage, tenant, source, member, intentText, turnAt } = input;
   const shouldComplete = input.completeReceipt !== false;
 
-  const [nodeRow] = await sql<{ timezone: string | null }[]>`
-    SELECT timezone FROM nodes WHERE id = ${member.company_id}
-  `;
-  const dayBounds = zonedDayBounds(nodeRow?.timezone || 'UTC', new Date(turnAt));
+  const nodeTimezone = input.nodeTimezone !== undefined
+    ? input.nodeTimezone
+    : (await sql<{ timezone: string | null }[]>`
+        SELECT timezone FROM nodes WHERE id = ${member.company_id}
+      `)[0]?.timezone ?? null;
+  const dayBounds = zonedDayBounds(nodeTimezone || 'UTC', new Date(turnAt));
   const [rosterRows, bucketRows, projectRows, session] = await Promise.all([
     sql<{
       id: number;
@@ -780,12 +805,14 @@ export async function evaluateSystem0AndJev(input: {
       ORDER BY id DESC
       LIMIT 20
     `,
-    sql<{ id: number; name: string; foreman_id: number | null }[]>`
-      SELECT id, name, foreman_id
-      FROM projects
-      WHERE node_id = ${member.company_id} AND is_active = true AND NOT is_inbox
-      ORDER BY id
-    `,
+    input.projectRows
+      ? Promise.resolve(input.projectRows)
+      : sql<{ id: number; name: string; foreman_id: number | null }[]>`
+          SELECT id, name, foreman_id
+          FROM projects
+          WHERE node_id = ${member.company_id} AND is_active = true AND NOT is_inbox
+          ORDER BY id
+        `,
     storage.getSession({ ...tenant, memberId: member.id, sessionDate: dayBounds.label }),
   ]);
 

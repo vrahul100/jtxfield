@@ -420,16 +420,10 @@ export function createConstructionDispatchPolicy(
             }
         }
 
-        // 4. Node-local quiet hours (18:00–06:29)
+        // 4. Resolve node-local timezone for shift caps
         const timeZone = options.resolveTimeZone
             ? await options.resolveTimeZone(intent)
             : (options.timeZone ?? 'UTC');
-
-        const bypassQuietHours = options.isCriticalUrgency?.(intent) === true;
-        if (!bypassQuietHours && QUIET_HOURS_GATED_PURPOSES.has(intent.purpose) && isQuietHours(timeZone, now)) {
-            const releaseAt = nextQuietHoursRelease(timeZone, now);
-            return { kind: 'defer', until: releaseAt.toISOString(), reason: 'quiet_hours' };
-        }
 
         // 5. ActorSession snooze & daily shift caps
         const dayBounds = zonedDayBounds(timeZone, now);

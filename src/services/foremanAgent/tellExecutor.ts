@@ -21,35 +21,194 @@ type Batch = {
     effects: string[];
 };
 type Project = { id: number; name: string; aliases: string | string[] | null };
+export type MemberDiagnostic = {
+    id: number;
+    full_name: string | null;
+    status: string | null;
+    member_kind: string | null;
+};
+
+/** Accent-, case-, and whitespace-insensitive normalization (matches crewOnboarding.ts). */
+function fold(value: string): string {
+    return value.normalize('NFD').replace(/\p{M}/gu, '').replace(/^@+/, '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** True iff two strings are within Damerau-Levenshtein distance 1 (single typo or adjacent swap). */
+function isEditDistanceOne(a: string, b: string): boolean {
+    if (a === b) return false;
+    const lenDiff = Math.abs(a.length - b.length);
+    if (lenDiff > 1) return false;
+    let i = 0;
+    let j = 0;
+    let edits = 0;
+    while (i < a.length && j < b.length) {
+        if (a[i] === b[j]) {
+            i++;
+            j++;
+        } else if (
+            a.length === b.length &&
+            i + 1 < a.length &&
+            a[i] === b[j + 1] &&
+            a[i + 1] === b[j]
+        ) {
+            if (++edits > 1) return false;
+            i += 2;
+            j += 2;
+        } else {
+            if (++edits > 1) return false;
+            if (a.length > b.length) i++;
+            else if (b.length > a.length) j++;
+            else {
+                i++;
+                j++;
+            }
+        }
+    }
+    if (i < a.length || j < b.length) edits++;
+    return edits === 1;
+}
+
+type WorkerResolution =
+    | { kind: 'matched'; member: CrewMemberDay }
+    | { kind: 'ambiguous'; candidates: CrewMemberDay[] }
+    | { kind: 'none' };
+
+/**
+ * Resolve a direct worker target safely:
+ * 1. Exact folded full name or first name
+ * 2. Exact folded last name (when unambiguous)
+ * 3. Folded prefix match on first name (>= 3 chars, when unambiguous)
+ * 4. Single-character typo match on first name (>= 4 chars, when unambiguous)
+ */
+export function resolveWorker(targetRaw: string, members: CrewMemberDay[]): WorkerResolution {
+    const target = fold(targetRaw);
+    if (!target) return { kind: 'none' };
+
+    const withParts = members.map(m => {
+        const foldedFull = fold(m.fullName || '');
+        const parts = foldedFull ? foldedFull.split(' ') : [];
+        return { member: m, full: foldedFull, first: parts[0] || '', last: parts.length > 1 ? parts[parts.length - 1] : '' };
+    });
+
+    const exact = withParts.filter(w => w.full === target || w.first === target);
+    if (exact.length === 1) return { kind: 'matched', member: exact[0].member };
+    if (exact.length > 1) return { kind: 'ambiguous', candidates: exact.map(w => w.member) };
+
+    const byLast = withParts.filter(w => w.last && w.last === target);
+    if (byLast.length === 1) return { kind: 'matched', member: byLast[0].member };
+    if (byLast.length > 1) return { kind: 'ambiguous', candidates: byLast.map(w => w.member) };
+
+    if (target.length >= 3) {
+        const byPrefix = withParts.filter(w => w.first.startsWith(target));
+        if (byPrefix.length === 1) return { kind: 'matched', member: byPrefix[0].member };
+        if (byPrefix.length > 1) return { kind: 'ambiguous', candidates: byPrefix.map(w => w.member) };
+    }
+
+    if (target.length >= 4) {
+        const byTypo = withParts.filter(w => w.first.length >= 4 && isEditDistanceOne(w.first, target));
+        if (byTypo.length === 1) return { kind: 'matched', member: byTypo[0].member };
+        if (byTypo.length > 1) return { kind: 'ambiguous', candidates: byTypo.map(w => w.member) };
+    }
+
+    return { kind: 'none' };
+}
 
 function siteFor(site: string, projects: Project[]) {
-    const key = site.toLowerCase();
+    const key = fold(site);
+    if (!key) return undefined;
     const matches = projects.filter(p => {
         const aliases = Array.isArray(p.aliases) ? p.aliases : (p.aliases ?? '').split(',');
-        return [p.name, ...aliases].some(n => n.trim().toLowerCase() === key);
+        return [p.name, ...aliases].some(n => fold(n) === key);
     });
     if (matches.length === 1) return matches[0];
     if (matches.length) return;
-    const prefixes = projects.filter(p => p.name.toLowerCase().startsWith(key + ' '));
+    const prefixes = projects.filter(p => fold(p.name).startsWith(key + ' '));
     return prefixes.length === 1 ? prefixes[0] : undefined;
 }
 
-export function groupMessages(plan: TellPlan, crew: CrewMemberDay[], projects: Project[], es: boolean) {
+function formatIneligibleMember(targetRaw: string, member: MemberDiagnostic, es: boolean): string {
+    const name = member.full_name?.trim() || targetRaw;
+    if (member.member_kind === 'foreman') {
+        return targetRaw + (es
+            ? ` · Sin enviar — ${name} está registrado como encargado, no cuadrilla.`
+            : ` · Not sent — ${name} is listed as a foreman, not crew.`);
+    }
+    const status = (member.status || '').toLowerCase();
+    if (status === 'pending' || status === 'invited') {
+        return targetRaw + (es
+            ? ` · Sin enviar — ${name} aún no confirma su invitación.`
+            : ` · Not sent — ${name} is still pending confirmation.`);
+    }
+    if (status && status !== 'active') {
+        return targetRaw + (es
+            ? ` · Sin enviar — ${name} está inactivo (${status}).`
+            : ` · Not sent — ${name} is ${status}.`);
+    }
+    return targetRaw + (es ? ' · Sin enviar. ¿A quién?' : ' · Not sent. Which worker or site?');
+}
+
+export function groupMessages(
+    plan: TellPlan,
+    crew: CrewMemberDay[],
+    projects: Project[],
+    es: boolean,
+    allMembers?: MemberDiagnostic[],
+) {
     const members = [...new Map(crew.map(m => [m.id, m])).values()];
+    const activeIds = new Set(members.map(m => m.id));
     const lines: Record<number, string> = {};
     const groups = new Map<string, Group>();
     for (const a of plan.actions) {
         if (a.kind !== 'direct' && a.kind !== 'broadcast') continue;
         const direct = a.kind === 'direct';
-        const target = a.target.toLowerCase();
-        const site = siteFor(target, projects);
-        const recipients = direct
-            ? members.filter(m => [m.fullName, m.fullName.split(/\s+/)[0]].some(n => n.toLowerCase() === target))
-            : target === 'all' ? members : members.filter(m => site &&
-                (m.assignedJob ? [m.assignedJob] : m.projects).some(p => p.toLowerCase() === site.name.toLowerCase()));
-        if (!recipients.length || (direct && recipients.length !== 1)) {
-            lines[a.id] = a.target + (es ? ' · Sin enviar. ¿A quién?' : ' · Not sent. Which worker or site?');
-            continue;
+        const target = fold(a.target);
+        const site = siteFor(a.target, projects);
+
+        let recipients: CrewMemberDay[] = [];
+        if (direct) {
+            const resolved = resolveWorker(a.target, members);
+            if (resolved.kind === 'matched') {
+                recipients = [resolved.member];
+            } else if (resolved.kind === 'ambiguous') {
+                const names = resolved.candidates.map(c => c.fullName).slice(0, 3).join(', ');
+                lines[a.id] = a.target + (es
+                    ? ` · Sin enviar — varios coinciden: ${names}. Usa el nombre completo.`
+                    : ` · Not sent — multiple matches: ${names}. Use full name.`);
+                continue;
+            } else {
+                // Check if they exist in members but were filtered out (pending, inactive, or foreman).
+                const ineligiblePool = (allMembers ?? []).filter(m => !activeIds.has(m.id) && m.full_name);
+                const ineligibleHits = ineligiblePool.filter(m => {
+                    const foldedFull = fold(m.full_name || '');
+                    const first = foldedFull.split(' ')[0] || '';
+                    return foldedFull === target || first === target;
+                });
+                if (ineligibleHits.length === 1) {
+                    lines[a.id] = formatIneligibleMember(a.target, ineligibleHits[0], es);
+                } else {
+                    lines[a.id] = a.target + (es
+                        ? ` · Sin enviar — no hay trabajador activo con nombre "${a.target}".`
+                        : ` · Not sent — no active worker named "${a.target}".`);
+                }
+                continue;
+            }
+        } else {
+            recipients = target === 'all'
+                ? members
+                : members.filter(m => site &&
+                    (m.assignedJob ? [m.assignedJob] : m.projects).some(p => fold(p) === fold(site.name)));
+            if (!recipients.length) {
+                if (site) {
+                    lines[a.id] = a.target + (es
+                        ? ` · Sin enviar — no hay cuadrilla activa en ${site.name} hoy.`
+                        : ` · Not sent — no active crew on ${site.name} today.`);
+                } else {
+                    lines[a.id] = a.target + (es
+                        ? ' · Sin enviar. ¿A quién?'
+                        : ' · Not sent. Which worker or site?');
+                }
+                continue;
+            }
         }
         const question = /[?¿]|\b(?:if|whether|how|si|cómo|update|status)\b/i.test(a.body)
             || /^(?:ask|pregunta)/i.test(a.span);
@@ -122,7 +281,15 @@ async function stage(tx: TransactionSql, input: ForemanTurnInput, plan: TellPlan
             AND id = ANY(${siteIds}::int[]) AND is_active AND NOT is_inbox ORDER BY id FOR UPDATE`;
         if (active.length !== new Set(siteIds).size) throw new Error('Site changed while planning');
     }
-    const batch: Batch = { plan, zone, ...groupMessages(plan, crew, projects, es), effects: [] };
+    const allMembers = plan.actions.some(a => a.kind === 'direct')
+        ? await sql<MemberDiagnostic[]>`
+            SELECT id, full_name, status, member_kind
+            FROM members
+            WHERE company_id = ${input.foreman.company_id}
+              AND id <> ${input.foreman.id}
+        `
+        : undefined;
+    const batch: Batch = { plan, zone, ...groupMessages(plan, crew, projects, es, allMembers), effects: [] };
     for (const a of plan.actions) {
         if (a.kind === 'labor' || a.kind === 'direct' || a.kind === 'broadcast') continue;
         try {
