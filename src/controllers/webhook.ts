@@ -158,6 +158,14 @@ function isValidTwilioSignature(c: Context, body: any): boolean {
 }
 
 export const handleTwilioWebhook = async (c: Context, sql: Sql) => {
+  const tStart = Date.now();
+  const timings: Record<string, number> = {};
+  const mark = (name: string, t0: number) => { timings[name] = Date.now() - t0; };
+  const logTimings = (tag: string) => {
+    const parts = Object.entries(timings).map(([k, v]) => `${k}=${v}ms`).join(' ');
+    console.log(`[WEBHOOK TIMING] (${tag}) ${parts} total=${Date.now() - tStart}ms`);
+  };
+
   const body = await getRequestBody(c);
 
   // SECURITY: Validate Twilio Signature in production
@@ -222,7 +230,9 @@ export const handleTwilioWebhook = async (c: Context, sql: Sql) => {
   }
 
   // 5. AUTHENTICATE MEMBER
+  const tMember = Date.now();
   const members = await sql`SELECT * FROM members WHERE phone_number = ${normalized.sender}`
+  mark('member', tMember);
 
   if (members.length === 0) {
     if (joinRequest) return handleJoinRequest(c, sql, normalized, body);
@@ -306,12 +316,14 @@ Your message has been saved. An admin will add you to your project soon!`;
   let resumePlan = false;
   // Provider retries keep the first receipt time, so they do not reawaken a dormant worker.
   if (messageSid) {
+    const tReceipt = Date.now();
     const stored = await storage.recordReceipt({
       ...tenant, version: 1, source, actorId: member.id, receivedAt: turnAt,
       text: command ? '[crew onboarding]' : normalized.text.trim(),
       mediaRefs: command ? [] : [...imageUrls, ...audioUrls],
       ...(replyToProviderId ? { replyToProviderId } : {}),
     });
+    mark('receipt', tReceipt);
     if (stored.receipt.actorId !== member.id) return c.text('Receipt actor mismatch', 409);
     resumePlan = 'tellTrack' in stored.receipt;
     if (stored.state === 'processed') {
@@ -461,7 +473,9 @@ Your message has been saved. An admin will add you to your project soon!`;
     whisperPrompt = siteNames
       ? `Construction field work log. Active projects: ${siteNames}. Terms: ticket, hours, masonry, drywall, rebar, electrical, plumbing, framing, concrete.`
       : 'Construction field work log. Terms: ticket, hours, masonry, drywall, rebar, electrical, plumbing, framing, concrete.';
+    const tWhisper = Date.now();
     voiceTranscript = await transcribeAudio(audioUrls[0], audioMime, twilioAuthHeader(audioUrls[0]), whisperPrompt);
+    mark('whisper', tWhisper);
     console.log(`[WEBHOOK] Standalone voice transcript: "${voiceTranscript}"`);
   }
 
@@ -487,6 +501,7 @@ Your message has been saved. An admin will add you to your project soon!`;
 
   // 6a-2. Registered Chat Tools (confirmations/pins, translate, language, self-service,
   //       site directory, help, crew onboarding, foreman crew roster & site management)
+  const tTools = Date.now();
   const toolOutcome = await runChatTools({
     sql,
     actor: member,
@@ -497,6 +512,7 @@ Your message has been saved. An admin will add you to your project soon!`;
     location: normalized.location,
     now: new Date(turnAt),
   });
+  mark('tools', tTools);
   if (toolOutcome.handled) {
     // Lane 1 escape: clear any stale disambiguation prompt so an interleaved command never leaves a ghost menu.
     try {
@@ -524,7 +540,10 @@ Your message has been saved. An admin will add you to your project soon!`;
   let jevWorkLogVerified: boolean | undefined;
   let effectiveCrewText = intentText;
   if (intentText && !hasVisualMedia && !replyToProviderId) {
+    const tCtx = Date.now();
     await loadTurnContext();
+    mark('ctx', tCtx);
+    const tJev = Date.now();
     const preRoute = await evaluateSystem0AndJev({
       sql,
       storage,
@@ -537,11 +556,13 @@ Your message has been saved. An admin will add you to your project soon!`;
       nodeTimezone: cachedNodeTimezone,
       projectRows: cachedProjects,
     });
+    mark('jev', tJev);
     jevWorkLogVerified = preRoute.jevWorkLogVerified;
     if (preRoute.resumedCrewText) {
       effectiveCrewText = preRoute.resumedCrewText;
     }
     if (preRoute.terminalReply) {
+      logTimings('jev_terminal');
       return reply(preRoute.terminalReply);
     }
   }
@@ -576,6 +597,7 @@ Your message has been saved. An admin will add you to your project soon!`;
   }
 
   // Quoted replies take precedence. Unquoted replies fall through from the work logger.
+  const tCrew = Date.now();
   const crewTurn = await handleCrewWebhookTurn({
     sql, member, text: effectiveCrewText, imageUrls, audioUrls,
     transcripts: voiceTranscript ? [voiceTranscript] : undefined,
@@ -586,6 +608,9 @@ Your message has been saved. An admin will add you to your project soon!`;
     publicBaseUrl: webhookBaseUrl,
     replyToProviderId: replyToProviderId ?? undefined,
     workLogVerified: jevWorkLogVerified,
+    prefetchedTimeZone: cachedNodeTimezone,
+    receiptAlreadyRecorded: Boolean(messageSid),
+    skipMemberRefetch: true,
     resolveActiveTicketRelay: (tx) => findActiveTicketRelay(tx, member.company_id, member.id, new Date(turnAt)),
     tryRelayReply: (tx, receipt) => maybeForwardWorkerRelay({
       sql: tx, worker: member, text: receipt.text, hasMedia, mediaCount: imageUrls.length + audioUrls.length,
@@ -607,10 +632,12 @@ Your message has been saved. An admin will add you to your project soon!`;
       now: new Date(receipt.receivedAt),
     }),
   });
+  mark('crew', tCrew);
   if (crewTurn.handled && !crewTurn.nonWorkChatter) {
     if (crewTurn.ticketId) {
-      await linkInteractionToTicket(sql, member.company_id, interactionId, crewTurn.ticketId);
+      void linkInteractionToTicket(sql, member.company_id, interactionId, crewTurn.ticketId).catch(() => {});
     }
+    logTimings('crew');
     return reply(crewTurn.reply || '');
   }
 

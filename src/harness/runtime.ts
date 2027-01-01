@@ -7,7 +7,7 @@ import {
     type Participant,
 } from './channels.js';
 import { PostgresHarnessStorage } from './postgres.js';
-import { processDueMediaJobsFromSql } from './media.js';
+import { isEdgeBucketProcessorEnabled, processDueMediaJobsFromSql } from './media.js';
 import { listConstructionProjectCoordinators } from './constructionScopes.js';
 import { isHarnessNodeEnabled } from './rollout.js';
 import { reconcileTwilioUsageCosts } from '../services/costTracker.js';
@@ -238,13 +238,15 @@ export async function runHarnessTickFromSql(
     const storage = options.storage ?? new PostgresHarnessStorage(sql);
     const providerStorage = new PostgresHarnessStorage(sql);
 
-    // Drain due async media copy + vision interpretation jobs before goal/dispatch sweeps
-    // so enriched ticket summaries and durable media URLs are visible to downstream evaluators.
-    for (const tenant of tenants) {
-        try {
-            await processDueMediaJobsFromSql(sql, tenant, { clock: options.clock });
-        } catch (error) {
-            console.error('[HarnessMedia] Failed draining media jobs for tenant', tenant.nodeId, error);
+    // When MEDIA_JOBS_RUNNER !== 'node' (default), the Supabase `process-bucket` Edge Function
+    // handles media_jobs directly inside Postgres via the AFTER INSERT trigger.
+    if (!isEdgeBucketProcessorEnabled()) {
+        for (const tenant of tenants) {
+            try {
+                await processDueMediaJobsFromSql(sql, tenant, { clock: options.clock });
+            } catch (error) {
+                console.error('[HarnessMedia] Failed draining media jobs for tenant', tenant.nodeId, error);
+            }
         }
     }
 

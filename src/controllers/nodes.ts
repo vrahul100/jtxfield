@@ -3,6 +3,7 @@ import { Sql } from 'postgres';
 import { getRequestBody } from '../utils/request.js';
 import { isValidIanaTimeZone, normalizeIanaTimeZone } from '../services/operationalMemory/timezones.js';
 import { isValidPricingPlan, PRICING_PLANS } from '../config/pricingPlans.js';
+import { clearNodeGpsCache } from '../harness/crew.js';
 
 /**
  * GET /api/nodes
@@ -123,6 +124,7 @@ export async function updateNode(c: Context, sql: Sql) {
         if (!node) {
             return c.json({ error: 'Node not found' }, 404);
         }
+        if (gpsSiteCheckEnabled !== null) clearNodeGpsCache(nodeId);
 
         return c.json({ node });
     } catch (error: any) {
@@ -232,6 +234,7 @@ export async function updateGpsSettings(c: Context, sql: Sql) {
             RETURNING id, name, gps_site_check_enabled, default_geofence_radius_m, location_retention_days
         `;
         if (!node) return c.json({ error: 'Company not found' }, 404);
+        if (gpsEnabled !== null) clearNodeGpsCache(targetNodeId);
         return c.json({
             nodeId: node.id,
             companyName: node.name,

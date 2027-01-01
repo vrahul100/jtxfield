@@ -387,6 +387,11 @@ export class PostgresMediaJobQueue implements MediaJobQueue {
     }
 }
 
+export function isEdgeBucketProcessorEnabled(): boolean {
+    const mode = (process.env.MEDIA_JOBS_RUNNER ?? 'edge').trim().toLowerCase();
+    return mode !== 'node';
+}
+
 /**
  * Drain due async media jobs against Postgres (safe no-op if 0004_harness_media_jobs.sql is not yet applied).
  */

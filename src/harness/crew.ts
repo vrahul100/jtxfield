@@ -25,7 +25,7 @@ import { getDomainPack } from './pack.js';
 import { matchProjectWithJev } from './jevOpenRouter.js';
 import { listConstructionProjectCoordinators } from './constructionScopes.js';
 import { PostgresHarnessStorage } from './postgres.js';
-import { PostgresMediaJobQueue, processDueMediaJobsFromSql } from './media.js';
+import { PostgresMediaJobQueue, isEdgeBucketProcessorEnabled, processDueMediaJobsFromSql } from './media.js';
 import type { ActorSession, ActorSessionKey, HarnessStorage, JsonValue } from './storage.js';
 import { recordTurnCommitment } from './turnLog.js';
 import type {
@@ -670,11 +670,83 @@ function formatMissingPhotoPrompt(lang: 'en' | 'es', ticket: { id: number; hours
         : `Saved ${shown} (${ticket.summary})${where} on #${ticket.id}. Please send a photo to complete your work log.`;
 }
 
-function formatProjectSelectPrompt(lang: 'en' | 'es', summary: string, projects: readonly CrewProjectInfo[]): string {
+function formatProjectSelectPrompt(
+    lang: 'en' | 'es',
+    summary: string,
+    projects: readonly CrewProjectInfo[],
+    unmatchedSiteName?: string | null,
+): string {
     const list = projects.map((p, idx) => `${idx + 1}. ${p.name}`).join('\n');
+    if (unmatchedSiteName) {
+        return lang === 'es'
+            ? `No veo "${unmatchedSiteName}" en tus obras activas. ¿De qué obra es "${summary}"?\n${list}\nResponde con el número o nombre del proyecto.`
+            : `I don't see "${unmatchedSiteName}" in your active sites. Which site is "${summary}" for?\n${list}\nReply with the project number or name.`;
+    }
     return lang === 'es'
         ? `Selecciona el proyecto para "${summary}":\n${list}\nResponde con el número o nombre del proyecto.`
         : `Select the project for "${summary}":\n${list}\nReply with the project number or name.`;
+}
+
+const NON_SITE_TAIL_WORDS = new Set([
+    'the', 'el', 'la', 'los', 'las', 'un', 'una',
+    'work', 'home', 'office', 'noon', 'lunch', 'night', 'morning', 'afternoon', 'all', 'today', 'yesterday',
+    'slab', 'roof', 'floor', 'wall', 'walls', 'door', 'gate', 'panel', 'dock', 'yard', 'room', 'building',
+    'north', 'south', 'east', 'west', 'front', 'back', 'rear', 'side', 'edge', 'corner', 'area', 'unit',
+    'losa', 'techo', 'piso', 'pared', 'puerta', 'edificio', 'casa', 'trabajo', 'oficina', 'hoy', 'ayer',
+    'norte', 'sur', 'este', 'oeste', 'sitio', 'obra', 'proyecto', 'project', 'site', 'job', 'jobsite',
+    'conduit', 'rebar', 'electrical', 'plumbing', 'framing', 'drywall', 'concrete', 'paint', 'trench',
+]);
+
+/**
+ * Extract an explicit project/site name mentioned in a work log (e.g. "at City Mall project",
+ * "en el proyecto Oak Plaza", "at Westside site") so an unknown site is never silently filed
+ * under a cached or sole default project.
+ */
+export function extractUnmatchedExplicitSiteMention(text: string): string | null {
+    const cleaned = text.trim().replace(/[.!?,;:\s]+$/, '');
+    if (!cleaned) return null;
+
+    // Pattern 1a (high confidence): "<prep> (the/el/la)? (project/proyecto/obra/site/sitio) <Name>"
+    const taggedBefore = cleaned.match(
+        /\b(?:at|on|in|for|en|para)\s+(?:the\s+|el\s+|la\s+)?(?:project|proyecto|jobsite|site|sitio|obra)\s+([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9&'.-]*(?:\s+[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9&'.-]*){0,3})/i,
+    );
+    if (taggedBefore?.[1]) {
+        const candidate = taggedBefore[1].trim().replace(/\s+(?:today|hoy|yesterday|ayer)$/i, '');
+        const words = candidate.toLowerCase().split(/\s+/);
+        if (words.some((w) => w.length >= 2 && !NON_SITE_TAIL_WORDS.has(w))) {
+            return candidate;
+        }
+    }
+
+    // Pattern 1b (high confidence): "<prep> (the/el/la)? <Name> (project/proyecto/site/sitio/obra/job)"
+    const taggedAfter = cleaned.match(
+        /\b(?:at|on|in|for|en|para)\s+(?:the\s+|el\s+|la\s+)?([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9&'.-]*(?:\s+[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9&'.-]*){0,3})\s+(?:project|proyecto|jobsite|site|sitio|obra|job)\b/i,
+    );
+    if (taggedAfter?.[1]) {
+        const candidate = taggedAfter[1].trim();
+        const words = candidate.toLowerCase().split(/\s+/);
+        if (words.some((w) => w.length >= 2 && !NON_SITE_TAIL_WORDS.has(w))) {
+            return candidate;
+        }
+    }
+
+    // Pattern 2: "<at|en> <Capitalized Proper Noun(s)>" (e.g. "at City Mall", "en Oak Plaza")
+    const proper = cleaned.match(
+        /\b(?:at|en)\s+(?:the\s+|el\s+|la\s+)?([A-ZÀ-Ý][A-Za-zÀ-ÿ0-9'.-]*(?:\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9'.-]*){0,2})\b/,
+    );
+    if (proper?.[1]) {
+        const candidate = proper[1].trim();
+        const words = candidate.toLowerCase().split(/\s+/);
+        if (
+            words.length >= 1
+            && words.every((w) => !NON_SITE_TAIL_WORDS.has(w))
+            && !/^\d/.test(candidate)
+        ) {
+            return candidate;
+        }
+    }
+
+    return null;
 }
 
 function formatCommittedWorkReply(lang: 'en' | 'es', ticket: CrewTicket): string {
@@ -1473,6 +1545,10 @@ export interface CrewTurnInput {
     correlationKey?: string;
     /** Optional Jev System 1 verdict confirming bare text is a field work report. */
     workLogVerified?: boolean;
+    /** Pre-loaded node timezone from caller to avoid re-querying inside the same turn. */
+    prefetchedTimeZone?: string | null;
+    /** When true, `actor` already carries authoritative DB fields from the same turn. */
+    skipMemberRefetch?: boolean;
     now?: Date | string;
 }
 
@@ -1828,11 +1904,18 @@ export class CrewCoordinator {
         text: string,
         projects: readonly CrewProjectInfo[],
         now: Date,
-    ): Promise<{ resolved: CrewProjectInfo | null; ambiguous: boolean }> {
+    ): Promise<{ resolved: CrewProjectInfo | null; ambiguous: boolean; unmatchedSiteName?: string | null }> {
         // 1. Explicit project mention in the message always wins (System 0 -> Jev fallback).
         const mentioned = await this.resolveProjectMention(nodeId, text, langOf(actor.language), projects, 'work_log');
         if (mentioned) {
-            return { resolved: mentioned, ambiguous: false };
+            return { resolved: mentioned, ambiguous: false, unmatchedSiteName: null };
+        }
+
+        // 1b. Never silently file work under a cached or sole default project when the worker
+        //     explicitly named a site that doesn't match any active project.
+        const unmatchedSiteName = extractUnmatchedExplicitSiteMention(text);
+        if (unmatchedSiteName) {
+            return { resolved: null, ambiguous: true, unmatchedSiteName };
         }
 
         // 2. Reuse the worker's MRU project for 3 hours (even across multiple projects
@@ -2057,7 +2140,9 @@ export class CrewCoordinator {
             }
         }
 
-        const storedMember = await this.domain.getMember(nodeId, turn.actor.id);
+        const storedMember = turn.skipMemberRefetch
+            ? null
+            : await this.domain.getMember(nodeId, turn.actor.id);
         const actor: CrewMemberProfile = {
             ...storedMember,
             ...turn.actor,
@@ -2067,7 +2152,7 @@ export class CrewCoordinator {
             projectConfirmedAt: storedMember?.projectConfirmedAt ?? turn.actor.projectConfirmedAt,
         };
         const lang = langOf(actor.language);
-        const timeZone = await this.domain.getNodeTimeZone(nodeId);
+        const timeZone = turn.prefetchedTimeZone || (await this.domain.getNodeTimeZone(nodeId));
         const localDate = zonedDayBounds(timeZone, now).label;
         const projects = await this.domain.listProjects(nodeId);
         const sessionHolder = await this.loadOrCreateSession(nodeId, actor.id, localDate, now);
@@ -3477,7 +3562,7 @@ export class CrewCoordinator {
                     revision: 0,
                     lifecycleState: 'PENDING_PROJECT',
                     verdict: { decision: 'ALLOW_FREEFORM' },
-                    reply: formatProjectSelectPrompt(lang, summary, projects),
+                    reply: formatProjectSelectPrompt(lang, summary, projects, scopeResolution.unmatchedSiteName),
                 });
             }
 
@@ -3628,7 +3713,7 @@ export class CrewCoordinator {
                 revision: 0,
                 lifecycleState: 'PENDING_PROJECT',
                 verdict: { decision: 'ALLOW_FREEFORM' },
-                reply: formatProjectSelectPrompt(lang, summary, projects),
+                reply: formatProjectSelectPrompt(lang, summary, projects, scopeResolution.unmatchedSiteName),
             });
         }
 
@@ -3819,6 +3904,12 @@ export interface CrewWebhookTurn {
         info: ExplicitTicketUpdateInfo,
     ) => Promise<{ reply: string; effectKey: string; foremanName?: string } | null>;
     workLogVerified?: boolean;
+    /** Pre-loaded node timezone from caller (avoids re-querying nodes.timezone in the same turn). */
+    prefetchedTimeZone?: string | null;
+    /** When true, caller already recorded the inbound receipt on `messageSid` in this turn. */
+    receiptAlreadyRecorded?: boolean;
+    /** When true, caller already loaded the authoritative active member row in this turn. */
+    skipMemberRefetch?: boolean;
     publicBaseUrl?: string;
     resolveProjectWithJev?: ProjectJevMatcher;
     config?: ConstructionConfig;
@@ -3826,6 +3917,16 @@ export interface CrewWebhookTurn {
 }
 
 export type CrewWebhookResult = CrewTurnResult;
+
+let cachedMediaJobsTableExists: boolean | null = null;
+let cachedLocationTokensTableExists: boolean | null = null;
+const nodeGpsCache = new Map<number, { enabled: boolean; expiresAt: number }>();
+const NODE_GPS_CACHE_TTL_MS = 60_000;
+
+export function clearNodeGpsCache(nodeId?: number): void {
+    if (nodeId === undefined) nodeGpsCache.clear();
+    else nodeGpsCache.delete(nodeId);
+}
 
 /**
  * Webhook entry point for M5 (`src/controllers/webhook.ts`).
@@ -3948,13 +4049,15 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
         ...(input.correlationKey ? { correlationKey: input.correlationKey } : {}),
     };
 
-    const recorded = await pgStorage.recordReceipt(receipt);
-    if (recorded.state === 'processed') {
-        return {
-            handled: true,
-            duplicate: true,
-            reply: recorded.acknowledgement ?? '',
-        };
+    if (!input.receiptAlreadyRecorded) {
+        const recorded = await pgStorage.recordReceipt(receipt);
+        if (recorded.state === 'processed') {
+            return {
+                handled: true,
+                duplicate: true,
+                reply: recorded.acknowledgement ?? '',
+            };
+        }
     }
 
     let capturedResult: CrewTurnResult | null = null;
@@ -4015,17 +4118,21 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
             config: input.config,
             resolveProjectWithJev,
         });
+        const tTurn = Date.now();
         capturedResult = await coordinator.processTurn({
             receipt: effectiveReceipt,
             actor,
             audioRefs: audioUrls,
             workLogVerified: input.workLogVerified,
+            prefetchedTimeZone: input.prefetchedTimeZone,
+            skipMemberRefetch: input.skipMemberRefetch,
             now: new Date(effectiveReceipt.receivedAt),
             tryBareRelayReply: input.tryRelayReply ? finishRelayReply : undefined,
             resolveActiveTicketRelay: input.resolveActiveTicketRelay
                 ? () => input.resolveActiveTicketRelay!(tx)
                 : undefined,
         });
+        const turnMs = Date.now() - tTurn;
         if (capturedResult.handled && capturedResult.explicitTicketUpdate && input.onTicketUpdated) {
             const forwarded = await input.onTicketUpdated(tx, effectiveReceipt, capturedResult.explicitTicketUpdate);
             if (forwarded) {
@@ -4039,24 +4146,41 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
                 };
             }
         }
+        const tMedia = Date.now();
+        let prefetchedTicket: { project_id: number | null; raw_text: string | null; summary: string | null } | null = null;
         if (capturedResult.ticketId && input.transcripts && input.transcripts.length > 0) {
-            const [bucketRow] = await tx<{ transcripts: string | null }[]>`
-                SELECT transcripts FROM buckets WHERE id = ${capturedResult.ticketId} AND node_id = ${nodeId}
-            `;
-            const existingTranscripts = parseJsonArray(bucketRow?.transcripts);
-            const mergedTranscripts = Array.from(new Set([...existingTranscripts, ...input.transcripts.filter(Boolean)]));
-            await tx`
-                UPDATE buckets
-                SET transcripts = ${JSON.stringify(mergedTranscripts)}, updated_at = NOW()
-                WHERE id = ${capturedResult.ticketId} AND node_id = ${nodeId}
-            `;
+            const cleanTranscripts = input.transcripts.filter(Boolean);
+            if (cleanTranscripts.length > 0) {
+                const [updatedRow] = await tx<{ project_id: number | null; raw_text: string | null; summary: string | null }[]>`
+                    UPDATE buckets
+                    SET transcripts = (
+                        SELECT COALESCE(jsonb_agg(DISTINCT val), '[]'::jsonb)::text
+                        FROM jsonb_array_elements_text(
+                            COALESCE(NULLIF(buckets.transcripts, '')::jsonb, '[]'::jsonb) || ${JSON.stringify(cleanTranscripts)}::jsonb
+                        ) AS t(val)
+                    ),
+                    updated_at = NOW()
+                    WHERE id = ${capturedResult.ticketId} AND node_id = ${nodeId}
+                    RETURNING project_id, raw_text, summary
+                `;
+                prefetchedTicket = updatedRow ?? null;
+            }
         }
         if (capturedResult.ticketId && (imageUrls.length > 0 || audioUrls.length > 0)) {
-            const [mediaTable] = await tx<{ available: boolean }[]>`
-                SELECT to_regclass('public.media_jobs') IS NOT NULL AS available
-            `;
-            if (mediaTable?.available) {
-                const ticket = await domain.getTicket(nodeId, capturedResult.ticketId);
+            if (cachedMediaJobsTableExists !== true) {
+                const [mediaTable] = await tx<{ available: boolean }[]>`
+                    SELECT to_regclass('public.media_jobs') IS NOT NULL AS available
+                `;
+                cachedMediaJobsTableExists = Boolean(mediaTable?.available);
+            }
+            if (cachedMediaJobsTableExists) {
+                const ticket = prefetchedTicket
+                    ? {
+                        scopeRef: prefetchedTicket.project_id ? String(prefetchedTicket.project_id) : '0',
+                        rawText: prefetchedTicket.raw_text,
+                        summary: prefetchedTicket.summary,
+                    }
+                    : await domain.getTicket(nodeId, capturedResult.ticketId);
                 mediaJobEnqueued = await new PostgresMediaJobQueue(tx).enqueue({
                     nodeId,
                     packId: 'construction',
@@ -4071,13 +4195,21 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
                 });
             }
         }
-        capturedResult = await reconcileBucketGoalLinkOnTurn(tx as unknown as Sql, {
-            nodeId,
-            actor,
-            result: capturedResult,
-            text: effectiveReceipt.text,
-            now: new Date(effectiveReceipt.receivedAt),
-        });
+        const mediaMs = Date.now() - tMedia;
+        const tGoal = Date.now();
+        // When the Supabase `process-bucket` Edge Function will handle this ticket's media job,
+        // let it run goal linking co-located with Postgres instead of calling the LLM inside this open tx.
+        if (!(mediaJobEnqueued && process.env.NODE_ENV !== 'test' && isEdgeBucketProcessorEnabled())) {
+            capturedResult = await reconcileBucketGoalLinkOnTurn(tx as unknown as Sql, {
+                nodeId,
+                actor,
+                result: capturedResult,
+                text: effectiveReceipt.text,
+                now: new Date(effectiveReceipt.receivedAt),
+            });
+        }
+        const goalMs = Date.now() - tGoal;
+        const tLoc = Date.now();
         capturedResult = await maybeAttachLocationPrompt(tx as unknown as Sql, {
             nodeId,
             actor,
@@ -4086,12 +4218,15 @@ export async function handleCrewWebhookTurn(input: CrewWebhookTurn): Promise<Cre
             publicBaseUrl: input.publicBaseUrl,
             now: new Date(effectiveReceipt.receivedAt),
         });
+        const locMs = Date.now() - tLoc;
+        console.log(`[CREW TIMING] turn=${turnMs}ms media=${mediaMs}ms goal=${goalMs}ms loc=${locMs}ms edgeJob=${mediaJobEnqueued}`);
         return capturedResult.reply;
     });
 
-    // Trigger immediate async media copy + Vision work extraction so tickets don't sit
-    // as raw "Site photo" dumps waiting up to 5 minutes for the next cron tick.
-    if (mediaJobEnqueued && process.env.NODE_ENV !== 'test') {
+    // Media copy, Whisper/Vision extraction, and goal linking run inside the Supabase
+    // `process-bucket` Edge Function via the Postgres `AFTER INSERT` trigger.
+    // Set MEDIA_JOBS_RUNNER=node to fall back to the in-process Node worker.
+    if (mediaJobEnqueued && process.env.NODE_ENV !== 'test' && !isEdgeBucketProcessorEnabled()) {
         void processDueMediaJobsFromSql(input.sql, tenant, { limit: 3 }).catch((err) => {
             console.error('[HarnessMedia] Immediate post-intake media drain failed:', err);
         });
@@ -4248,33 +4383,55 @@ async function maybeAttachLocationPrompt(
         return result;
     }
 
-    const [tbl] = await sql<{ available: boolean }[]>`
-        SELECT to_regclass('public.location_check_tokens') IS NOT NULL AS available
-    `;
-    if (!tbl?.available) return result;
+    // Global opt-in kill-switch: GPS site checks are optional and off when explicitly disabled.
+    const envGps = (process.env.GPS_SITE_CHECK_ENABLED ?? '').trim().toLowerCase();
+    if (envGps === 'false' || envGps === '0' || envGps === 'off') return result;
 
-    const [node] = await sql<{ gps_site_check_enabled: boolean | null; timezone: string | null }[]>`
-        SELECT gps_site_check_enabled, timezone
-        FROM nodes
-        WHERE id = ${nodeId}
-        LIMIT 1
-    `;
-    if (!node?.gps_site_check_enabled) return result;
+    // Fast 0ms short-circuit when this company already has GPS site checks disabled.
+    const cachedGps = nodeGpsCache.get(nodeId);
+    if (cachedGps && cachedGps.expiresAt > Date.now() && !cachedGps.enabled) {
+        return result;
+    }
 
-    const [memberRow] = await sql<{
+    if (cachedLocationTokensTableExists !== true) {
+        const [tbl] = await sql<{ available: boolean }[]>`
+            SELECT to_regclass('public.location_check_tokens') IS NOT NULL AS available
+        `;
+        cachedLocationTokensTableExists = Boolean(tbl?.available);
+    }
+    if (!cachedLocationTokensTableExists) return result;
+
+    // Fetch node GPS flag, member consent state, and geocoded project check in a single round-trip.
+    const [ctxRow] = await sql<{
+        gps_site_check_enabled: boolean | null;
+        timezone: string | null;
         location_consent_at: Date | string | null;
         location_consent_version: string | null;
         last_site_check_prompted_project_id: number | null;
         last_site_check_prompted_date: string | null;
     }[]>`
-        SELECT location_consent_at, location_consent_version, last_site_check_prompted_project_id, last_site_check_prompted_date
-        FROM members
-        WHERE id = ${actor.id} AND company_id = ${nodeId}
+        SELECT
+            n.gps_site_check_enabled,
+            n.timezone,
+            m.location_consent_at,
+            m.location_consent_version,
+            m.last_site_check_prompted_project_id,
+            m.last_site_check_prompted_date
+        FROM nodes n
+        JOIN members m ON m.company_id = n.id AND m.id = ${actor.id}
+        WHERE n.id = ${nodeId}
         LIMIT 1
     `;
+    nodeGpsCache.set(nodeId, {
+        enabled: Boolean(ctxRow?.gps_site_check_enabled),
+        expiresAt: Date.now() + NODE_GPS_CACHE_TTL_MS,
+    });
+    if (!ctxRow?.gps_site_check_enabled) return result;
+    const node = { gps_site_check_enabled: ctxRow.gps_site_check_enabled, timezone: ctxRow.timezone };
+    const memberRow = ctxRow;
     // Respect explicit opt-out ('revoked'); active workers who have not opted out yet
     // receive the optional link and complete one-time consent directly on the /loc/:token page.
-    if (!memberRow || memberRow.location_consent_version === 'revoked') return result;
+    if (memberRow.location_consent_version === 'revoked') return result;
 
     const geocodedProjects = await sql<{ id: number }[]>`
         SELECT id
