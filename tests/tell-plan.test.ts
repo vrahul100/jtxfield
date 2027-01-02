@@ -58,4 +58,23 @@ describe('Tell and Track planner', () => {
         ]);
         expect(plan.actions.every(a => a.kind === 'invalid')).toBe(true);
     });
+    it('accepts natural phrasing and LLM-paraphrased relay bodies when the recipient is grounded', () => {
+        const plan = planTools('touch base with Tomas about getting concrete work done', [
+            {
+                id: '1',
+                name: 'relay_to_worker',
+                arguments: { worker_name: 'Tomas', question: 'How is the concrete work coming along?' },
+            },
+        ]);
+        expect(plan.actions).toEqual([
+            {
+                id: 0,
+                clause: 0,
+                span: 'touch base with Tomas about getting concrete work done',
+                kind: 'direct',
+                target: 'Tomas',
+                body: 'How is the concrete work coming along?',
+            },
+        ]);
+    });
 });

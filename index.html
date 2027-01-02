@@ -22,14 +22,14 @@ body{margin:0;background:#fff;color:var(--ink);font:16px Roboto,system-ui,-apple
 .page{width:min(88%,1240px);margin:auto;min-height:100svh;display:grid;grid-template-rows:auto 1fr auto auto}
 header,footer,.brand,.login,.cta,.meta,.ticket-top,.summary,nav,.header-actions{display:flex;align-items:center}
 header,footer,.ticket-top,.summary{justify-content:space-between}
-header{padding:clamp(14px,3.4svh,36px) 0;border-bottom:1px solid var(--line)}
+header{padding:clamp(8px,1.6svh,16px) 0;border-bottom:2px solid var(--line)}
 .header-actions{gap:clamp(12px,2vw,24px)}
 .header-link{font-size:15px;font-weight:600;color:var(--ink);padding:8px 4px}
 .header-link:hover{color:var(--orange)}
 a{color:inherit;text-decoration:none}
 a:focus-visible{outline:3px solid #126bb5;outline-offset:5px}
-.brand{position:relative;overflow:hidden;width:clamp(96px,16svh,146px);aspect-ratio:2.66}
-.brand img{position:absolute;left:50%;top:50%;width:123%;transform:translate(-50%,-50%)}
+.brand{position:relative;overflow:hidden;width:clamp(210px,36svh,300px);aspect-ratio:2.66}
+.brand img{position:absolute;left:50%;top:50%;width:126%;transform:translate(-50%,-50%)}
 .login,.cta{gap:16px;font-weight:700;border-radius:9px}
 .login{border:1px solid var(--ink);padding:11px 18px;font-size:15px}
 .login:hover{background:#eff6ff}
@@ -38,8 +38,8 @@ main{display:grid;grid-template-columns:1fr 1fr;gap:5%;align-items:center;paddin
 .kicker,.meta,.ticket-top{font-size:12px;letter-spacing:1.45px;font-weight:bold;text-transform:uppercase}
 .kicker{display:flex;align-items:center;gap:10px}
 .kicker:before{content:"";height:3px;width:30px;background:var(--orange)}
-h1{font-size:clamp(44px,min(5.55vw,10svh),84px);letter-spacing:-.045em;line-height:1.02;margin:.32em 0}
-h1 span{color:var(--orange)}
+h1{font-size:clamp(32px,min(4.2vw,8svh),64px);letter-spacing:-.045em;line-height:1.06;margin:.32em 0}
+h1 span{color:var(--orange);white-space:nowrap}
 p{margin:0}
 .intro{font-size:clamp(17px,1.52vw,22px);line-height:1.48;color:var(--muted);max-width:24em;letter-spacing:-.015em}
 .intro strong{color:var(--ink);font-weight:700}
@@ -123,7 +123,7 @@ nav{gap:25px}
 nav a:hover{text-decoration:underline}
 @media(max-width:800px) and (orientation:portrait){
 .page{width:min(90%,540px)}
-header{padding:14px 0}.brand{width:92px}.login{padding:9px 14px}
+header{padding:10px 0}.brand{width:175px}.login{padding:9px 14px}
 main{grid-template-columns:1fr;gap:20px;align-content:center;padding:18px 0}
 h1{font-size:min(11vw,6.5svh);margin:.25em 0}
 .kicker{font-size:10px}.intro{font-size:clamp(15px,2.1svh,18px);line-height:1.35;max-width:30em}
@@ -140,7 +140,7 @@ header,footer{padding:9px 0}main{gap:12px;padding:10px 0}.kicker{display:none}.c
 .example{min-height:0;padding:12px 0}.message{width:86%;margin-left:5%}.ticket{width:88%}
 }
 @media(orientation:landscape) and (max-height:570px){
-.page{width:93%}header,footer{padding:7px 0;font-size:12px}.brand{width:75px}.login{padding:6px 12px}
+.page{width:93%}header,footer{padding:6px 0;font-size:12px}.brand{width:140px}.login{padding:6px 12px}
 main{padding:9px 0;gap:3%}.kicker{display:none}h1{font-size:min(5.6vw,10svh)}.intro{font-size:15px;line-height:1.3}.cta{margin-top:12px;padding:10px 15px;font-size:15px}
 .example{min-height:0;padding:12px 0}.message,.ticket{width:85%;padding:9px 13px;font-size:14px}.meta,.ticket-top,.status{font-size:9px}.status{padding:3px 5px}.arrow{margin:4px 0;width:22px;height:22px}.arrow svg{width:15px}h2{font-size:19px;margin:5px 0}.summary{margin-top:6px;padding-top:6px}.hours{font-size:17px}
 }
@@ -198,7 +198,7 @@ header,footer{padding:5px 0}main{gap:8px;padding:4px 0}.intro p+p{margin-top:.35
 <main>
   <section>
     <div class="kicker">For construction foremen</div>
-    <h1>Your jobsite’s<br><span>AI Dispatcher.</span></h1>
+    <h1><span>The AI Dispatcher.</span><br>for your job</h1>
     <div class="intro">
       <p><strong>Set goals</strong> and <strong>track progress</strong> across sites. Ask who’s <strong>missing hours</strong>. Let Jentyx <strong>follow&nbsp;up</strong> with each worker.</p>
       <p>Your crew replies on <strong>WhatsApp.</strong> <strong class="benefit">No new apps. No forms.</strong></p>

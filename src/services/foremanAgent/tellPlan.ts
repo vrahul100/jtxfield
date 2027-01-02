@@ -17,7 +17,7 @@ const edit = /^(?:please )?(?:change|update|set|correct|edit|cambia|pon|corrige|
 const weekly = /\b(?:this week|esta semana|by friday|viernes)\b/i;
 const time = /\b(?:today|hoy|this week|esta semana|by friday|viernes)\b/gi;
 const commandHeads = [
-    /tell|ask|text|message|notify|remind|ping|dile|diles|av[ií]sa(?:le|les)?|preg[uú]ntale/,
+    /tell|ask|text|message|notify|remind|ping|check\s+(?:with|on)|follow\s+up\s+with|reach\s+out\s+to|dile|diles|av[ií]sa(?:le|les)?|preg[uú]ntale|revisa\s+con|checa\s+con|habla\s+con/,
     /let [^,;.!?]{1,36}? know|goal done|cancel goal|reopen goal|meta cumplida|cancelar meta|reabrir meta/,
     /(?:change|correct|edit|cambia|corrige|set|update|put|log|pon|actualiza)(?= [^,;]{1,40}\b(?:hours?|hrs?|horas?)\b)/,
     /i (?:did|worked|spent|logged)|(?:yo )?(?:trabaj[eé]|hice)/,
@@ -149,15 +149,15 @@ export function planTools(text: string, calls: ForemanQAToolCall[]): TellPlan {
             if (call.name === 'handoff_to_work_log' && labor.test(span)) {
                 items = selfReports.length === 1 ? parseClause(span) : [{ kind: 'clarify' }];
             } else if ((direct || call.name === 'relay_to_project_crew') && body && body.length <= 500
-                && contains(span, body) && (contains(span, target) || (!direct && target === 'all' && /\b(?:team|everyone|todos|equipo)\b/i.test(span)))) {
+                && (contains(span, target) || (!direct && target === 'all' && /\b(?:team|everyone|todos|equipo)\b/i.test(span)))) {
                 const parsed = parseClause(span);
                 const relay = parsed.find(a => a.kind === 'direct' || a.kind === 'broadcast');
-                if (relay && (relay.kind !== (direct ? 'direct' : 'broadcast') || norm(relay.target) !== norm(target))) continue;
+                // When deterministic parsing already claimed this clause, require exact target and grounded body
+                // so a multi-worker note can never cross-send one worker's task to another.
+                if (relay && (relay.kind !== (direct ? 'direct' : 'broadcast') || norm(relay.target) !== norm(target) || !contains(span, body))) continue;
                 if (parsed.some(a => a.kind === 'oversized')) continue;
-                if (!relay) {
-                    const addressed = /(?:check with|contact|send (?:a message )?to|relay to)\s+(.+)/i.exec(span);
-                    if (!addressed || !direct || !norm(addressed[1]).startsWith(norm(target) + ' ')) continue;
-                }
+                // When deterministic parsing did NOT match this phrasing, accept any natural EN/ES/Spanglish wording
+                // (including paraphrased bodies) as long as the recipient is grounded in this clause.
                 items = [{ kind: direct ? 'direct' : 'broadcast', target, body }];
             } else if (call.name === 'create_goal' && contains(span, objective)
                 && !labor.test(span) && /\b(?:goal|plan|track|meta|make sure|finish|fix|install|complete|repair|termina|arregla)\b/i.test(span) && !/[?]|\b(?:if|whether)\b/i.test(span)

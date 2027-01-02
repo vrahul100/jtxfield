@@ -120,14 +120,14 @@ export function classifyForemanMessage(text: string, hasMedia: boolean): Foreman
     }
 
     const ask = raw.match(
-        /^(?:please\s+)?(ask|text|tell|message|ping|remind|notify|have|pregunta(?:le)?(?:\s+a)?|dile(?:\s+a)?|m[aá]ndale(?:\s+a)?|escr[ií]bele(?:\s+a)?|av[ií]sale(?:\s+a)?|recu[eé]rdale(?:\s+a)?)\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'.-]{0,40})\s+([\s\S]+)$/i,
+        /^(?:please\s+)?(ask|text|tell|message|ping|remind|notify|have|check\s+(?:with|on)|follow\s+up\s+with|reach\s+out\s+to|pregunta(?:le)?(?:\s+a)?|dile(?:\s+a)?|m[aá]ndale(?:\s+a)?|escr[ií]bele(?:\s+a)?|av[ií]sale(?:\s+a)?|recu[eé]rdale(?:\s+a)?|revisa\s+con|checa\s+con|habla\s+con)\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'.-]{0,40})\s+([\s\S]+)$/i,
     );
     if (ask) {
         const verb = ask[1].toLowerCase();
         const workerName = ask[2];
         if (!NON_WORKER_NAMES.has(workerName.toLowerCase())) {
             const rawQuestion = ask[3].trim();
-            const shouldStripConnector = /^(?:tell|remind|notify|have|dile|av[ií]sale|recu[eé]rdale)/.test(verb);
+            const shouldStripConnector = /^(?:tell|remind|notify|have|check\s+(?:with|on)|follow\s+up\s+with|reach\s+out\s+to|dile|av[ií]sale|recu[eé]rdale|revisa\s+con|checa\s+con|habla\s+con)/.test(verb);
             const question = shouldStripConnector ? stripLeadingConnector(rawQuestion) : rawQuestion;
             if (question) return { kind: 'ask_worker', workerName, question: question.slice(0, 500) };
         }
